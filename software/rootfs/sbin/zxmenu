@@ -1,54 +1,163 @@
 #!/bin/sh
-# zx-uboot TTL boot menu — minimal simulated u-boot, runs on minimal ZWRT Linux.
-# Invoked by /init after basic net + flash tools are up.
-PATH=/usr/sbin:/usr/bin:/sbin:/bin
-export PATH
+# zx-uboot boot menu - Linux port of the ZX27913x vendor-u-boot boot framework.
+# Behaviour mirrors board/zx27913x/skd848/boot_menu.c:
+#   * 5s countdown, any key stops it and enables navigation
+#   * digits 0-4 select directly, ENTER selects, UP/DOWN move
+#   * reset/restore key (gpio0.0, active-low) held 2s -> web recovery
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
 
-boot_zwrt() {
-  echo "[*] Booting installed system (kernel1 / ZWRT)..."
-  # Restore BootImageNum=1 so zxboot boots kernel1 on next power cycle
-  fw_setenv 2>/dev/null || true
-  reboot -f
+RESET_GPIO=0                    # SG350H restore key = gpio0.0, active-low
+COUNTDOWN=5
+SEL=0
+
+# ---- reset key via sysfs (kernel has CONFIG_GPIO_SYSFS + zx279133 gpio drv) ----
+gpio_init() {
+  [ -d "/sys/class/gpio/gpio$RESET_GPIO" ] || echo "$RESET_GPIO" > /sys/class/gpio/export 2>/dev/null
+  echo in > "/sys/class/gpio/gpio$RESET_GPIO/direction" 2>/dev/null
+}
+reset_pressed() {
+  [ "$(cat "/sys/class/gpio/gpio$RESET_GPIO/value" 2>/dev/null)" = "0" ]
 }
 
-web_recover() {
-  echo "[*] Starting web recovery at http://192.168.1.1 ..."
-  # uhttpd serves /www on port 80; CGI handles upload/flash
-  /usr/sbin/uhttpd -f -h /www -r zx-uboot -p 80 &
-  echo "[*] Web recovery running. Press Ctrl+C to return to menu."
-  sh
-}
-
-cli() {
-  echo "[*] Dropping to shell. Type 'exit' to return to menu."
-  sh
-}
-
-show_part() {
-  echo "=== MTD partitions ==="; cat /proc/mtd
-  echo "=== UBI volumes ==="; for v in /sys/class/ubi/ubi0_*; do [ -r "$v/name" ] && echo "$(cat $v/name)"; done
-  echo "=== boot slot ==="; strings /dev/$(awk '/others/{gsub(/"/,"",$1);sub(/:/,"",$1);print $1}' /proc/mtd | head -1) 2>/dev/null | grep -i BootImageNum | head -1
-}
-
-while true; do
+# ---- menu actions ----
+do_boot() {
   echo
-  echo "=========================================="
-  echo " zx-uboot  (SG350H / ZX279133)"
-  echo "------------------------------------------"
-  echo "  1) Boot installed system (ZWRT)"
-  echo "  2) Web recovery (tftp/flash)"
-  echo "  3) Command line"
-  echo "  4) Show partitions"
-  echo "  5) Reboot"
-  echo "=========================================="
-  printf "Select [1-5]: "
-  read -r c
+  echo "  [BOOT] Booting installed ZWRT from UBI..."
+  # Boot chain (per confirmed SG350H flow, do NOT overthink):
+  #   zxboot -> mtd3/kernel0 = this minimal recovery system
+  #   -> boot to UBI system start address (ZWRT rootfs)
+  # BootImageNum stays 0; no slot switch, no bootcmd edit, no kexec-to-kernel1.
+  # Exact boot target (UBI volume / address) to be wired per ZWRT layout.
+  echo "  [BOOT] boot target TBD - see docs/BOOT-CHAIN.md"
+  sh
+}
+do_web() {
+  stty "$SAVED_TTY" 2>/dev/null
+  echo
+  echo "  [WEB] Web recovery mode"
+  echo "  [WEB] LAN IP 192.168.1.1 -> open http://192.168.1.1/"
+  mkdir -p /www /tmp
+  /usr/sbin/uhttpd -f -h /www -r zx-uboot -p 80 2>/dev/null &
+  UHTTPD_PID=$!
+  echo "  [WEB] uhttpd started (pid $UHTTPD_PID). Press Ctrl+C to return."
+  # keep the menu alive on console but let web run; wait for a key then shell
+  sh
+  kill "$UHTTPD_PID" 2>/dev/null || true
+}
+do_tftp() {
+  stty "$SAVED_TTY" 2>/dev/null
+  echo
+  echo "  [TFTP] Auto recovery (auto download)"
+  if [ -x /sbin/zxtftp ]; then /sbin/zxtftp; else
+    echo "  [TFTP] no auto-download script; dropping to command line"
+    sh
+  fi
+}
+do_cli() {
+  stty "$SAVED_TTY" 2>/dev/null
+  echo
+  echo "  [CMD] Command line (type 'exit' to return to menu)"
+  sh
+  # re-enter single-key mode when returning to menu
+  stty -echo -icanon min 1 time 0 2>/dev/null
+}
+do_reboot() {
+  echo
+  echo "  [BOOT] Rebooting..."
+  sync; reboot -f
+}
+
+run_sel() {
+  case "$1" in
+    0) do_boot   ;;
+    1) do_web    ;;
+    2) do_tftp   ;;
+    3) do_cli    ;;
+    4) do_reboot ;;
+  esac
+}
+
+draw() {
+  local remain="$1" i mark
+  printf '\033[2J\033[H'
+  printf '\n'
+  printf '  ZX27913x Boot Menu  (SG350H)\n'
+  printf '  ========================================\n'
+  i=0
+  for label in "Boot system" "Web recovery   (HTTP upload)" "TFTP recovery  (auto download)" "Command line   (shell)" "Reboot"; do
+    if [ "$i" -eq "$SEL" ]; then mark='>' else mark=' '; fi
+    printf '  %s [%d] %s\n' "$mark" "$i" "$label"
+    i=$((i+1))
+  done
+  printf '  ========================================\n'
+  if [ "$remain" -ge 0 ]; then
+    printf '  Booting system in %d s  (press any key to stop)\n' "$remain"
+  else
+    printf '  UP/DOWN to move, ENTER to select (or press 0-4)\n'
+  fi
+}
+
+# Save tty, switch to single-key mode so read -n 1 sees keys without Enter.
+SAVED_TTY=$(stty -g 2>/dev/null)
+stty -echo -icanon min 1 time 0 2>/dev/null
+gpio_init
+
+# ---------- countdown phase (5s; any key stops; reset 2s -> web) ----------
+remain=$COUNTDOWN
+held=0
+key=''
+while [ "$remain" -gt 0 ]; do
+  draw "$remain"
+  # read one key within 1 second (busybox ash: integer seconds)
+  if read -t 1 -n 1 k 2>/dev/null; then
+    key="$k"; remain=-1; break
+  fi
+  # reset/restore key held?
+  if reset_pressed; then
+    held=$((held+1))
+    if [ "$held" -ge 2 ]; then
+      echo
+      echo "  [BOOT] Restore key held 2s -> web recovery"
+      do_web
+      # after web shell exits, continue
+      held=0
+    fi
+  else
+    held=0
+  fi
+  remain=$((remain-1))
+done
+
+if [ "$remain" -eq 0 ]; then
+  # countdown expired: auto boot (no menu interaction)
+  do_boot
+fi
+
+# ---------- navigation phase ----------
+draw -1
+ESC=$(printf '\033')
+# process the key that stopped the countdown first, then keep reading
+while true; do
+  c="$key"
+  if [ -n "$c" ]; then
+    key=''
+  else
+    c=''
+    read -n 1 c 2>/dev/null || c=''
+  fi
+  [ -z "$c" ] && continue
   case "$c" in
-    1) boot_zwrt ;;
-    2) web_recover ;;
-    3) cli ;;
-    4) show_part ;;
-    5) reboot -f ;;
-    *) echo "invalid" ;;
+    '0'|'1'|'2'|'3'|'4') run_sel "$c"; draw -1 ;;
+    'q'|'Q') do_cli; draw -1 ;;
+    "$ESC")
+      seq=''
+      read -n 1 seq 2>/dev/null || seq=''
+      [ "$seq" = '[' ] && { seq=''; read -n 1 seq 2>/dev/null || seq=''; }
+      case "$seq" in
+        A) SEL=$(( (SEL + 4) % 5 )); draw -1 ;;
+        B) SEL=$(( (SEL + 1) % 5 )); draw -1 ;;
+      esac
+      ;;
+    *) ;;
   esac
 done

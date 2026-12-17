@@ -3,7 +3,7 @@
 ## 定位
 用"极致精简的 ZWRT Linux"当底层系统，上面跑自建软件层，"模拟"标准第三方 u-boot 的
 引导+恢复能力（TTL 菜单 / tftp / web 刷机 / dhcp / 命令行），最终放在 SG350H 的 kernel0，
-由原厂 zxboot（加密不可动）引导；进去后由本系统全权接管，可刷 ZWRT 到 kernel1、切槽。
+由原厂 zxboot（加密不可动）引导；进去后由本系统全权接管：重建 UBI、刷自编译 ZWRT，最后 boot 到 UBI 系统起始地址。全程 BootImageNum=0，不切槽。
 
 ## 两层架构
 ```
@@ -13,7 +13,7 @@ zx-uboot
 │   ├── tftp 服务               （u-boot 必备：接收/发送镜像）
 │   ├── dhcp 服务               （给对端分配地址）
 │   ├── web 刷机页              （仿标准 u-boot 风格，参考 sg350h-bootweb/web）
-│   └── 刷写/分区管理 CLI        （mtd/nandwrite/切 BootImageNum）
+│   └── 刷写/分区管理 CLI        （mtd/nandwrite/重建 UBI）
 └── 底层系统 (system/)          —— ZWRT Linux 极致精简：
     ├── 内核：只留 基本网络(内部 GE lan2/3/4) + NAND 写盘 + 串口 + tmpfs
     │         去掉：PON/NPU offload/WiFi/VPN/USB海量存储/加密加速等
