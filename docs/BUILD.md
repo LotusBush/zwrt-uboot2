@@ -32,3 +32,11 @@ python3 $M "$ITB" OUT.bin --dummy-rootfs --slot-size 0x2000000 \
 ## 发布
 目录：`/home/work/firmware/zx27913x/uboot/<北京时间>/`；nginx 8090 root=`/home/work/firmware`，
 HTTP 路径 `http://10.16.1.10:8090/zx27913x/uboot/<北京时间>/<file>`。
+
+## kexec 跳转 ZWRT（do_boot）
+- 极简系统像 uboot 一样加载 kernel1 的 ZWRT FIT：`kexec -l <FIT>` + `kexec -e`。
+- seed 必须同时有 `CONFIG_KERNEL_KEXEC=y` 和 `CONFIG_PACKAGE_kexec-tools=y`；只写后者会因
+  `PACKAGE_kexec-tools depends on KERNEL_KEXEC` 被静默丢弃（defconfig 后 grep 确认为准）。
+- ZWRT FIT config 无 bootargs，但 ZWRT 内核 `CONFIG_CMDLINE_FORCE=y` 强制用内置 cmdline +
+  FIT 带 initrd-1 挂 UBI rootfs，所以 kexec -l 不需 --command-line。
+- kernel1 FIT 从 +0x1e0 起（480B 厂商头），`dd bs=480 skip=1` 剥头后 kexec。

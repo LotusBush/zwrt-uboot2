@@ -65,6 +65,8 @@ CONFIG_PACKAGE_uhttpd=y
 CONFIG_PACKAGE_dnsmasq=y
 CONFIG_PACKAGE_dropbear=y
 CONFIG_PACKAGE_kmod-zte-direct-ge=y
+CONFIG_KERNEL_KEXEC=y
+CONFIG_PACKAGE_kexec-tools=y
 SEED
 rm -rf tmp
 make defconfig > /home/work/zx21973x/temp/rebuild-defconfig.log 2>&1
