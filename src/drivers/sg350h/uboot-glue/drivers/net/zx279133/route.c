@@ -1,0 +1,528 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Internal direct-GE routes from ZWRT zx279133-np.c. */
+
+#include <asm/io.h>
+#include <asm/unaligned.h>
+#include <linux/errno.h>
+#include <linux/iopoll.h>
+#include <linux/if_ether.h>
+#include <linux/string.h>
+#include "zx279133.h"
+
+#define SPA_AUTO_GATE		0x00b8
+#define SPA_AUTO_GATE_EN	BIT(12)
+#define SPA_CMD			0x8054
+#define SPA_STATUS		0x8058
+#define SPA_DATA		0x805c
+#define SPA_CMD_MASK		GENMASK(27, 0)
+#define SPA_READ		BIT(27)
+
+#define PPU_AGCLK		0x001c
+#define PPU_AGCLK_MASK		GENMASK(12, 0)
+#define SMMU_CMD		0x48004
+#define SMMU_ADDR		0x48008
+#define SMMU_WDATA		0x4800c
+#define SMMU_STATUS		0x4801c
+#define SMMU_RDATA		0x48024
+#define SMMU_ADDR_MASK		GENMASK(27, 0)
+#define SMMU_CMD_MASK		GENMASK(31, 11)
+#define SMMU_READ		0x0c000000
+#define SMMU_WRITE		0x8c000000
+#define IND_TIMEOUT_US		1000
+
+/* ZX279133 uses the base block numbers without the ZX279132 QMG shifts. */
+#define GLOBAL_ERAM_BASE	16384
+#define WANID_ERAM_BASE		16386
+#define WANID_COUNT		32
+#define WANID_L3_MTU		1996
+#define PPU_IKEY_AFULL		0x9043c
+#define PPU_CLUSTER_ME		0x90350
+#define PPU_CLUSTER_ME_WORDS	16
+#define PPU_PKT_TYPE_DETAIL	0x9045c
+#define MF_ERAM_BASE		17106
+#define PROTOCOL_ERAM_BASE	21266
+#define PORT_TYPE_ERAM_BASE	23026
+#define ERAM_BLOCK_SHIFT	7
+#define LAN_ATTR		0x148c0000
+
+int zx279133_spa_access(void __iomem *nppt, u32 mem, u32 word, u32 *value,
+                      bool read)
+{
+	u32 gate = readl(nppt + SPA_AUTO_GATE);
+	u32 cmd, status;
+	int ret;
+
+	if (gate & SPA_AUTO_GATE_EN)
+		writel(gate & ~SPA_AUTO_GATE_EN, nppt + SPA_AUTO_GATE);
+	ret = readl_poll_sleep_timeout(nppt + SPA_STATUS, status, status & BIT(0),
+				 1, IND_TIMEOUT_US);
+	if (ret)
+		goto restore;
+	cmd = (mem << 20) | word | (read ? SPA_READ : 0);
+	clrsetbits_le32(nppt + SPA_CMD, SPA_CMD_MASK, cmd);
+	if (read) {
+		ret = readl_poll_sleep_timeout(nppt + SPA_STATUS, status,
+					 status & BIT(0), 1, IND_TIMEOUT_US);
+		if (!ret)
+			*value = readl(nppt + SPA_DATA);
+	} else {
+		writel(*value, nppt + SPA_DATA);
+	}
+restore:
+	if (gate & SPA_AUTO_GATE_EN)
+		writel(gate, nppt + SPA_AUTO_GATE);
+	return ret;
+}
+
+static int spa_write(void __iomem *nppt, u32 mem, u32 word, u32 value)
+{
+	return zx279133_spa_access(nppt, mem, word, &value, false);
+}
+
+static int smmu_wait(void __iomem *pps)
+{
+	u32 status;
+
+	return readl_poll_sleep_timeout(pps + SMMU_STATUS, status,
+				  status & GENMASK(1, 0), 1, IND_TIMEOUT_US);
+}
+
+/* The caller serializes the shared indirect engines during NPPT setup. */
+static int smmu_access(void __iomem *pps, u32 addr, const u32 *write_data,
+		       unsigned int words, u32 cmd, u32 *read_data)
+{
+	bool paused = (readl(pps + PPU_AGCLK) & PPU_AGCLK_MASK) == 1;
+	int i, ret;
+
+	if (paused)
+		clrbits_le32(pps + PPU_AGCLK, BIT(0));
+	ret = smmu_wait(pps);
+	if (ret)
+		goto restore;
+	clrsetbits_le32(pps + SMMU_ADDR, SMMU_ADDR_MASK,
+			addr & SMMU_ADDR_MASK);
+	if (write_data)
+		for (i = words - 1; i >= 0; i--)
+			writel(write_data[i], pps + SMMU_WDATA + i * sizeof(u32));
+	clrsetbits_le32(pps + SMMU_CMD, SMMU_CMD_MASK,
+			cmd);
+	ret = smmu_wait(pps);
+	if (!ret && read_data)
+		for (i = 0; i < 4; i++)
+			read_data[i] = readl(pps + SMMU_RDATA + (3 - i) * sizeof(u32));
+restore:
+	if (paused)
+		setbits_le32(pps + PPU_AGCLK, BIT(0));
+	return ret;
+}
+
+int zx279133_smmu0_write(void __iomem *pps, u32 addr, const u32 *data,
+			 unsigned int words, u32 cmd)
+{
+	return smmu_access(pps, addr, data, words, cmd, NULL);
+}
+
+static int smmu_transfer(void __iomem *pps, u32 block, const u32 *data,
+			 u32 *read_data)
+{
+	return smmu_access(pps, block << ERAM_BLOCK_SHIFT, data, 4,
+			   data ? SMMU_WRITE : SMMU_READ, read_data);
+}
+
+static const u32 lan_protocol[16][4] = {
+	{ 0x40024002, 0x14144002, 0x58181818, 0x58185818 },
+	{ 0x58185818, 0x58185818, 0x58185818, 0x58185818 },
+	{ 0x58185818, 0x58185818, 0x58185818, 0x58185818 },
+	{ 0x58185818, 0x58185818, 0x58185818, 0x58185010 },
+	{ 0x50105818, 0x58185818, 0x58185818, 0x58185818 },
+	{ 0x58185818, 0x58185818, 0x58181818, 0x18181818 },
+	{ 0x18185818, 0x58185818, 0x58185818, 0x58185818 },
+	{ 0x58185818, 0x58185818, 0x58185818, 0x58185818 },
+	{ 0x58185818, 0x58185818, 0x58185818, 0x18185818 },
+	{ 0x08085818, 0x48084002, 0x58180808, 0x48084808 },
+	{ 0x54145414, 0x58185414, 0x58184014, 0x58185818 },
+	{ 0x58185818, 0x58185818, 0x58185818, 0x58185818 },
+	{ 0x48084808, 0x58185818, 0x58185818, 0x58185818 },
+	{ 0x58185818, 0x58185818, 0x58185818, 0x58185818 },
+	{ 0x58185818, 0x58185818, 0x58185818, 0x58185818 },
+	{ 0x58185818, 0x58185818, 0x58185818, 0x58185818 },
+};
+
+/* Called after shared NP/PPU table setup and before admitting LAN packets. */
+int zx279133_direct_lan_route(void __iomem *nppt, void __iomem *pps,
+			     unsigned int port)
+{
+	static const struct {
+		u8 word;
+		u32 value;
+	} attrs[] = {
+		{ 1, 0x0000088f }, { 10, 0x01f4000c }, { 13, 0x00008008 },
+		{ 17, 0x0e014400 }, { 18, 0x000001f1 },
+	};
+	static const u16 cpu_types[] = { 0, 1, 128, 129 };
+	static const u32 mf[4] = { 0, 0x0e014400, 0x000001f1, LAN_ATTR };
+	static const u32 port_type[4] = { 0x00000040, 0, 0, BIT(31) };
+	u32 cpu, dst, block, entry[4];
+	unsigned int i;
+	int ret;
+
+	if (port < 2 || port > 4)
+		return -EINVAL;
+	ret = zx279133_spa_access(nppt, 0, 0, &cpu, true);
+	if (ret)
+		return ret;
+	cpu = (cpu & ~GENMASK(23, 0)) | 0x463;
+	ret = spa_write(nppt, 0, 0, cpu);
+	if (ret)
+		return ret;
+	ret = spa_write(nppt, 0, 10, 0x01f4000c);
+	if (ret)
+		return ret;
+	ret = zx279133_spa_access(nppt, 0, 0, &cpu, true);
+	if (ret)
+		return ret;
+	ret = zx279133_spa_access(nppt, port, 0, &dst, true);
+	if (ret)
+		return ret;
+	ret = spa_write(nppt, port, 0, (dst & ~GENMASK(23, 0)) |
+			(cpu & GENMASK(23, 0)));
+	if (ret)
+		return ret;
+	for (i = 0; i < ARRAY_SIZE(attrs); i++) {
+		ret = spa_write(nppt, port, attrs[i].word, attrs[i].value);
+		if (ret)
+			return ret;
+	}
+
+	block = PROTOCOL_ERAM_BASE + port * ARRAY_SIZE(lan_protocol);
+	for (i = 0; i < ARRAY_SIZE(lan_protocol); i++) {
+		memcpy(entry, lan_protocol[i], sizeof(entry));
+		/* Direct Ethernet protocol reasons 30 and 33. */
+		if (i == 30 / 8)
+			entry[(30 % 8) / 2] |= BIT(1);
+		if (i == 33 / 8)
+			entry[(33 % 8) / 2] |= BIT(17);
+		ret = smmu_transfer(pps, block + i, entry, NULL);
+		if (ret)
+			return ret;
+	}
+	ret = spa_write(nppt, port, 19, LAN_ATTR);
+	if (ret)
+		return ret;
+	ret = smmu_transfer(pps, MF_ERAM_BASE + port, mf, NULL);
+	if (ret)
+		return ret;
+	ret = smmu_transfer(pps, MF_ERAM_BASE + port, NULL, entry);
+	if (ret)
+		return ret;
+	ret = smmu_transfer(pps, PORT_TYPE_ERAM_BASE + port, port_type, NULL);
+	if (ret)
+		return ret;
+	for (i = 0; i < ARRAY_SIZE(cpu_types); i++) {
+		ret = spa_write(nppt, 0x40, cpu_types[i], 0x00f7c000);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
+/* SDT 1 and downstream SPA defaults after all internal LAN routes. */
+int zx279133_lan_global_route(void __iomem *nppt, void __iomem *pps,
+			      struct zx279133_lan_tm *state)
+{
+	u32 data[4];
+	int ret;
+
+	ret = smmu_transfer(pps, GLOBAL_ERAM_BASE, NULL, data);
+	if (ret)
+		return ret;
+	data[0] = (data[0] & ~(GENMASK(29, 20) | GENMASK(13, 8))) | (0x3f << 8);
+	data[1] &= ~GENMASK(5, 0);
+	data[3] &= ~(BIT(18) | BIT(28));
+	clrsetbits_le32(nppt + 0x8000, GENMASK(11, 6) | BIT(27), 0x3f << 6);
+	clrsetbits_le32(nppt + 0x10, GENMASK(19, 14) | 0x10f, 0xf8000);
+	ret = zx279133_uopc_apply_no_wan(nppt, state);
+	if (ret)
+		return ret;
+	return smmu_transfer(pps, GLOBAL_ERAM_BASE, data, NULL);
+}
+
+static int wanid_set_mac(void __iomem *pps, unsigned int wanid, const u8 *mac)
+{
+	u32 data[4];
+	int ret;
+
+	ret = smmu_transfer(pps, WANID_ERAM_BASE + wanid, NULL, data);
+	if (ret)
+		return ret;
+	data[2] = get_unaligned_be32(mac + 2);
+	data[3] = (data[3] & ~GENMASK(15, 0)) | get_unaligned_be16(mac);
+	return smmu_transfer(pps, WANID_ERAM_BASE + wanid, data, NULL);
+}
+
+static int wanid_set_cpu_macs(void __iomem *pps, const u8 *mac)
+{
+	u8 next_mac[ETH_ALEN];
+	int i, ret;
+
+	ret = wanid_set_mac(pps, 0, mac);
+	if (ret)
+		return ret;
+	memcpy(next_mac, mac, sizeof(next_mac));
+	for (i = ETH_ALEN - 1; i >= 0; i--) {
+		if (++next_mac[i])
+			break;
+	}
+	ret = wanid_set_mac(pps, 1, next_mac);
+	if (ret)
+		return ret;
+	return wanid_set_mac(pps, 16, mac);
+}
+
+/* Run after SE table creation and microcode load, before port setup. */
+int zx279133_ppu_tables_prepare(void __iomem *pps, const u8 *mac,
+			       struct zx279133_ppu_tables *state)
+{
+	/* Direct multi-port defaults, no WAN and flat Q0. */
+	u32 data[4] = { 0x00003f00, 0x01f30000, 0, 0x40905400 };
+	int i, ret;
+
+	clrbits_le32(pps + PPU_IKEY_AFULL, GENMASK(4, 0));
+	ret = smmu_transfer(pps, GLOBAL_ERAM_BASE, data, NULL);
+	if (ret)
+		return ret;
+	for (i = 0; i < WANID_COUNT; i++) {
+		ret = smmu_transfer(pps, WANID_ERAM_BASE + i, NULL, data);
+		if (ret)
+			return ret;
+		data[0] = (data[0] & ~GENMASK(15, 0)) | WANID_L3_MTU;
+		ret = smmu_transfer(pps, WANID_ERAM_BASE + i, data, NULL);
+		if (ret)
+			return ret;
+	}
+	ret = wanid_set_cpu_macs(pps, mac);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < PPU_CLUSTER_ME_WORDS; i++)
+		state->me[i] = readl(pps + PPU_CLUSTER_ME + 4 * i);
+	state->pkt_type = readl(pps + PPU_PKT_TYPE_DETAIL);
+	for (i = 0; i < PPU_CLUSTER_ME_WORDS; i++)
+		writel(1, pps + PPU_CLUSTER_ME + 4 * i);
+	writel(1, pps + PPU_PKT_TYPE_DETAIL);
+	state->prepared = true;
+	return 0;
+}
+
+void zx279133_ppu_tables_restore(void __iomem *pps,
+				 struct zx279133_ppu_tables *state)
+{
+	unsigned int i;
+
+	if (!state->prepared)
+		return;
+	for (i = 0; i < PPU_CLUSTER_ME_WORDS; i++)
+		writel(state->me[i], pps + PPU_CLUSTER_ME + 4 * i);
+	writel(state->pkt_type, pps + PPU_PKT_TYPE_DETAIL);
+	state->prepared = false;
+}
+
+static int mf_port_attr_set(void __iomem *nppt, void __iomem *pps,
+			    u8 port, u8 companion, u32 flags)
+{
+	u32 entry[4], attr;
+	int ret;
+
+	ret = zx279133_spa_access(nppt, port, 19, &attr, true);
+	if (ret)
+		return ret;
+	attr |= flags;
+	ret = spa_write(nppt, port, 19, attr);
+	if (ret)
+		return ret;
+	ret = spa_write(nppt, companion, 19, attr);
+	if (ret)
+		return ret;
+	ret = smmu_transfer(pps, MF_ERAM_BASE + port, NULL, entry);
+	if (ret)
+		return ret;
+	entry[3] = attr;
+	ret = smmu_transfer(pps, MF_ERAM_BASE + port, entry, NULL);
+	if (ret)
+		return ret;
+	return smmu_transfer(pps, MF_ERAM_BASE + port, NULL, entry);
+}
+
+/* Shared MF startup precedes the selected direct-LAN port configuration. */
+int zx279133_mf_prepare(void __iomem *nppt, void __iomem *pps)
+{
+	static const u8 companion[] = { 14, 1, 2, 3, 4, 10 };
+	unsigned int port;
+	int ret;
+
+	for (port = 0; port < ARRAY_SIZE(companion); port++) {
+		ret = mf_port_attr_set(nppt, pps, port, companion[port],
+				       BIT(18) | (port == 0 ? BIT(17) : 0));
+		if (ret)
+			return ret;
+	}
+
+	/* CPU-originated IDM frames enter PPU logical port 15. */
+	return mf_port_attr_set(nppt, pps, 15, 15, BIT(18));
+}
+
+#define SE_PLCR_CMD		0x58000
+#define SE_PLCR_ADDR		0x58004
+#define SE_PLCR_WDATA		0x58008
+#define SE_PLCR_RDATA		0x5800c
+#define SE_PLCR_AUTO_GATE	BIT(2)
+
+static u32 se_plcr_access(void __iomem *pps, u32 addr, u32 value, bool read)
+{
+	bool gated = readl(pps + PPU_AGCLK) & SE_PLCR_AUTO_GATE;
+
+	if (gated)
+		clrbits_le32(pps + PPU_AGCLK, SE_PLCR_AUTO_GATE);
+	writel(addr | (read ? BIT(31) : 0), pps + SE_PLCR_ADDR);
+	if (!read)
+		writel(value, pps + SE_PLCR_WDATA);
+	writel(1, pps + SE_PLCR_CMD);
+	if (read)
+		value = readl(pps + SE_PLCR_RDATA);
+	if (gated)
+		setbits_le32(pps + PPU_AGCLK, SE_PLCR_AUTO_GATE);
+	return value;
+}
+
+int zx279133_se_plcr_prepare(void __iomem *pps)
+{
+	static const struct {
+		u32 addr;
+		u32 value;
+	} config[] = {
+		{ 0x280017, 40960 }, { 0x280016, 3 }, { 0x280018, 62500 },
+		{ 0x280015, 1 }, { 0x30000e, 24 }, { 0x300010, 8000 },
+		{ 0x28001f, 16000 }, { 0x280014, 33000 },
+	};
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(config); i++)
+		se_plcr_access(pps, config[i].addr, config[i].value, false);
+	for (i = 0; i < 20; i++) {
+		if (se_plcr_access(pps, 0x30000f, 0, true) & BIT(0))
+			return 0;
+	}
+	return -ETIMEDOUT;
+}
+
+#define SPA_TPID_BASE 0x8284
+#define SPA_TRAP_ETH_TYPE 0x82e4
+#define SPA_ONU_MAC_BASE 0x8300
+#define SPA_TRAP_DMAC_BASE 0x8398
+#define SPA_MAC_STRIDE 8
+
+static void spa_set_addr(void __iomem *slot, const u8 *addr)
+{
+	writel(addr ? get_unaligned_be32(addr + 2) : U32_MAX, slot);
+	clrsetbits_le32(slot + 4, GENMASK(15, 0),
+			addr ? get_unaligned_be16(addr) : 0x7fff);
+}
+
+int zx279133_lan_set_cpu_mac(void __iomem *nppt, void __iomem *pps, const u8 *mac)
+{
+	int ret = wanid_set_cpu_macs(pps, mac);
+
+	if (!ret)
+		spa_set_addr(nppt + SPA_ONU_MAC_BASE, mac);
+	return ret;
+}
+
+static int spa_update(void __iomem *nppt, u32 mem, u32 word, u32 mask, u32 bits)
+{
+	u32 value;
+	int ret;
+
+	ret = zx279133_spa_access(nppt, mem, word, &value, true);
+	if (ret)
+		return ret;
+	return spa_write(nppt, mem, word, (value & ~mask) | bits);
+}
+
+int zx279133_spa_prepare(void __iomem *nppt, const u8 *mac,
+			 struct zx279133_spa_state *state)
+{
+	static const u32 tpid[] = {
+		0x88a88100, 0x92009100, 0x07020701, 0x81000703,
+	};
+	unsigned int i;
+	int ret;
+
+	for (i = 0; i < ARRAY_SIZE(state->tpid); i++)
+		state->tpid[i] = readl(nppt + SPA_TPID_BASE + 4 * i);
+	for (i = 0; i < ARRAY_SIZE(state->trap_ethtype); i++)
+		state->trap_ethtype[i] = readl(nppt + SPA_TRAP_ETH_TYPE + 4 * i);
+	for (i = 0; i < ARRAY_SIZE(state->onu_mac); i++)
+		state->onu_mac[i] = readl(nppt + SPA_ONU_MAC_BASE + 4 * i);
+	for (i = 0; i < ARRAY_SIZE(state->trap_mac); i++)
+		state->trap_mac[i] = readl(nppt + SPA_TRAP_DMAC_BASE + 4 * i);
+	state->crc_mode = readl(nppt + 0x8000);
+	state->prepared = true;
+
+	for (i = 0; i < ARRAY_SIZE(tpid); i++)
+		writel(tpid[i], nppt + SPA_TPID_BASE + 4 * i);
+	for (i = 0; i < 3; i++)
+		writel(0, nppt + SPA_TRAP_ETH_TYPE + 4 * i);
+	for (i = 0; i < 16; i++)
+		spa_set_addr(nppt + SPA_ONU_MAC_BASE + SPA_MAC_STRIDE * i, NULL);
+	spa_set_addr(nppt + SPA_ONU_MAC_BASE, mac);
+	for (i = 0; i < 4; i++)
+		spa_set_addr(nppt + SPA_TRAP_DMAC_BASE + SPA_MAC_STRIDE * i, NULL);
+	clrsetbits_le32(nppt + 0x8000, GENMASK(19, 12) | BIT(27), 7 << 12);
+
+	for (i = 0; i < 64; i++) {
+		u32 attr8 = (i == 10 || i == 12 || i == 14) ? 6 : 7;
+
+		ret = spa_update(nppt, i, 10, GENMASK(27, 0), 0x0a00000c);
+		if (ret)
+			goto restore;
+		ret = spa_update(nppt, i, 1, GENMASK(11, 0), attr8 | (0x111 << 3));
+		if (ret)
+			goto restore;
+		ret = spa_update(nppt, i, 13, GENMASK(23, 0), 0x8008);
+		if (ret)
+			goto restore;
+	}
+	ret = spa_update(nppt, 15, 13, GENMASK(23, 0), 0x8008);
+	if (ret)
+		goto restore;
+	for (i = 49; i < 55; i++) {
+		ret = spa_update(nppt, i, 0, GENMASK(23, 21), 7 << 21);
+		if (ret)
+			goto restore;
+	}
+	return 0;
+restore:
+	zx279133_spa_restore(nppt, state);
+	return ret;
+}
+
+/* Restore MMIO after packet admission has been stopped. Indirect tables are
+ * reconstructed on the next cold initialization, as in ZWRT's SPA restore.
+ */
+void zx279133_spa_restore(void __iomem *nppt, struct zx279133_spa_state *state)
+{
+	unsigned int i;
+
+	if (!state->prepared)
+		return;
+	for (i = 0; i < ARRAY_SIZE(state->tpid); i++)
+		writel(state->tpid[i], nppt + SPA_TPID_BASE + 4 * i);
+	for (i = 0; i < ARRAY_SIZE(state->trap_ethtype); i++)
+		writel(state->trap_ethtype[i], nppt + SPA_TRAP_ETH_TYPE + 4 * i);
+	for (i = 0; i < ARRAY_SIZE(state->onu_mac); i++)
+		writel(state->onu_mac[i], nppt + SPA_ONU_MAC_BASE + 4 * i);
+	for (i = 0; i < ARRAY_SIZE(state->trap_mac); i++)
+		writel(state->trap_mac[i], nppt + SPA_TRAP_DMAC_BASE + 4 * i);
+	writel(state->crc_mode, nppt + 0x8000);
+	state->prepared = false;
+}

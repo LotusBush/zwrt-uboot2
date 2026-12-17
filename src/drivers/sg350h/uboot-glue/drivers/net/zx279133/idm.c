@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-2.0+
+/* IDM descriptor ABI for SG350H internal direct GE. */
+
+#include <asm/byteorder.h>
+#include <asm/io.h>
+#include <linux/build_bug.h>
+#include <linux/errno.h>
+#include <linux/if_ether.h>
+#include <linux/string.h>
+#include "zx279133.h"
+
+#define ZX_IDM_RX_LENGTH	GENMASK(13, 0)
+#define ZX_IDM_RX_BAD_FLAGS	(BIT(14) | BIT(15))
+#define ZX_IDM_RX_SOURCE_SHIFT	16
+#define ZX_IDM_RX_SOURCE_MASK	0x3f
+
+static_assert(sizeof(struct zx279133_idm_desc) == 32);
+
+/* dma is the bus address of bounce. The caller owns cache maintenance and
+ * must keep bounce and desc live until the hardware completes the request.
+ */
+int zx279133_idm_encode_tx(struct zx279133_idm_desc *desc, void *bounce,
+			   const void *frame, unsigned int len, u32 dma,
+			   unsigned int hw_port)
+{
+	unsigned int wire_len = len < ETH_ZLEN ? ETH_ZLEN : len;
+
+	if (hw_port < 2 || hw_port > 4 || !dma)
+		return -EINVAL;
+	if (len < ETH_HLEN || len > ZX279133_TX_FRAME_MAX)
+		return -EMSGSIZE;
+	if (wire_len - 1 > U32_MAX - dma)
+		return -ERANGE;
+
+	memcpy(bounce, frame, len);
+	memset((u8 *)bounce + len, 0, wire_len - len);
+	memset(desc, 0, sizeof(*desc));
+	desc->address = cpu_to_le32(dma);
+	desc->length_flags = cpu_to_le32((wire_len << 1) |
+					 (ZX279133_TX_SELECTOR << 24));
+	desc->metadata[0] = cpu_to_le32(ZX279133_IDM_TX_CONTROL |
+				       (hw_port << 16));
+	/* Ordinary direct-GE traffic uses QID 0 with SQM disabled (406). */
+	desc->metadata[4] = cpu_to_le32(0x08000000);
+	return wire_len;
+}
+
+/* RX source and length are both in descriptor word 1 (ZWRT 330/406). */
+int zx279133_idm_decode_rx(__le32 flags, unsigned int hw_port)
+{
+	u32 word = le32_to_cpu(flags);
+	unsigned int len = word & ZX_IDM_RX_LENGTH;
+	unsigned int source = (word >> ZX_IDM_RX_SOURCE_SHIFT) & ZX_IDM_RX_SOURCE_MASK;
+
+	if (word & ZX_IDM_RX_BAD_FLAGS)
+		return -EBADMSG;
+	if (len < ETH_HLEN || len > ZX279133_TX_FRAME_MAX)
+		return -EMSGSIZE;
+	if (source != hw_port)
+		return -ENOMSG;
+	return len;
+}
+
+u16 zx279133_idm_rx_count(void __iomem *idm, unsigned int queue)
+{
+	/* Each bank holds eight 16-bit counters, packed two per register. */
+	unsigned int reg;
+	u32 packed;
+
+	if (queue >= ZX279133_IDM_CPU_RX_QUEUES)
+		return 0;
+	reg = 49 + (queue >> 1);
+	packed = readl(idm + sizeof(u32) * reg);
+	return (queue & 1) ? packed >> 16 : packed;
+}

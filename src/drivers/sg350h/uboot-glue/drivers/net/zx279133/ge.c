@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* STAR SG350H internal GMII ports on the shared ZX279133 packet engine. */
+
+#include <console.h>
+#include <dm.h>
+#include <linux/delay.h>
+#include <linux/errno.h>
+#include <linux/string.h>
+#include <miiphy.h>
+#include <net.h>
+#include <phy.h>
+#include <time.h>
+#include "zx279133.h"
+
+struct zx_ge_parent {
+	struct zx279133_nppt_config cfg;
+	struct zx279133_nppt_state state;
+	struct zx279133_idm_ring ring;
+	struct udevice *owner;
+	u8 mac[ETH_ALEN];
+	bool mac_valid;
+};
+
+struct zx_ge_port {
+	const struct zx279133_port_profile *profile;
+	struct phy_device *phy;
+	bool phy_configured;
+};
+
+static int zx_ge_parent_probe(struct udevice *dev)
+{
+	struct zx_ge_parent *shared = dev_get_priv(dev);
+	struct zx279133_nppt_config *cfg = &shared->cfg;
+
+	cfg->base = dev_remap_addr_index(dev, 0);
+	cfg->pps = dev_remap_addr_index(dev, 1);
+	cfg->topcrm = dev_remap_addr_index(dev, 2);
+	cfg->cci = dev_remap_addr_index(dev, 3);
+	if (!cfg->base || !cfg->pps || !cfg->topcrm || !cfg->cci)
+		return -EINVAL;
+	return 0;
+}
+
+static int zx_ge_port_bind(struct udevice *dev)
+{
+	const char *label = dev_read_string(dev, "label");
+
+	if (!label || !*label)
+		return -EINVAL;
+	return device_set_name(dev, label);
+}
+
+static int zx_ge_port_probe(struct udevice *dev)
+{
+	static const struct zx279133_port_profile ports[] = {
+		{ .port_idx = 2, .smac_idx = 1, .hw_port = 2, .phy_addr = 11 },
+		{ .port_idx = 1, .smac_idx = 2, .hw_port = 3, .phy_addr = 12 },
+		{ .port_idx = 0, .smac_idx = 3, .hw_port = 4, .phy_addr = 13 },
+	};
+	struct zx_ge_port *port = dev_get_priv(dev);
+	ofnode phy, bus;
+	u32 reg, phy_addr;
+	int ret;
+
+	ret = dev_read_u32(dev, "reg", &reg);
+	if (ret || reg < 1 || reg > ARRAY_SIZE(ports) ||
+	    dev_read_phy_mode(dev) != PHY_INTERFACE_MODE_GMII)
+		return -EINVAL;
+	port->profile = &ports[reg - 1];
+	phy = dev_get_phy_node(dev);
+	if (!ofnode_valid(phy) || ofnode_read_u32(phy, "reg", &phy_addr) ||
+	    phy_addr != port->profile->phy_addr)
+		return -EINVAL;
+	bus = ofnode_get_parent(phy);
+	if (!ofnode_valid(bus) || ofnode_get_addr(bus) != 0x14f01000)
+		return -EINVAL;
+	return 0;
+}
+
+/* ZWRT sg351_ge_phy_hw_init(): internal C22 PHY enable and AN restart. */
+static int zx_ge_phy_hw_init(struct phy_device *phy)
+{
+	int bmcr, ret;
+
+	ret = phy_write(phy, MDIO_DEVAD_NONE, 0x17, 0x2448);
+	if (ret < 0)
+		return ret;
+	ret = phy_write(phy, MDIO_DEVAD_NONE, 0x15, 0x0000);
+	if (ret < 0)
+		return ret;
+	bmcr = phy_read(phy, MDIO_DEVAD_NONE, MII_BMCR);
+	if (bmcr < 0)
+		return bmcr;
+	if (bmcr == 0xffff)
+		return -ENODEV;
+	bmcr &= ~BMCR_PDOWN;
+	bmcr |= BMCR_ANENABLE | BMCR_ANRESTART;
+	return phy_write(phy, MDIO_DEVAD_NONE, MII_BMCR, bmcr);
+}
+
+/* BMSR link status is latched low. Use its second read for this open. */
+static int zx_ge_phy_wait_link(struct phy_device *phy)
+{
+	const int ready = BMSR_LSTATUS | BMSR_ANEGCOMPLETE;
+	ulong start = get_timer(0);
+	int status, ret;
+
+	phy->link = 0;
+	phy->autoneg = AUTONEG_ENABLE;
+	do {
+		status = phy_read(phy, MDIO_DEVAD_NONE, MII_BMSR);
+		if (status < 0)
+			return status;
+		if (status == 0xffff)
+			return -ENODEV;
+		status = phy_read(phy, MDIO_DEVAD_NONE, MII_BMSR);
+		if (status < 0)
+			return status;
+		if (status == 0xffff)
+			return -ENODEV;
+		if ((status & ready) == ready) {
+			ret = genphy_parse_link(phy);
+			if (!ret)
+				phy->link = 1;
+			return ret;
+		}
+		if (ctrlc())
+			return -EINTR;
+		mdelay(50);
+	} while (get_timer(start) < CONFIG_PHY_ANEG_TIMEOUT);
+
+	return -ETIMEDOUT;
+}
+
+static int zx_ge_start(struct udevice *dev)
+{
+	struct zx_ge_parent *shared = dev_get_priv(dev_get_parent(dev));
+	struct zx_ge_port *port = dev_get_priv(dev);
+	struct eth_pdata *pdata = dev_get_plat(dev);
+	const char *stage = NULL;
+	int ret;
+
+	if (shared->owner)
+		return shared->owner == dev ? 0 : -EBUSY;
+	if (!is_valid_ethaddr(pdata->enetaddr))
+		return -EINVAL;
+
+	if (!shared->ring.active) {
+		ret = zx279133_ge_board_resources(&shared->cfg, &shared->ring);
+		if (ret) {
+			printf("%s: SG350H DMA/PPU resources unavailable (%d)\n",
+			       dev->name, ret);
+			return ret;
+		}
+		ret = zx279133_nppt_prepare(&shared->cfg, &shared->state,
+					    pdata->enetaddr, &stage);
+		if (ret) {
+			printf("%s: NPPT %s failed (%d)\n", dev->name,
+			       stage ? stage : "state", ret);
+			return ret;
+		}
+		ret = zx279133_idm_ring_prepare(shared->cfg.base, &shared->ring);
+		if (ret) {
+			printf("%s: IDM setup failed (%d)\n", dev->name, ret);
+			zx279133_nppt_restore(&shared->cfg, &shared->state);
+			return ret;
+		}
+		memcpy(shared->mac, pdata->enetaddr, ETH_ALEN);
+		shared->mac_valid = true;
+	}
+
+	stage = "IDM resume";
+	ret = zx279133_idm_resume(&shared->ring);
+	if (ret)
+		goto pause;
+	if (!shared->mac_valid || memcmp(shared->mac, pdata->enetaddr, ETH_ALEN)) {
+		stage = "CPU MAC table";
+		/* A failed update can leave only some WANID slots changed. */
+		shared->mac_valid = false;
+		ret = zx279133_lan_set_cpu_mac(shared->cfg.base, shared->cfg.pps,
+					      pdata->enetaddr);
+		if (ret)
+			goto pause;
+		memcpy(shared->mac, pdata->enetaddr, ETH_ALEN);
+		shared->mac_valid = true;
+	}
+	stage = "PHY connect";
+	if (!port->phy)
+		port->phy = dm_eth_phy_connect(dev);
+	if (!port->phy) {
+		ret = -ENODEV;
+		goto pause;
+	}
+	if (!port->phy_configured) {
+		stage = "PHY config";
+		ret = phy_config(port->phy);
+		if (ret)
+			goto pause;
+		port->phy_configured = true;
+	}
+	stage = "internal PHY init";
+	ret = zx_ge_phy_hw_init(port->phy);
+	if (ret)
+		goto shutdown;
+	stage = "PHY link";
+	ret = zx_ge_phy_wait_link(port->phy);
+	if (ret)
+		goto shutdown;
+	stage = "SMAC link";
+	ret = zx279133_smac_link_up(shared->cfg.base, port->profile->smac_idx,
+				    port->phy->speed, port->phy->duplex);
+	if (ret)
+		goto shutdown;
+	shared->owner = dev;
+	printf("%s: PHY%u SMAC%u port %u, %d Mb/s %s duplex\n",
+	       dev->name, port->profile->phy_addr, port->profile->smac_idx,
+	       port->profile->hw_port, port->phy->speed,
+	       port->phy->duplex == DUPLEX_FULL ? "full" : "half");
+	return 0;
+
+shutdown:
+	phy_shutdown(port->phy);
+pause:
+	zx279133_idm_pause(&shared->ring);
+	printf("%s: %s failed (%d)\n", dev->name, stage, ret);
+	return ret;
+}
+
+static int zx_ge_send(struct udevice *dev, void *packet, int length)
+{
+	struct zx_ge_parent *shared = dev_get_priv(dev_get_parent(dev));
+	struct zx_ge_port *port = dev_get_priv(dev);
+	int ret;
+
+	if (shared->owner != dev)
+		return -ENETDOWN;
+	ret = zx279133_idm_send(&shared->ring, packet, length, port->profile->hw_port);
+	if (ret == -ETIMEDOUT)
+		printf("%s: IDM TX timeout on queue %u (last done %u)\n",
+		       dev->name, ZX279133_CPU_TX_QUEUE, shared->ring.tx_done);
+	return ret;
+}
+
+static int zx_ge_recv(struct udevice *dev, int flags, uchar **packet)
+{
+	struct zx_ge_parent *shared = dev_get_priv(dev_get_parent(dev));
+	struct zx_ge_port *port = dev_get_priv(dev);
+	int ret;
+
+	if (shared->owner != dev)
+		return -EAGAIN;
+	ret = zx279133_idm_recv(&shared->ring, port->profile->hw_port, packet);
+	if (ret == -EIO)
+		printf("%s: IDM RX descriptor outside the buffer pool\n", dev->name);
+	return ret;
+}
+
+static int zx_ge_free_pkt(struct udevice *dev, uchar *packet, int length)
+{
+	struct zx_ge_parent *shared = dev_get_priv(dev_get_parent(dev));
+
+	return zx279133_idm_free_pkt(&shared->ring, packet, length);
+}
+
+static void zx_ge_stop(struct udevice *dev)
+{
+	struct zx_ge_parent *shared = dev_get_priv(dev_get_parent(dev));
+	struct zx_ge_port *port = dev_get_priv(dev);
+
+	if (shared->owner != dev)
+		return;
+	zx279133_smac_link_down(shared->cfg.base, port->profile->smac_idx);
+	zx279133_idm_pause(&shared->ring);
+	phy_shutdown(port->phy);
+	shared->owner = NULL;
+}
+
+static const struct eth_ops zx_ge_ops = {
+	.start = zx_ge_start,
+	.send = zx_ge_send,
+	.recv = zx_ge_recv,
+	.free_pkt = zx_ge_free_pkt,
+	.stop = zx_ge_stop,
+};
+
+static const struct udevice_id zx_ge_parent_ids[] = {
+	{ .compatible = "star,sg350h-nppt" },
+	{ }
+};
+
+U_BOOT_DRIVER(zx279133_nppt) = {
+	.name = "zx279133_nppt",
+	.id = UCLASS_NOP,
+	.of_match = zx_ge_parent_ids,
+	.bind = dm_scan_fdt_dev,
+	.probe = zx_ge_parent_probe,
+	.priv_auto = sizeof(struct zx_ge_parent),
+};
+
+static const struct udevice_id zx_ge_port_ids[] = {
+	{ .compatible = "star,sg350h-internal-ge" },
+	{ }
+};
+
+U_BOOT_DRIVER(zx279133_ge) = {
+	.name = "zx279133_ge",
+	.id = UCLASS_ETH,
+	.of_match = zx_ge_port_ids,
+	.bind = zx_ge_port_bind,
+	.probe = zx_ge_port_probe,
+	.priv_auto = sizeof(struct zx_ge_port),
+	.plat_auto = sizeof(struct eth_pdata),
+	.ops = &zx_ge_ops,
+};

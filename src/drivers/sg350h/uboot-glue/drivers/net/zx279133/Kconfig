@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0+
+
+config ZX279133_MDIO
+	bool "ZTE ZX279133 MDIO controller"
+	depends on DM_MDIO && OF_CONTROL
+
+config ZX279133_GE
+	bool "ZTE ZX279133 SG350H internal GE"
+	depends on TARGET_SG350H && DM_ETH && PHYLIB && ZX279133_MDIO && OF_CONTROL && LMB
+	select PHY_GIGE
