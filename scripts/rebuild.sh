@@ -83,7 +83,7 @@ cp "$ROOT/Project/uboot/zwrt-uboot/package-src/zx-uboot/files/www/cgi-bin/recove
 chmod +x "$SYS/package/zx-uboot/files/www/cgi-bin/recovery"
 
 # preinit overrides (source of truth: package-src/base-files-overrides/)
-for f in 30_failsafe_wait 79_zx_boot_zwrt 98_zx_recovery_web 99_10_failsafe_login; do
+for f in 30_zx_boot_gate 99_10_failsafe_login; do
   cp "$ROOT/Project/uboot/zwrt-uboot/package-src/base-files-overrides/lib/preinit/$f" "$SYS/package/base-files/files/lib/preinit/$f"
 done
 

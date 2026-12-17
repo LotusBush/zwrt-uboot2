@@ -1,0 +1,91 @@
+# zx-uboot boot gate (self-contained, no hook-order dependency):
+#   * 5s countdown after system load, RESET (gpio0.0, active-low) held 2s -> web
+#   * otherwise boot ZWRT FIT from kernel1 like u-boot bootm (kexec = Linux bootm)
+#   * boot failure -> fallback web, boot continues (full RAM system, web stays up)
+
+zx_log() { echo "  ZX-UBOOT: $1"; }
+
+zx_start_web() {
+	zx_log "Web recovery mode -> http://192.168.1.1/"
+	ifconfig eth0 192.168.1.1 netmask 255.255.255.0 up 2>/dev/null || \
+		ifconfig lan2 192.168.1.1 netmask 255.255.255.0 up 2>/dev/null
+	mkdir -p /www /tmp
+	/usr/sbin/uhttpd -f -h /www -r zx-uboot -p 80 >/dev/null 2>&1 &
+	zx_log "uhttpd started"
+}
+
+zx_boot_zwrt() {
+	local k1 sz
+	k1=$(awk -v w=kernel1 '$0~/mtd[0-9]+:/{n=$4;gsub(/"/,"",n);if(n==w){d=$1;sub(/:/,"",d);print d}}' /proc/mtd 2>/dev/null | head -1)
+	zx_log "boot gate: kernel1 mtd dev = '${k1:-NONE}'"
+	[ -n "$k1" ] || { zx_log "kernel1 not found -> fallback web"; zx_start_web; return; }
+	zx_log "kexec tool: $(command -v kexec || echo MISSING)"
+	rm -f /tmp/zwrt.itb
+	dd if="/dev/$k1" of=/tmp/zwrt.itb bs=480 skip=1 2>/dev/null
+	sz=$(wc -c < /tmp/zwrt.itb 2>/dev/null || echo 0)
+	zx_log "FIT extracted from +480: ${sz} B"
+	[ "${sz:-0}" -gt 1000 ] || { zx_log "FIT extract failed -> fallback web"; zx_start_web; return; }
+	zx_log "kexec -l /tmp/zwrt.itb ..."
+	if /usr/sbin/kexec -l /tmp/zwrt.itb 2>&1; then
+		zx_log "jumping to ZWRT kernel (kexec -e)..."
+		/usr/sbin/kexec -e 2>&1
+		zx_log "kexec -e returned (failed) -> fallback web"
+	else
+		zx_log "kexec -l failed -> fallback web"
+	fi
+	zx_start_web
+}
+
+zx_gpio_setup() {
+	local g base
+	if [ ! -d /sys/class/gpio/gpio0 ]; then
+		echo 0 > /sys/class/gpio/export 2>/dev/null
+	fi
+	if [ ! -d /sys/class/gpio/gpio0 ]; then
+		# numbering base may not be 0: show what the chip exported
+		for g in /sys/class/gpio/gpiochip*; do
+			zx_log "gpiochip present: $g (base $(cat "$g/base" 2>/dev/null), ngpio $(cat "$g/ngpio" 2>/dev/null))"
+		done
+		return 1
+	fi
+	echo in > /sys/class/gpio/gpio0/direction 2>/dev/null
+	return 0
+}
+
+zx_reset_down() {
+	[ "$(cat /sys/class/gpio/gpio0/value 2>/dev/null)" = "0" ]
+}
+
+zx_boot_gate() {
+	FAILSAFE=
+	grep -q 'failsafe=' /proc/cmdline && FAILSAFE=true && export FAILSAFE
+	[ "$FAILSAFE" = "true" ] && { zx_log "cmdline failsafe -> web"; zx_start_web; return; }
+
+	local i=0 held=0 gpio_ok
+	gpio_ok=0
+	zx_gpio_setup && gpio_ok=1
+	[ "$gpio_ok" = 1 ] || zx_log "WARNING: reset key gpio0 unavailable; reset-to-web disabled this boot"
+
+	echo ""
+	zx_log "booting ZWRT in 5s  (hold RESET 2s -> Web recovery)"
+	while [ "$i" -lt 5 ]; do
+		zx_log "$((5 - i))..."
+		if [ "$gpio_ok" = 1 ] && zx_reset_down; then
+			held=$((held + 1))
+		else
+			held=0
+		fi
+		[ "$held" -ge 2 ] && break
+		sleep 1
+		i=$((i + 1))
+	done
+
+	if [ "$held" -ge 2 ]; then
+		zx_log "RESET held 2s -> Web recovery mode"
+		zx_start_web
+		return
+	fi
+	zx_boot_zwrt
+}
+
+boot_hook_add preinit_main zx_boot_gate

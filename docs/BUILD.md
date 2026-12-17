@@ -34,11 +34,19 @@ python3 $M "$ITB" OUT.bin --dummy-rootfs --slot-size 0x2000000 \
 HTTP 路径 `http://10.16.1.10:8090/zx27913x/uboot/<北京时间>/<file>`。
 
 ## 启动逻辑（web 框架版，非最终版）
-分区布局（用户定稿）：mtd1 boot(不动) / mtd2 parameter / mtd3 kernel0=精简系统 / ubi / mtd6 kernel1=ZWRT FIT / mtd7 others BootImageNum=0 / mtd14。
-- preinit `30_failsafe_wait`：5 秒倒计时，每秒采 RESET（gpio0.0 低有效），连续按住 2 秒 → FAILSAFE，`98_zx_recovery_web` 起 uhttpd(192.168.1.1:80) 进 web 刷机。
-- 未按 RESET → `79_zx_boot_zwrt`：按名找 kernel1，`dd bs=480 skip=1` 剥厂商头得 FIT，`kexec -l` + `kexec -e` 启动（kexec 即 Linux 下的 bootm，这就是本系统承担的标准 boot 引导角色）。不切槽、不改 BootImageNum、不碰 bootcmd。
-- kexec 失败/缺工具/kernel1 缺失 → 兜底 eth0=192.168.1.1 起 web。
-- preinit 覆盖源在 `package-src/base-files-overrides/lib/preinit/`（30/79/98/99），rebuild.sh 自动恢复。
+布局（用户定稿）：mtd1 boot(不动) / mtd2 parameter / mtd3 kernel0=精简系统 / ubi / mtd6 kernel1=ZWRT FIT / mtd7 others BootImageNum=0 / mtd14。
+- `30_zx_boot_gate`（preinit，自包含不依赖 hook 顺序）：系统加载完 5 秒倒计时；
+  RESET（gpio0.0 低有效，gpio sysfs）按住 2 秒 → 起 uhttpd(192.168.1.1:80)，系统继续完整启动，web 常驻。
+- 未按 → 找 kernel1 → `dd bs=480 skip=1` 剥厂商头 → `kexec -l`/`kexec -e`（kexec 即 Linux 下的 bootm）。
+- 全程带 `ZX-UBOOT:` trace；kexec 失败/kernel1 缺失 → 兜底起 web，boot 继续。
+- 不切槽、不改 BootImageNum、不碰 bootcmd。
+- 覆盖源：`package-src/base-files-overrides/lib/preinit/{30_zx_boot_gate,99_10_failsafe_login}`。
+
+## 启动门日志判读
+- `boot gate: kernel1 mtd dev = mtdX` — 找到/没找到 kernel1
+- `FIT extracted from +480: N B` — FIT 提取大小
+- `kexec -l ...` / `jumping to ZWRT kernel` — 实际跳转
+- `gpiochip present: ... (base ...)` — gpio0 export 失败时打印真实基址
 
 ## web 刷机页面
 - `http://192.168.1.1/`：设备信息、分区表、固件上传（带进度）、选目标分区、重启。
@@ -46,5 +54,5 @@ HTTP 路径 `http://10.16.1.10:8090/zx27913x/uboot/<北京时间>/<file>`。
 - 菜单（zxmenu / profile.d hook）已全部删除。
 
 ## 当前发布（框架版）
-- `/home/work/firmware/zx27913x/uboot/2026-12-17-19-56-19/zxuboot-sg350h-kernel0.bin`
-- 14028800B，SHA256 `4747296acc46be829609b0e2b6a38006f3f3753996bc3606471b6ec612ea797e`
+- `/home/work/firmware/zx27913x/uboot/2026-12-17-20-04-43/zxuboot-sg350h-kernel0.bin`
+- 14028800B，SHA256 `b8b27bf23c261ed5a42eed65b1d53f65ac42649ea3b261428fe11d6e7106ac9e`
