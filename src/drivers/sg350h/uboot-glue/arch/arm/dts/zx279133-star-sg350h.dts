@@ -110,10 +110,39 @@
 	};
 
 	nand: nand-controller@1000000 {
-		compatible = "zxic,zx-denali-nand-handoff-ro";
+		compatible = "zxic,zx-denali-nand";
 		reg = <0 0x01000000 0 0x80000>, <0 0x01080000 0 0x80000>;
 		reg-names = "denali_reg", "nand_data";
-		status = "disabled";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "okay";
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "boot";
+				reg = <0x00000000 0x00200000>;
+				read-only;
+			};
+
+			partition@200000 {
+				label = "ubiconcat0";
+				reg = <0x00200000 0x02000000>;
+			};
+
+			partition@2200000 {
+				label = "kernel1";
+				reg = <0x02200000 0x02000000>;
+			};
+
+			partition@4200000 {
+				label = "others";
+				reg = <0x04200000 0x00600000>;
+			};
+		};
 	};
 
 	nppt: ethernet-controller@19000000 {
