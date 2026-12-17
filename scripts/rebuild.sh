@@ -65,6 +65,8 @@ CONFIG_PACKAGE_uhttpd=y
 CONFIG_PACKAGE_dnsmasq=y
 CONFIG_PACKAGE_dropbear=y
 CONFIG_PACKAGE_kmod-zte-direct-ge=y
+CONFIG_KERNEL_KEXEC=y
+CONFIG_PACKAGE_kexec-tools=y
 SEED
 rm -rf tmp
 make defconfig > /home/work/zx21973x/temp/rebuild-defconfig.log 2>&1
@@ -79,6 +81,11 @@ cp "$ROOT/Project/uboot/zwrt-uboot/package-src/zx-uboot/Makefile" "$SYS/package/
 cp "$ROOT/Project/uboot/zwrt-uboot/package-src/zx-uboot/files/www/index.html" "$SYS/package/zx-uboot/files/www/index.html"
 cp "$ROOT/Project/uboot/zwrt-uboot/package-src/zx-uboot/files/www/cgi-bin/recovery" "$SYS/package/zx-uboot/files/www/cgi-bin/recovery"
 chmod +x "$SYS/package/zx-uboot/files/www/cgi-bin/recovery"
+
+# preinit overrides (source of truth: package-src/base-files-overrides/)
+for f in 30_failsafe_wait 79_zx_boot_zwrt 98_zx_recovery_web 99_10_failsafe_login; do
+  cp "$ROOT/Project/uboot/zwrt-uboot/package-src/base-files-overrides/lib/preinit/$f" "$SYS/package/base-files/files/lib/preinit/$f"
+done
 
 echo "[4/6] archive package files -> software/rootfs (source of truth is package/zx-uboot/files)"
 SW="$ROOT/Project/uboot/zwrt-uboot/software/rootfs"

@@ -1,0 +1,9 @@
+# zx-uboot: in failsafe (RESET held), serve the web recovery page.
+# Network (192.168.1.1/24) is configured by 10_indicate_preinit before this hook.
+zx_recovery_web() {
+	[ "$FAILSAFE" = "true" ] || return
+	mkdir -p /www /tmp
+	echo "  ZX-UBOOT: Web recovery -> http://192.168.1.1/"
+	/usr/sbin/uhttpd -f -h /www -r zx-uboot -p 80 >/dev/null 2>&1 &
+}
+boot_hook_add failsafe zx_recovery_web

@@ -1,0 +1,44 @@
+# Copyright (C) 2006-2010 OpenWrt.org
+# Copyright (C) 2010 Vertical Communications
+# zx-uboot: replaced keyboard failsafe with 5s countdown + RESET-key(gpio0.0) hold.
+
+zx_gpio_init() {
+	local gpio=0
+	[ -d "/sys/class/gpio/gpio$gpio" ] || echo "$gpio" > /sys/class/gpio/export 2>/dev/null
+	echo in > "/sys/class/gpio/gpio$gpio/direction" 2>/dev/null
+}
+
+zx_reset_down() {
+	[ "$(cat /sys/class/gpio/gpio0/value 2>/dev/null)" = "0" ]
+}
+
+failsafe_wait() {
+	FAILSAFE=
+	grep -q 'failsafe=' /proc/cmdline && FAILSAFE=true && export FAILSAFE
+
+	if [ "$FAILSAFE" != "true" ]; then
+		local i=0 held=0
+		zx_gpio_init
+		echo ""
+		echo "  ZX-UBOOT: booting ZWRT in 5s  (hold RESET 2s -> Web recovery)"
+		while [ "$i" -lt 5 ]; do
+			echo "  ZX-UBOOT: $((5 - i))..."
+			if zx_reset_down; then
+				held=$((held + 1))
+			else
+				held=0
+			fi
+			[ "$held" -ge 2 ] && break
+			sleep 1
+			i=$((i + 1))
+		done
+		if [ "$held" -ge 2 ]; then
+			FAILSAFE=true
+			export FAILSAFE
+			touch /tmp/failsafe
+			echo "  ZX-UBOOT: RESET held 2s -> Web recovery mode"
+		fi
+	fi
+}
+
+boot_hook_add preinit_main failsafe_wait

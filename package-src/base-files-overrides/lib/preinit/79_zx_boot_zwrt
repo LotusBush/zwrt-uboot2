@@ -1,0 +1,29 @@
+# zx-uboot: countdown expired, no RESET -> boot ZWRT FIT from kernel1 (mtd6),
+# exactly the role u-boot's bootm plays. kexec is the Linux equivalent of bootm.
+# Kernel1 carries the ZWRT FIT behind the 480B vendor header (+0x1e0).
+zx_recovery_fallback() {
+	echo "  ZX-UBOOT: ZWRT boot failed -> Web recovery http://192.168.1.1/"
+	ifconfig eth0 192.168.1.1 netmask 255.255.255.0 up 2>/dev/null
+	mkdir -p /www /tmp
+	/usr/sbin/uhttpd -f -h /www -r zx-uboot -p 80 >/dev/null 2>&1 &
+	while true; do sleep 1; done
+}
+
+zx_boot_zwrt() {
+	[ "$FAILSAFE" = "true" ] && return
+	local k1
+	k1=$(awk -v w=kernel1 '$0~/mtd[0-9]+:/{n=$4;gsub(/"/,"",n);if(n==w){d=$1;sub(/:/,"",d);print d}}' /proc/mtd | head -1)
+	[ -z "$k1" ] && { zx_recovery_fallback; return; }
+	[ -x /usr/sbin/kexec ] || { zx_recovery_fallback; return; }
+	rm -f /tmp/zwrt.itb
+	dd if="/dev/$k1" of=/tmp/zwrt.itb bs=480 skip=1 2>/dev/null
+	[ -s /tmp/zwrt.itb ] || { zx_recovery_fallback; return; }
+	echo "  ZX-UBOOT: booting ZWRT FIT from kernel1 (/dev/$k1, $(wc -c < /tmp/zwrt.itb) B)..."
+	if /usr/sbin/kexec -l /tmp/zwrt.itb; then
+		echo "  ZX-UBOOT: jumping to ZWRT kernel..."
+		/usr/sbin/kexec -e
+	fi
+	zx_recovery_fallback
+}
+
+boot_hook_add preinit_main zx_boot_zwrt

@@ -1,0 +1,3 @@
+# zx-uboot: no failsafe shell; recovery is web-only.
+failsafe_shell() { return; }
+boot_hook_add failsafe failsafe_shell

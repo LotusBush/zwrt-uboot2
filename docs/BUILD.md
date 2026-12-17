@@ -34,20 +34,17 @@ python3 $M "$ITB" OUT.bin --dummy-rootfs --slot-size 0x2000000 \
 HTTP 路径 `http://10.16.1.10:8090/zx27913x/uboot/<北京时间>/<file>`。
 
 ## 启动逻辑（web 框架版，非最终版）
-极简系统就是 kernel0 的 initramfs，走内核原生标准 boot，`不用 kexec`：
-- preinit 阶段（`30_failsafe_wait`）5 秒倒计时，每秒采一次 RESET 键（gpio0.0，低有效）。
-- 5 秒内连续按住 RESET 2 秒 → 置 `FAILSAFE=true`，停在 preinit；
-  `98_zx_recovery_web` 钩子在 192.168.1.1:80 起 uhttpd，加载 web 刷机页。
-- 未按 → FAILSAFE 不成立，preinit 继续走 `80_mount_root` 挂载 UBI 的 rootfs 卷，
-  switch_root 进 ZWRT（日志特征：`ubiblock0_0 (rootfs) set to be root filesystem`）。
+分区布局（用户定稿）：mtd1 boot(不动) / mtd2 parameter / mtd3 kernel0=精简系统 / ubi / mtd6 kernel1=ZWRT FIT / mtd7 others BootImageNum=0 / mtd14。
+- preinit `30_failsafe_wait`：5 秒倒计时，每秒采 RESET（gpio0.0 低有效），连续按住 2 秒 → FAILSAFE，`98_zx_recovery_web` 起 uhttpd(192.168.1.1:80) 进 web 刷机。
+- 未按 RESET → `79_zx_boot_zwrt`：按名找 kernel1，`dd bs=480 skip=1` 剥厂商头得 FIT，`kexec -l` + `kexec -e` 启动（kexec 即 Linux 下的 bootm，这就是本系统承担的标准 boot 引导角色）。不切槽、不改 BootImageNum、不碰 bootcmd。
+- kexec 失败/缺工具/kernel1 缺失 → 兜底 eth0=192.168.1.1 起 web。
+- preinit 覆盖源在 `package-src/base-files-overrides/lib/preinit/`（30/79/98/99），rebuild.sh 自动恢复。
 
 ## web 刷机页面
-- 入口：`http://192.168.1.1/`（仅复位键进入的 recovery 模式可见）。
-- 页面 `files/www/index.html`：设备信息、分区表、固件上传（带进度）、目标分区选择、重启。
-- CGI `files/www/cgi-bin/recovery`（JSON）：`info` / `upload`（校验 ZTE 480B 头 magic）
-  / `flash`（mtd erase + nandwrite，写入前二次校验头，fail-closed）/ `reboot`。
+- `http://192.168.1.1/`：设备信息、分区表、固件上传（带进度）、选目标分区、重启。
+- CGI（JSON）：info / upload(校验 ZTE 480B 头) / flash(mtd erase + nandwrite, fail-closed) / reboot。
 - 菜单（zxmenu / profile.d hook）已全部删除。
 
 ## 当前发布（框架版）
-- 目录 `/home/work/firmware/zx27913x/uboot/2026-12-17-19-42-22/`
-- `zxuboot-sg350h-kernel0.bin` 14028800B，SHA256 `5fe05439cd49f238037e5968999b8e26e00ba280e718152ee870b9182ee267ca`
+- `/home/work/firmware/zx27913x/uboot/2026-12-17-19-56-19/zxuboot-sg350h-kernel0.bin`
+- 14028800B，SHA256 `4747296acc46be829609b0e2b6a38006f3f3753996bc3606471b6ec612ea797e`
