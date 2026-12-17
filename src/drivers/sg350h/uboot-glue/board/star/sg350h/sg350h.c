@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0+
 
 #include <fdtdec.h>
+#ifdef CONFIG_RTK_WEB_FAILSAFE
+#include "failsafe/failsafe.h"
+#endif
 
 int dram_init(void)
 {
@@ -15,6 +18,17 @@ int dram_init_banksize(void)
 
 int board_init(void)
 {
+#ifdef CONFIG_RTK_WEB_FAILSAFE
+	rtk_board_reset_latch();
+#endif
+	return 0;
+}
+
+int board_late_init(void)
+{
+#ifdef CONFIG_RTK_WEB_FAILSAFE
+	rtk_board_failsafe_spy();
+#endif
 	return 0;
 }
 

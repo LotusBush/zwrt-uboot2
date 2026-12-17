@@ -26,7 +26,7 @@ static const struct rtk_ubi_volume sg350h_volumes[] = {
 const struct rtk_recovery_layout *rtk_recovery_layout(void)
 {
 	static const struct rtk_recovery_layout layout = {
-		.boot_mtd = "kernel0",
+		.boot_mtd = "kernel1",
 		.nand_dev = "nand0",
 		.boot = &sg350h_boot,
 		.ubi_mtd = 7,

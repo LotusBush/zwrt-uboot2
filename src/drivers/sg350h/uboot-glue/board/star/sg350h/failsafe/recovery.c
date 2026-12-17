@@ -34,64 +34,32 @@ static struct mtd_info *boot_mtd(void)
 	mtd = get_mtd_device_nm(layout()->boot_mtd);
 	if (IS_ERR(mtd))
 		return NULL;
-	if (mtd->size != RTK_BOOT_SIZE || mtd->erasesize != 0x20000 ||
-	    mtd->writesize != 0x800) {
-		printf("%s has an unexpected geometry.\n", mtd->name);
-		put_mtd_device(mtd);
-		return NULL;
-	}
-
 	return mtd;
 }
 
+/* ZTE slot image: 480-byte vendor header (0x99999999...) + FIT (d00dfeed). */
+static const u8 zte_slot_magic[16] = {
+	0x99, 0x99, 0x99, 0x99, 0x44, 0x44, 0x44, 0x44,
+	0x55, 0x55, 0x55, 0x55, 0xaa, 0xaa, 0xaa, 0xaa,
+};
+static const u8 fit_magic[4] = { 0xd0, 0x0d, 0xfe, 0xed };
+
 int rtk_validate_loader(const void *image, size_t size)
 {
-	struct rtk_fip next;
-	unsigned char *current;
-	struct mtd_info *mtd;
-	int ret;
+	const u8 *p = image;
 
-	if (rtk_loader_parse(image, size, &next)) {
-		printf("Not a %u byte boot image with two matching FIPs.\n",
-		       RTK_BOOT_SIZE);
+	if (size < 0x200 || memcmp(p, zte_slot_magic, sizeof(zte_slot_magic)) ||
+	    memcmp(p + 0x1e0, fit_magic, sizeof(fit_magic))) {
+		printf("Not a ZTE slot image (0x99999999 header + FIT).\n");
 		return -EINVAL;
 	}
-	mtd = boot_mtd();
-	if (!mtd)
-		return -ENODEV;
-	current = malloc_cache_aligned(RTK_BOOT_SIZE);
-	if (!current) {
-		put_mtd_device(mtd);
-		return -ENOMEM;
-	}
-	ret = rtk_mtd_read(mtd, 0, current, RTK_BOOT_SIZE);
-	if (!ret && rtk_loader_preserves_device(image, size, current,
-						RTK_BOOT_SIZE)) {
-		puts("Boot image must keep this device's GPT, BL2, BL31 and reserved bytes.\n");
-		ret = -EINVAL;
-	}
-	free(current);
-	put_mtd_device(mtd);
-
-	return ret;
+	return 0;
 }
 
 int rtk_install_boot(const void *image, size_t size,
 		     const struct storage_job *job)
 {
-	static const struct {
-		size_t offset, size;
-	} order[] = {
-		{ RTK_FIP1_OFFSET, RTK_FIP_SIZE },
-		{ RTK_FIP0_OFFSET, RTK_FIP_SIZE },
-		{ 0, RTK_FIP0_OFFSET },
-		{ RTK_FIP1_OFFSET + RTK_FIP_SIZE,
-		  RTK_BOOT_SIZE - RTK_FIP1_OFFSET - RTK_FIP_SIZE },
-	};
-	const unsigned char *input = image;
 	struct mtd_info *mtd;
-	size_t done = 0;
-	unsigned int i;
 	u64 offset;
 	int ret;
 
@@ -101,29 +69,39 @@ int rtk_install_boot(const void *image, size_t size,
 	mtd = boot_mtd();
 	if (!mtd)
 		return -ENODEV;
-	for (offset = 0; offset < RTK_BOOT_SIZE; offset += mtd->erasesize) {
+	if (size > mtd->size) {
+		printf("Image (%zu) exceeds %s (%llu).\n", size, mtd->name,
+		       (unsigned long long)mtd->size);
+		put_mtd_device(mtd);
+		return -EINVAL;
+	}
+	for (offset = 0; offset < mtd->size; offset += mtd->erasesize) {
 		ret = mtd_block_isbad(mtd, offset);
 		if (ret) {
-			printf("%s has a bad block at 0x%llx; nothing written.\n",
-			       mtd->name, (unsigned long long)offset);
-			ret = ret < 0 ? ret : -EIO;
-			goto out;
+			printf("%s has a bad block at 0x%llx.\n", mtd->name,
+			       (unsigned long long)offset);
+			put_mtd_device(mtd);
+			return ret < 0 ? ret : -EIO;
 		}
 	}
-	/* Both FIPs go first: an interruption later still leaves one bootable. */
-	for (i = 0; i < ARRAY_SIZE(order); i++) {
-		ret = rtk_mtd_write(mtd, order[i].offset,
-				    input + order[i].offset, order[i].size,
-				    job, done, RTK_BOOT_SIZE, false);
+	storage_job_report(job, STORAGE_PHASE_ERASE, 0, mtd->size);
+	for (offset = 0; offset < mtd->size; offset += mtd->erasesize) {
+		struct erase_info erase = {
+			.mtd = mtd, .addr = offset, .len = mtd->erasesize
+		};
+
+		ret = mtd_erase(mtd, &erase);
 		if (ret)
 			goto out;
-		done += order[i].size;
+		storage_job_report(job, STORAGE_PHASE_ERASE,
+				   offset + mtd->erasesize, mtd->size);
+		storage_job_service(job);
 	}
-	printf("%s written and read back (%u bytes).\n", mtd->name,
-	       RTK_BOOT_SIZE);
+	ret = rtk_mtd_write(mtd, 0, image, size, job, 0, size, false);
+	if (!ret)
+		printf("%s written and read back (%zu bytes).\n", mtd->name, size);
 out:
 	put_mtd_device(mtd);
-
 	return ret;
 }
 
