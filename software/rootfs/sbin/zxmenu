@@ -22,14 +22,27 @@ reset_pressed() {
 # ---- menu actions ----
 do_boot() {
   echo
-  echo "  [BOOT] Booting installed ZWRT from UBI..."
-  # Boot chain (per confirmed SG350H flow, do NOT overthink):
-  #   zxboot -> mtd3/kernel0 = this minimal recovery system
-  #   -> boot to UBI system start address (ZWRT rootfs)
-  # BootImageNum stays 0; no slot switch, no bootcmd edit, no kexec-to-kernel1.
-  # Exact boot target (UBI volume / address) to be wired per ZWRT layout.
-  echo "  [BOOT] boot target TBD - see docs/BOOT-CHAIN.md"
-  sh
+  echo "  [BOOT] Booting installed ZWRT from kernel1 (like u-boot bootm)..."
+  # Chain: zxboot(BootImageNum=0) -> mtd3/kernel0 = this minimal system
+  #        -> kexec load mtd6/kernel1 ZWRT FIT -> jump. NO slot switch,
+  #           NO BootImageNum change, NO bootcmd edit.
+  # kernel1 holds the ZWRT 0x99999999 FIT (480B vendor header + FIT), same
+  # format zxboot uses. Strip the 480B header, then kexec -l/-e == bootm.
+  K1=$(awk '/"kernel1"/{gsub(/"/,"",$1);sub(/:/,"",$1);print $1}' /proc/mtd | head -1)
+  [ -z "$K1" ] && K1=$(awk '/kernel1/{gsub(/"/,"",$1);sub(/:/,"",$1);print $1}' /proc/mtd | head -1)
+  if [ -z "$K1" ] || [ ! -e "/dev/$K1" ]; then
+    echo "  [BOOT] kernel1 partition not found"; return 1
+  fi
+  command -v kexec >/dev/null 2>&1 || { echo "  [BOOT] kexec tool missing"; return 1; }
+  # kernel1 FIT begins exactly at +0x1e0 (480) per ZTE vendor header layout.
+  dd if="/dev/$K1" of=/tmp/zxboot-zwrt.itb bs=480 skip=1 2>/dev/null
+  [ -s /tmp/zxboot-zwrt.itb ] || { echo "  [BOOT] FIT extract failed"; return 1; }
+  magic=$(dd if=/tmp/zxboot-zwrt.itb bs=1 count=4 2>/dev/null | od -An -tx1 | tr -d ' \n')
+  [ "$magic" = "d00dfeed" ] || { echo "  [BOOT] bad FIT magic ($magic)"; return 1; }
+  echo "  [BOOT] loading ZWRT FIT ($(wc -c < /tmp/zxboot-zwrt.itb) B)..."
+  /usr/sbin/kexec -l /tmp/zxboot-zwrt.itb 2>&1 || { echo "  [BOOT] kexec -l failed"; return 1; }
+  echo "  [BOOT] jumping to ZWRT kernel..."
+  /usr/sbin/kexec -e 2>&1
 }
 do_web() {
   stty "$SAVED_TTY" 2>/dev/null
