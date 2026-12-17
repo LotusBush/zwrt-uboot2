@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>zx-uboot Recovery</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--bd:#30363d;--fg:#e6edf3;--ac:#2f81f7;--ok:#3fb950;--wn:#d29922}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,Segoe UI,sans-serif}
+header{padding:16px 20px;border-bottom:1px solid var(--bd)}h1{margin:0;font-size:18px}h1 small{color:var(--ac);font-size:12px;margin-left:8px}
+main{max-width:900px;margin:20px auto;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:16px;margin-bottom:16px}
+.card h2{margin:0 0 12px;font-size:15px;border-left:3px solid var(--ac);padding-left:8px}
+pre{background:#010409;border:1px solid var(--bd);border-radius:6px;padding:12px;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:12px}
+button{background:var(--ac);color:#fff;border:0;border-radius:6px;padding:8px 14px;cursor:pointer;font-size:13px;margin:4px 4px 4px 0}
+button.gh{background:#21262d;border:1px solid var(--bd)}button:disabled{opacity:.5;cursor:not-allowed}
+input[type=file]{margin:8px 0}.hint{color:#8b949e;font-size:12px}
+.msg{padding:8px 12px;border-radius:6px;margin-top:8px}.ok{background:#0e4429;color:#7ee787}.err{background:#5d1a1a;color:#ffa198}
+</style></head><body>
+<header><h1>zx-uboot <small>SG350H / ZX279133 恢复系统</small></h1></header>
+<main>
+<div class="card"><h2>设备信息</h2><pre id="dev">加载中…</pre>
+<button onclick="act('partitions','dev')">刷新分区</button></div>
+
+<div class="card"><h2>刷写 ZWRT 到 kernel1</h2>
+<p class="hint">上传带 480B ZTE 头的槽镜像（*.bin），写入 kernel1 (mtd2)。校验通过后才擦写。断电/重启不可中断。</p>
+<input type="file" id="fw" accept=".bin,.itb">
+<button id="up" onclick="upload()">上传并校验</button>
+<pre id="upres">尚未上传</pre></div>
+
+<div class="card"><h2>启动控制</h2>
+<button onclick="act('boot_slot','ctl')">查看启动槽</button>
+<button class="gh" onclick="act('boot_zwrt','ctl')">切到 ZWRT 并重启</button>
+<pre id="ctl"></pre></div>
+
+<div class="card"><h2>命令行 / 诊断</h2>
+<p class="hint">TTL 菜单按 3 进命令行；web 侧提供只读诊断。</p>
+<button onclick="act('diag','diag')">自检</button><pre id="diag"></pre></div>
+</main>
+<script>
+function act(a,id){fetch('/cgi-bin/recovery?action='+a).then(r=>r.text()).then(t=>document.getElementById(id).textContent=t).catch(e=>document.getElementById(id).textContent='ERR '+e)}
+function upload(){
+ var f=document.getElementById('fw').files[0]; if(!f){document.getElementById('upres').textContent='请选择文件';return}
+ document.getElementById('upres').textContent='上传中…';
+ var fd=new FormData();fd.append('file',f);
+ fetch('/cgi-bin/recovery?action=upload',{method:'POST',body:fd}).then(r=>r.text()).then(t=>document.getElementById('upres').textContent=t).catch(e=>document.getElementById('upres').textContent='ERR '+e)
+}
+act('partitions','dev');
+</script></body></html>

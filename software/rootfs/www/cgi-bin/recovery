@@ -1,0 +1,52 @@
+#!/bin/sh
+# zx-uboot web recovery CGI. Fail-closed: never erase until image verified.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+KERNEL1_DEV=/dev/mtd2
+UPLOAD=/tmp/zwrt_slot.bin
+
+hdr(){ printf 'Content-Type: text/plain; charset=utf-8\n\n'; }
+action="${QUERY_STRING#action=}"
+hdr
+
+case "$action" in
+  partitions)
+    echo "=== MTD ==="; cat /proc/mtd
+    echo "=== UBI ==="; for v in /sys/class/ubi/ubi0_*; do [ -r "$v/name" ] && echo "$(cat $v/name)"; done
+    echo "=== boot tag ==="; strings /dev/mtd3 2>/dev/null | grep -i BootImageNum | head -1
+    ;;
+  upload)
+    cat > "$UPLOAD.raw" 2>/dev/null
+    if command -v python3 >/dev/null 2>&1; then
+      python3 - "$UPLOAD.raw" "$UPLOAD" <<'PY'
+import sys
+raw=open(sys.argv[1],'rb').read(); m=b'\x99\x99\x99\x99\x44\x44\x44\x44\x55\x55\x55\x55\xaa\xaa\xaa\xaa'
+i=raw.find(m)
+if i<0: print('ERROR: no 0x99999999 ZTE header in upload'); sys.exit(1)
+open(sys.argv[2],'wb').write(raw[i:])
+print('OK: ZTE slot header @0x%x, %d bytes'%(i,len(raw)-i))
+PY
+    else
+      cp "$UPLOAD.raw" "$UPLOAD"; echo "OK: copied raw (no python check)"
+    fi
+    [ -s "$UPLOAD" ] && echo "FILE: $(wc -c < "$UPLOAD")B sha256 $(sha256sum "$UPLOAD" 2>/dev/null | cut -d' ' -f1)"
+    ;;
+  flash_kernel1)
+    [ -s "$UPLOAD" ] || { echo "ERROR: no verified upload"; exit 1; }
+    magic=$(dd if="$UPLOAD" bs=1 count=16 2>/dev/null | od -An -tx1 | tr -d ' \n')
+    [ "$magic" = "999999994444444455555555aaaaaaaa" ] || { echo "ERROR: bad ZTE header"; exit 1; }
+    echo "Flashing verified image ($(wc -c < "$UPLOAD")B) to kernel1..."
+    mtd unlock kernel1 2>/dev/null
+    mtd erase kernel1 2>&1
+    nandwrite -p "$KERNEL1_DEV" "$UPLOAD" 2>&1
+    echo "DONE."
+    ;;
+  boot_slot)
+    strings /dev/mtd3 2>/dev/null | grep -i BootImageNum | head -1 || echo unknown ;;
+  boot_zwrt)
+    fw_setenv bootcmd 'zxboot' 2>/dev/null && echo "bootcmd reset to zxboot" || echo "fw_setenv unavailable; use TTL menu"
+    ;;
+  diag)
+    echo "kernel: $(uname -r)"; echo "model: $(cat /proc/device-tree/model 2>/dev/null)"
+    ifconfig -a 2>/dev/null | grep -E '^(eth|lan)' ;;
+  *) echo "zx-uboot recovery CGI: partitions|upload|flash_kernel1|boot_slot|boot_zwrt|diag" ;;
+esac
