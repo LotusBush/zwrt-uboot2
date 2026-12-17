@@ -57,6 +57,52 @@
 		};
 	};
 
+
+	gpio0: gpio@10d10000 {
+		compatible = "zte,zx279133-gpio";
+		reg = <0 0x10d10000 0 0x40>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <16>;
+		bootph-all;
+	};
+
+	gpio1: gpio@10d10040 {
+		compatible = "zte,zx279133-gpio";
+		reg = <0 0x10d10040 0 0x40>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <16>;
+		bootph-all;
+	};
+
+	gpio2: gpio@10d10080 {
+		compatible = "zte,zx279133-gpio";
+		reg = <0 0x10d10080 0 0x40>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <16>;
+		bootph-all;
+	};
+
+	gpio3: gpio@10d100c0 {
+		compatible = "zte,zx279133-gpio";
+		reg = <0 0x10d100c0 0 0x40>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <16>;
+		bootph-all;
+	};
+
+	gpio4: gpio@10d10100 {
+		compatible = "zte,zx279133-gpio";
+		reg = <0 0x10d10100 0 0x40>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <6>;
+		bootph-all;
+	};
+
 	uart0: serial@10d0d000 {
 		compatible = "zte,zx279133-uart";
 		reg = <0 0x10d0d000 0 0x1000>;
