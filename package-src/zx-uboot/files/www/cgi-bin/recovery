@@ -1,0 +1,88 @@
+#!/bin/sh
+# zx-uboot web recovery CGI (framework build). Fail-closed: never write until verified.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+UPLOAD=/tmp/zx_fw_slot.bin
+MAGIC_HEX=999999994444444455555555aaaaaaaa
+
+# 按分区名从 /proc/mtd 找 mtdN（兼容原厂15分区 / ZWRT合并布局）
+mtd_by_name(){ awk -v w="$1" '$0~/mtd[0-9]+:/{n=$4;gsub(/"/,"",n);if(n==w){d=$1;sub(/:/,"",d);print d}}' /proc/mtd | head -1; }
+json_escape(){ sed 's/\\/\\\\/g;s/"/\\"/g;s/\r//g'; }
+ok(){ printf '{"ok":true,"detail":"%s"}\n' "$(printf '%s' "$1"|json_escape)"; }
+err(){ printf '{"ok":false,"detail":"%s"}\n' "$(printf '%s' "$1"|json_escape)"; }
+
+hdr(){ printf 'Content-Type: application/json; charset=utf-8\nCache-Control: no-store\n\n'; }
+
+Q="$QUERY_STRING"
+action="${Q#action=}"; action="${action%%&*}"
+hdr
+
+case "$action" in
+  info)
+    i_model=$(cat /proc/device-tree/model 2>/dev/null | tr -d '\0')
+    i_kernel=$(uname -r)
+    i_mem=$(awk '/MemTotal/{printf "%d MB",$2/1024}' /proc/meminfo)
+    i_ip=$(ip -4 addr show 2>/dev/null | awk '/inet /{print $2;exit}')
+    [ -z "$i_ip" ] && i_ip=$(ifconfig 2>/dev/null | awk '/inet addr/{print $2;sub(/addr:/,"",$2);print $2;exit}')
+    slots='"kernel1","kernel0","firmware","rootfs"'
+    # 只列真实存在的分区名
+    slots=$(awk '$0~/mtd[0-9]+:/{n=$4;gsub(/"/,"",n);if(n=="kernel1"||n=="kernel0"||n=="firmware"||n=="kernel")printf "%s%s",sep,"\""n"\"";sep=","}' /proc/mtd)
+    [ -z "$slots" ] && slots='"kernel1"'
+    printf '{"ok":true,"info":{"型号":"%s","内核":"%s","内存":"%s","管理IP":"%s"},'
+    printf '"mtd":'
+    awk '{gsub(/"/,"\\\"");printf "%s\\n",$0}' /proc/mtd | tr -d '\n' | sed 's/^/"/;s/$/"/'
+    printf ',"slots":[%s]}\n' "$slots"
+    ;;
+  upload)
+    rm -f "$UPLOAD.raw" "$UPLOAD" 2>/dev/null
+    cat > "$UPLOAD.raw" 2>/dev/null || { err "读取上传数据失败"; exit 1; }
+    sz=$(wc -c < "$UPLOAD.raw" 2>/dev/null)
+    [ "${sz:-0}" -lt 1024 ] && { err "文件过小($sz B)"; exit 1; }
+    # 找 ZTE 480B 头 magic，截掉前置字节（允许整片镜像）
+    if command -v python3 >/dev/null 2>&1; then
+      python3 - "$UPLOAD.raw" "$UPLOAD" <<'PY'
+import sys
+raw=open(sys.argv[1],'rb').read()
+m=bytes.fromhex('999999994444444455555555aaaaaaaa')
+i=raw.find(m)
+if i<0:
+    sys.exit('NO_MAGIC')
+open(sys.argv[2],'wb').write(raw[i:])
+PY
+      [ $? -ne 0 ] && { err "未找到 ZTE 槽头 magic(0x99999999...)"; exit 1; }
+    else
+      cp "$UPLOAD.raw" "$UPLOAD"
+    fi
+    mh=$(dd if="$UPLOAD" bs=1 count=16 2>/dev/null | od -An -tx1 | tr -d ' \n')
+    [ "$mh" != "$MAGIC_HEX" ] && { err "槽头校验失败: $mh"; exit 1; }
+    sz2=$(wc -c < "$UPLOAD")
+    sha=$(sha256sum "$UPLOAD" 2>/dev/null | cut -d' ' -f1)
+    ok "头部正确,大小 $sz2 B, sha256 ${sha:0:16}…"
+    ;;
+  flash)
+    [ -s "$UPLOAD" ] || { err "没有已校验的上传文件，请先上传"; exit 1; }
+    mh=$(dd if="$UPLOAD" bs=1 count=16 2>/dev/null | od -An -tx1 | tr -d ' \n')
+    [ "$mh" != "$MAGIC_HEX" ] && { err "槽头校验失败，拒绝写入"; exit 1; }
+    part=$(printf '%s' "$action" >/dev/null; printf '%s' "${Q#*part=}" | sed 's/%[0-9A-Fa-f][0-9A-Fa-f]//g')
+    # 从 QUERY_STRING 取 part（去掉 action）
+    part=$(printf '%s' "$Q" | tr '&' '\n' | awk -F= '$1=="part"{print $2}')
+    [ -z "$part" ] && part=kernel1
+    case "$part" in
+      *[!a-zA-Z0-9_]*) err "非法分区名"; exit 1;;
+    esac
+    M=$(mtd_by_name "$part")
+    [ -z "$M" ] && { err "分区 $part 不存在"; exit 1; }
+    sz=$(wc -c < "$UPLOAD")
+    echo "写入 $part (/dev/$M) $sz B ..." >&2
+    mtd unlock "$M" 2>/dev/null
+    mtd erase "$M" 2>&1 >&2 || { err "erase 失败"; exit 1; }
+    nandwrite -p "/dev/$M" "$UPLOAD" 2>&1 >&2 || { err "nandwrite 失败"; exit 1; }
+    ok "已写入 $part ($M), $sz B"
+    ;;
+  reboot)
+    ok "reboot"
+    (sleep 1; sync; reboot -f) >/dev/null 2>&1 &
+    ;;
+  *)
+    err "unknown action: $action"
+    ;;
+esac

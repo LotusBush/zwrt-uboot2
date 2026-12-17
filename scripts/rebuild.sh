@@ -65,8 +65,6 @@ CONFIG_PACKAGE_uhttpd=y
 CONFIG_PACKAGE_dnsmasq=y
 CONFIG_PACKAGE_dropbear=y
 CONFIG_PACKAGE_kmod-zte-direct-ge=y
-CONFIG_KERNEL_KEXEC=y
-CONFIG_PACKAGE_kexec-tools=y
 SEED
 rm -rf tmp
 make defconfig > /home/work/zx21973x/temp/rebuild-defconfig.log 2>&1
@@ -75,21 +73,19 @@ make defconfig > /home/work/zx21973x/temp/rebuild-defconfig.log 2>&1
 [ "$(grep -c '^CONFIG_PACKAGE_zx-uboot=y$' .config)" = 1 ] || { echo 'FAIL: zx-uboot'; exit 1; }
 [ "$(grep -c '^CONFIG_PACKAGE_kmod-zte-direct-ge=y$' .config)" = 1 ] || { echo 'FAIL: GE driver'; exit 1; }
 
-echo "[4/6] sync software layer into package"
-SYSROOT="$ROOT/Project/uboot/zwrt-uboot/software/rootfs"
-PKG="$SYS/package/zx-uboot/files"
-mkdir -p "$PKG/sbin" "$PKG/www/cgi-bin" "$PKG/etc/profile.d"
-cp "$SYSROOT/sbin/zxmenu" "$PKG/sbin/zxmenu"
-cp "$SYSROOT/www/index.html" "$PKG/www/index.html"
-cp "$SYSROOT/www/cgi-bin/recovery" "$PKG/www/cgi-bin/recovery"
-chmod +x "$PKG/sbin/zxmenu" "$PKG/www/cgi-bin/recovery"
-# install profile.d hook (never overwrite inittab - conflicts with base-files)
-cat > "$PKG/etc/profile.d/99-zxmenu.sh" <<'HOOK'
-case "$-" in *i*) ;; *) return 0 2>/dev/null || exit 0 ;; esac
-[ -n "$SSH_TTY" ] && return 0 2>/dev/null || exit 0
-_t=$(tty 2>/dev/null)
-case "$_t" in /dev/ttyS0|/dev/console|/dev/ttyAMA0) [ -x /sbin/zxmenu ] && exec /sbin/zxmenu ;; esac
-HOOK
+# restore package definition into build tree (source of truth: package-src/)
+mkdir -p "$SYS/package/zx-uboot/files/www/cgi-bin"
+cp "$ROOT/Project/uboot/zwrt-uboot/package-src/zx-uboot/Makefile" "$SYS/package/zx-uboot/Makefile"
+cp "$ROOT/Project/uboot/zwrt-uboot/package-src/zx-uboot/files/www/index.html" "$SYS/package/zx-uboot/files/www/index.html"
+cp "$ROOT/Project/uboot/zwrt-uboot/package-src/zx-uboot/files/www/cgi-bin/recovery" "$SYS/package/zx-uboot/files/www/cgi-bin/recovery"
+chmod +x "$SYS/package/zx-uboot/files/www/cgi-bin/recovery"
+
+echo "[4/6] archive package files -> software/rootfs (source of truth is package/zx-uboot/files)"
+SW="$ROOT/Project/uboot/zwrt-uboot/software/rootfs"
+mkdir -p "$SW/www/cgi-bin"
+cp "$SYS/package/zx-uboot/files/www/index.html" "$SW/www/index.html"
+cp "$SYS/package/zx-uboot/files/www/cgi-bin/recovery" "$SW/www/cgi-bin/recovery"
+rm -f "$SW/sbin/zxmenu" "$SW/etc/profile.d/99-zxmenu.sh"
 
 echo "[5/6] full build"
 make -j50

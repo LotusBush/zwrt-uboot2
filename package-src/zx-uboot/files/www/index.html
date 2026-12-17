@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ZX-UBOOT · SG350H Recovery</title>
+<style>
+:root{--bg:#0b1220;--card:#141d2e;--card2:#0f1726;--bd:#26334a;--fg:#e6edf3;--mut:#8b9bb4;--ac:#3b82f6;--ok:#22c55e;--wn:#f59e0b;--er:#ef4444}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,Segoe UI,Roboto,sans-serif}
+header{background:linear-gradient(90deg,#111c30,#0b1220);border-bottom:1px solid var(--bd);padding:14px 22px;display:flex;align-items:center;justify-content:space-between}
+header h1{margin:0;font-size:19px;letter-spacing:.5px}
+header h1 b{color:var(--ac)} header .tag{color:var(--mut);font-size:12px}
+.badge{background:#13233d;border:1px solid var(--bd);border-radius:20px;padding:4px 12px;font-size:12px;color:var(--ok)}
+main{max-width:860px;margin:22px auto;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:18px 20px;margin-bottom:18px}
+.card h2{margin:0 0 14px;font-size:15px;display:flex;align-items:center;gap:8px}
+.card h2:before{content:"";width:4px;height:16px;background:var(--ac);border-radius:2px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 20px}
+.kv{display:flex;justify-content:space-between;border-bottom:1px dashed var(--bd);padding:4px 0}
+.kv span:first-child{color:var(--mut)}
+pre{background:var(--card2);border:1px solid var(--bd);border-radius:8px;padding:12px;overflow:auto;white-space:pre-wrap;word-break:break-all;font:12px/1.5 monospace;max-height:260px}
+button{background:var(--ac);color:#fff;border:0;border-radius:7px;padding:9px 16px;cursor:pointer;font-size:13px;margin:4px 6px 4px 0;font-weight:600}
+button:hover{filter:brightness(1.1)} button:disabled{opacity:.5;cursor:not-allowed}
+button.gh{background:#1b2638;border:1px solid var(--bd);color:var(--fg)} button.danger{background:var(--er)}
+input[type=file]{width:100%;margin:8px 0;padding:10px;background:var(--card2);border:1px dashed var(--bd);border-radius:8px;color:var(--fg)}
+.hint{color:var(--mut);font-size:12px}
+.bar{height:8px;background:var(--card2);border-radius:5px;overflow:hidden;margin:10px 0;border:1px solid var(--bd)}
+.bar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ac),var(--ok));transition:width .2s}
+.msg{padding:9px 12px;border-radius:7px;margin-top:8px;font-size:13px}
+.ok{background:#0f2a1c;color:#7ee7a3;border:1px solid #1c5133}
+.err{background:#301717;color:#ffa198;border:1px solid #5d2626}
+.warn{background:#2e2410;color:#f0c674;border:1px solid #5a4520}
+footer{text-align:center;color:var(--mut);font-size:12px;padding:16px}
+</style>
+</head>
+<body>
+<header>
+  <h1><b>ZX</b>-UBOOT <span class="tag">/ SG350H · ZX279133 recovery</span></h1>
+  <span class="badge" id="mode">● Web Recovery</span>
+</header>
+<main>
+
+<div class="card">
+  <h2>设备信息</h2>
+  <div class="grid" id="info"><div class="kv"><span>状态</span><span>加载中…</span></div></div>
+</div>
+
+<div class="card">
+  <h2>固件刷写</h2>
+  <p class="hint">选择带 480 字节 ZTE 头（magic <code>99 99 99 99 44 44 44 44 …</code>）的槽镜像。上传后校验头部与大小，确认后写入目标分区。刷写过程<strong>严禁断电</strong>。</p>
+  <input type="file" id="fw" accept=".bin,.itb,.img">
+  <div>
+    <label class="hint">目标分区：</label>
+    <select id="part" style="background:var(--card2);color:var(--fg);border:1px solid var(--bd);border-radius:6px;padding:7px"><option>加载中…</option></select>
+  </div>
+  <button id="btnUpload" onclick="doUpload()">① 上传并校验</button>
+  <button id="btnFlash" class="danger" onclick="doFlash()" disabled>② 确认写入</button>
+  <div class="bar"><i id="bar"></i></div>
+  <div id="fwmsg"></div>
+</div>
+
+<div class="card">
+  <h2>分区表 (/proc/mtd)</h2>
+  <button class="gh" onclick="loadInfo()">刷新</button>
+  <pre id="mtd">—</pre>
+</div>
+
+<div class="card">
+  <h2>系统控制</h2>
+  <p class="hint">刷写完成后重启；下次开机倒计时 5 秒内不按复位键，即按标准流程引导 ZWRT。</p>
+  <button class="danger" onclick="doReboot()">重启进入 ZWRT</button>
+  <div id="ctlmsg"></div>
+</div>
+
+</main>
+<footer>ZX-UBOOT framework build · 仅用于刷机流程验证</footer>
+
+<script>
+var verified=false;
+function $(id){return document.getElementById(id)}
+function jget(a){return fetch('/cgi-bin/recovery?action='+a).then(function(r){return r.json()})}
+function loadInfo(){
+  jget('info').then(function(d){
+    var i=d.info||{},h='';
+    Object.keys(i).forEach(function(k){h+='<div class="kv"><span>'+k+'</span><span>'+i[k]+'</span></div>'});
+    $('info').innerHTML=h||'<div class="kv"><span>状态</span><span>未知</span></div>';
+    $('mtd').textContent=d.mtd||'—';
+    var s=d.slots||[],o='';
+    s.forEach(function(x){o+='<option value="'+x+'">'+x+'</option>'});
+    $('part').innerHTML=o||'<option>无</option>';
+  }).catch(function(e){$('info').innerHTML='<div class="kv"><span>状态</span><span style="color:var(--er)">ERR '+e+'</span></div>'});
+}
+function msg(id,txt,cls){$(id).innerHTML='<div class="msg '+cls+'">'+txt+'</div>'}
+function doUpload(){
+  var f=$('fw').files[0]; if(!f){msg('fwmsg','请先选择文件','warn');return}
+  verified=false;$('btnFlash').disabled=true;$('bar').style.width='10%';
+  msg('fwmsg','上传中… '+f.name,'warn');
+  var fd=new FormData();fd.append('file',f);
+  var xhr=new XMLHttpRequest();
+  xhr.open('POST','/cgi-bin/recovery?action=upload');
+  xhr.upload.onprogress=function(e){if(e.lengthComputable){$('bar').style.width=(10+80*e.loaded/e.total)+'%'}};
+  xhr.onload=function(){$('bar').style.width='100%';
+    var d;try{d=JSON.parse(xhr.responseText)}catch(e){msg('fwmsg','响应解析失败: '+xhr.responseText,'err');return}
+    if(d.ok){verified=true;$('btnFlash').disabled=false;msg('fwmsg','校验通过：'+d.detail,'ok')}
+    else{msg('fwmsg',d.detail||'校验失败','err')}
+  };
+  xhr.onerror=function(){msg('fwmsg','网络错误','err')};
+  xhr.send(fd);
+}
+function doFlash(){
+  if(!verified){msg('fwmsg','请先上传并校验','warn');return}
+  var p=$('part').value;
+  if(!confirm('确认写入分区 '+p+'？此操作不可中断，严禁断电。'))return;
+  $('btnFlash').disabled=true;$('bar').style.width='0';
+  msg('fwmsg','写入 '+p+' 中… 请勿断电','warn');
+  fetch('/cgi-bin/recovery?action=flash&part='+encodeURIComponent(p)).then(function(r){return r.json()}).then(function(d){
+    if(d.ok){$('bar').style.width='100%';msg('fwmsg',d.detail+' —— 写入完成，可点击“重启进入 ZWRT”','ok')}
+    else{msg('fwmsg',d.detail||'写入失败','err');$('btnFlash').disabled=false}
+  }).catch(function(e){msg('fwmsg','ERR '+e,'err');$('btnFlash').disabled=false});
+}
+function doReboot(){
+  msg('ctlmsg','正在重启…','warn');
+  fetch('/cgi-bin/recovery?action=reboot').then(function(r){return r.text()}).then(function(t){msg('ctlmsg',t,'ok')}).catch(function(e){msg('ctlmsg','重启指令已发出','ok')});
+}
+loadInfo();
+</script>
+</body></html>
