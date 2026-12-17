@@ -1,0 +1,54 @@
+#!/bin/sh
+# zx-uboot TTL boot menu — minimal simulated u-boot, runs on minimal ZWRT Linux.
+# Invoked by /init after basic net + flash tools are up.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+boot_zwrt() {
+  echo "[*] Booting installed system (kernel1 / ZWRT)..."
+  # Restore BootImageNum=1 so zxboot boots kernel1 on next power cycle
+  fw_setenv 2>/dev/null || true
+  reboot -f
+}
+
+web_recover() {
+  echo "[*] Starting web recovery at http://192.168.1.1 ..."
+  # uhttpd serves /www on port 80; CGI handles upload/flash
+  /usr/sbin/uhttpd -f -h /www -r zx-uboot -p 80 &
+  echo "[*] Web recovery running. Press Ctrl+C to return to menu."
+  sh
+}
+
+cli() {
+  echo "[*] Dropping to shell. Type 'exit' to return to menu."
+  sh
+}
+
+show_part() {
+  echo "=== MTD partitions ==="; cat /proc/mtd
+  echo "=== UBI volumes ==="; for v in /sys/class/ubi/ubi0_*; do [ -r "$v/name" ] && echo "$(cat $v/name)"; done
+  echo "=== boot slot ==="; strings /dev/mtd3 2>/dev/null | grep -i BootImageNum | head -1
+}
+
+while true; do
+  echo
+  echo "=========================================="
+  echo " zx-uboot  (SG350H / ZX279133)"
+  echo "------------------------------------------"
+  echo "  1) Boot installed system (ZWRT)"
+  echo "  2) Web recovery (tftp/flash)"
+  echo "  3) Command line"
+  echo "  4) Show partitions"
+  echo "  5) Reboot"
+  echo "=========================================="
+  printf "Select [1-5]: "
+  read -r c
+  case "$c" in
+    1) boot_zwrt ;;
+    2) web_recover ;;
+    3) cli ;;
+    4) show_part ;;
+    5) reboot -f ;;
+    *) echo "invalid" ;;
+  esac
+done
