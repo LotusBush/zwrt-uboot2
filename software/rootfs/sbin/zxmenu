@@ -37,15 +37,13 @@ do_boot() {
   # kernel1 FIT begins exactly at +0x1e0 (480) per ZTE vendor header layout.
   dd if="/dev/$K1" of=/tmp/zxboot-zwrt.itb bs=480 skip=1 2>/dev/null
   [ -s /tmp/zxboot-zwrt.itb ] || { echo "  [BOOT] FIT extract failed"; return 1; }
-  magic=$(dd if=/tmp/zxboot-zwrt.itb bs=1 count=4 2>/dev/null | od -An -tx1 | tr -d ' \n')
-  [ "$magic" = "d00dfeed" ] || { echo "  [BOOT] bad FIT magic ($magic)"; return 1; }
+  # FIT validity is checked by kexec -l below.
   echo "  [BOOT] loading ZWRT FIT ($(wc -c < /tmp/zxboot-zwrt.itb) B)..."
   /usr/sbin/kexec -l /tmp/zxboot-zwrt.itb 2>&1 || { echo "  [BOOT] kexec -l failed"; return 1; }
   echo "  [BOOT] jumping to ZWRT kernel..."
   /usr/sbin/kexec -e 2>&1
 }
 do_web() {
-  stty "$SAVED_TTY" 2>/dev/null
   echo
   echo "  [WEB] Web recovery mode"
   echo "  [WEB] LAN IP 192.168.1.1 -> open http://192.168.1.1/"
@@ -58,7 +56,6 @@ do_web() {
   kill "$UHTTPD_PID" 2>/dev/null || true
 }
 do_tftp() {
-  stty "$SAVED_TTY" 2>/dev/null
   echo
   echo "  [TFTP] Auto recovery (auto download)"
   if [ -x /sbin/zxtftp ]; then /sbin/zxtftp; else
@@ -67,12 +64,9 @@ do_tftp() {
   fi
 }
 do_cli() {
-  stty "$SAVED_TTY" 2>/dev/null
   echo
   echo "  [CMD] Command line (type 'exit' to return to menu)"
   sh
-  # re-enter single-key mode when returning to menu
-  stty -echo -icanon min 1 time 0 2>/dev/null
 }
 do_reboot() {
   echo
@@ -110,9 +104,7 @@ draw() {
   fi
 }
 
-# Save tty, switch to single-key mode so read -n 1 sees keys without Enter.
-SAVED_TTY=$(stty -g 2>/dev/null)
-stty -echo -icanon min 1 time 0 2>/dev/null
+# read -n 1 in busybox ash reads single keys without needing stty.
 gpio_init
 
 # ---------- countdown phase (5s; any key stops; reset 2s -> web) ----------
