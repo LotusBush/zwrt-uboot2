@@ -1,0 +1,15 @@
+if TARGET_SG350H
+
+config SYS_BOARD
+	default "sg350h"
+
+config SYS_VENDOR
+	default "star"
+
+config SYS_SOC
+	default "zx279133"
+
+config SYS_CONFIG_NAME
+	default "sg350h"
+
+endif

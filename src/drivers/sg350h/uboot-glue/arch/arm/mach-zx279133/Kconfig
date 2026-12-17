@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0+
+
+if ARCH_ZX279133
+
+config TARGET_SG350H
+	bool "STAR SG350H"
+
+source "board/star/sg350h/Kconfig"
+
+endif
