@@ -27,7 +27,7 @@ cli() {
 show_part() {
   echo "=== MTD partitions ==="; cat /proc/mtd
   echo "=== UBI volumes ==="; for v in /sys/class/ubi/ubi0_*; do [ -r "$v/name" ] && echo "$(cat $v/name)"; done
-  echo "=== boot slot ==="; strings /dev/mtd3 2>/dev/null | grep -i BootImageNum | head -1
+  echo "=== boot slot ==="; strings /dev/$(awk '/others/{gsub(/"/,"",$1);sub(/:/,"",$1);print $1}' /proc/mtd | head -1) 2>/dev/null | grep -i BootImageNum | head -1
 }
 
 while true; do
