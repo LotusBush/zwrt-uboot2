@@ -152,6 +152,31 @@ void zx_pio_probe(void)
 	       nreg(0xe0), nreg(0x1b0), nreg(0x6b0), nreg(0x6d0), nreg(0xf0),
 	       nreg(0x420), nreg(0x410));
 
+	/* Mirror Linux denali_init() + denali_multidev_fixup() writes. */
+	{
+		u32 rev = __builtin_bswap16((u16)nreg(0x370));
+		u32 nbanks = 1u << (features & 3u);
+		u32 devs = nreg(0x250) & 7u;
+
+		if (rev < 0x0501)
+			nbanks <<= 1;
+		printf("  [PIOPROBE] REVISION=%04x nbanks=%u DEVICES_CONNECTED=%u\n",
+		       rev, nbanks, devs);
+		nreg_w(0x230, 2);		/* SPARE_AREA_SKIP_BYTES */
+		nreg_w(0x10, 0);		/* TRANSFER_SPARE_REG */
+		nreg_w(0x60, nbanks == 32 ? 0xffffffffu : ((1u << nbanks) - 1));
+		nreg_w(0xd0, 1);		/* CHIP_ENABLE_DONT_CARE */
+		nreg_w(0xe0, 1);		/* ECC_ENABLE */
+		nreg_w(0x240, 0xffff);		/* SPARE_AREA_MARKER */
+		nreg_w(0x280, 1);		/* WRITE_PROTECT */
+		if (!devs)
+			nreg_w(0x250, 1);	/* DEVICES_CONNECTED */
+		nreg_w(0x410, 0xffffffff);	/* clear INTR_STATUS(0) */
+		nreg_w(0x420, 0xffffffff);	/* INTR_EN(0) */
+		nreg_w(0xf0, 1);		/* GLOBAL_INT_ENABLE */
+		dsb();
+	}
+
 	/* geometry as Linux denali_select_target() writes it; keep the
 	 * TWO_ROW_ADDR_CYCLES value that U-Boot's working reads used */
 	iar = nreg(0x190);
