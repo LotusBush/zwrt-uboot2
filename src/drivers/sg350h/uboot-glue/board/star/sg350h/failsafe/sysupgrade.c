@@ -66,6 +66,14 @@ int sg350h_ubi_concat_init(void)
 		mtd_concat_destroy(concat);
 		return ret;
 	}
+	/*
+	 * add_mtd_device() flags the MTD list as changed.  If left set, the
+	 * mtd_probe_devices() call inside ubi_part() deletes and re-registers
+	 * every partition, leaving concat->subdev[] pointing at freed slaves;
+	 * UBI then dereferences stale pointers and jumps into the partition
+	 * name ("ubiconca...").  Clear the flag so probing is a no-op.
+	 */
+	mtd_dev_list_updated();
 
 	ready = true;
 	printf("ubi concat: %s ready (%llu bytes, %u erase)\n", concat->name,

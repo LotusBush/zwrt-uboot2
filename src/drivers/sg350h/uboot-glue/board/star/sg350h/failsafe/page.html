@@ -238,23 +238,14 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 <div class="card-head">
 <div class="upload-hero"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="2"></rect><path d="M7 2v20M17 2v20M2 12h20M2 7h20M2 17h20"></path></svg></div>
 <h1>UBI 管理</h1>
-<p id="hint">查看 UBI 卷布局，或重建整个 UBI 大分区。</p>
+<p id="hint">只读查看当前 UBI 卷布局。卷为空表示设备尚未重建 UBI（首次刷机）。</p>
 </div>
 <div class="card-main">
 <div class="settings-page">
 <div class="settings-section">
 <h3 class="settings-heading">UBI 卷</h3>
 <div class="table-wrap" id="ubiTable"><div class="sysinfo">正在读取…</div></div>
-<div class="form-actions"><button id="ubiRefresh" class="button plain">刷新</button><button id="ubiAttach" class="button plain">附加 <span data-dev="ubi_device"></span></button><button id="ubiDetach" class="button plain">分离 <span data-dev="ubi_device"></span></button></div>
-</div>
-<div class="settings-section">
-<h3 class="settings-heading">创建 UBI 卷</h3>
-<div class="form-row" style="grid-template-columns:2fr 2fr auto;align-items:end">
-<div class="field"><label for="ubiName">卷名</label><input id="ubiName" class="field-control" maxlength="31" placeholder="rootfs_data"></div>
-<div class="field"><label for="ubiSize">大小（MB，0=剩余全部）</label><input id="ubiSize" class="field-control" type="number" min="0" value="0"></div>
-<div class="field"><label for="ubiDynamic" class="settings-help" style="display:flex;align-items:center;gap:6px;margin:0 0 10px;white-space:nowrap"><input id="ubiDynamic" type="checkbox" checked> 动态卷</label></div>
-</div>
-<div class="form-actions"><button id="ubiCreate" class="button">创建卷</button></div>
+<div class="form-actions"><button id="ubiRefresh" class="button plain">刷新</button></div>
 </div>
 <div class="settings-section">
 <h3 class="settings-heading">重建 UBI</h3>
@@ -490,7 +481,12 @@ function sec(n){
  document.querySelectorAll('#nav .nav-link').forEach(b=>b.classList.toggle('active',b.dataset.sec===n));
  document.querySelectorAll('#m>section').forEach(s=>{s.hidden=s.id!=='sec-'+n});
 }
-document.querySelectorAll('#nav .nav-link').forEach(b=>b.onclick=()=>sec(b.dataset.sec));
+document.querySelectorAll('#nav .nav-link').forEach(b=>b.onclick=()=>{
+ sec(b.dataset.sec);
+ if(b.dataset.sec==='ubi'&&!(STATUS.ubi&&STATUS.ubi.attached)){
+  run(async()=>{await job('ubi-attach');await refreshStatus();});
+ }
+});
 /* ── 后端协议 ── */
 async function api(method,url,body){
  const opts={method,cache:'no-store'};
@@ -655,17 +651,16 @@ function hint(){
 }
 el('backupTarget').onchange=hint;
 const ubiAttached=()=>Boolean(STATUS.ubi&&STATUS.ubi.attached);
-const ubiHint=()=>'UBI 未附加，请先点击「附加 '+name('ubi','ubi_device')+'」';
+const ubiHint=()=>'UBI 未附加，无法读取卷';
 function ubiTable(){
  const wrap=el('ubiTable'),u=STATUS.ubi||{},rows=u.volumes||[];
- if(!u.attached){wrap.innerHTML='<div class="sysinfo">'+esc(ubiHint())+'。</div>';return}
- if(!rows.length){wrap.innerHTML='<div class="sysinfo">UBI 内没有卷（剩余 '+bytes(u.free||0)+'）。</div>';return}
- let html='<table><tr><th>卷名</th><th style="text-align:right">已用 / 容量</th><th>类型</th><th>操作</th></tr>';
+ if(!u.attached){wrap.innerHTML='<div class="sysinfo">UBI 未附加，无法读取卷（刷新重试）。</div>';return}
+ if(!rows.length){wrap.innerHTML='<div class="sysinfo">当前 UBI 内没有卷——设备尚未重建 UBI（首次刷机）。剩余 '+bytes(u.free||0)+'。</div>';return}
+ let html='<table><tr><th>卷名</th><th style="text-align:right">已用 / 容量</th><th>类型</th></tr>';
  for(const v of rows){
-  html+='<tr><td>'+esc(v.name)+'</td><td class="num">'+bytes(v.size)+' / '+bytes(v.reserved)+'</td><td>'+(v.dynamic?'动态':'静态')+'</td><td><button class="mini" data-ubi-remove="'+esc(v.name)+'">删除</button> <button class="mini" data-ubi-rename="'+esc(v.name)+'">重命名</button></td></tr>';
+  html+='<tr><td>'+esc(v.name)+'</td><td class="num">'+bytes(v.size)+' / '+bytes(v.reserved)+'</td><td>'+(v.dynamic?'动态':'静态')+'</td></tr>';
  }
  wrap.innerHTML=html+'</table><div class="sysinfo">剩余 '+bytes(u.free||0)+'</div>';
- wrap.querySelectorAll('button').forEach(b=>{b.disabled=localBusy});
 }
 /* ── 文件与确认 ── */
 function bindFileName(input){
@@ -750,28 +745,7 @@ function boardData(){
  }
  if(!(INFO.board_data||[]).length)list.innerHTML='<div class="sysinfo">本机没有板级数据卷。</div>';
 }
-el('ubiRefresh').onclick=()=>run(async()=>{await refreshStatus();if(!ubiAttached())throw new Error(ubiHint())});
-el('ubiAttach').onclick=()=>run(()=>job('ubi-attach'));
-el('ubiDetach').onclick=()=>run(async()=>{if(!await ask('分离 UBI 后卷列表不可用，确定？'))return;await job('ubi-detach')});
-el('ubiCreate').onclick=()=>run(async()=>{
- if(!ubiAttached())throw new Error(ubiHint());
- const n=el('ubiName').value.trim();if(!n)throw new Error('请输入卷名');
- const mb=Math.max(0,Number(el('ubiSize').value)||0);
- await job('ubi-create',{name:n,size:Math.round(mb*1048576),dynamic:el('ubiDynamic').checked?1:0});
- el('ubiName').value='';el('ubiSize').value='0';
-});
-el('ubiTable').onclick=ev=>{
- const b=ev.target.closest('button[data-ubi-remove],button[data-ubi-rename]');if(!b)return;
- run(async()=>{
-  if(b.dataset.ubiRemove){
-   if(!await ask('删除 UBI 卷 '+b.dataset.ubiRemove+'？该卷数据会丢失。'))return;
-   await job('ubi-remove',{name:b.dataset.ubiRemove});
-  }else{
-   const n=await ask('新卷名',b.dataset.ubiRename);if(!n)return;
-   await job('ubi-rename',{name:b.dataset.ubiRename,new_name:n});
-  }
- });
-};
+el('ubiRefresh').onclick=()=>run(async()=>{await refreshStatus();});
 el('rebuildButton').onclick=()=>run(async()=>{
  if(!await ask('重建将分离并整区擦除 '+name('ubi','ubi_device')+'，删除全部数据，确定继续？'))return;
  await job('ubi-rebuild');
