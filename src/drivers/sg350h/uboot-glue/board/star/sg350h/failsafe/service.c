@@ -17,6 +17,7 @@
 #include <malloc.h>
 #include <mapmem.h>
 #include <mtd.h>
+#include <net.h>
 #include <stdio.h>
 #include <stdio_dev.h>
 #include <string.h>

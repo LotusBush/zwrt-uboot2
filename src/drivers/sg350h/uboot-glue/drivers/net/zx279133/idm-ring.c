@@ -3,6 +3,7 @@
 
 #include <asm/byteorder.h>
 #include <asm/io.h>
+#include <asm/cache.h>
 #include <asm/unaligned.h>
 #include <linux/build_bug.h>
 #include <linux/errno.h>
@@ -62,6 +63,11 @@ int zx279133_idm_ring_prepare(void __iomem *nppt,
 	for (i = 0; i < ZX279133_IDM_RX_BUFFER_COUNT; i++)
 		put_unaligned_be32(ring->dma_alias + RX_BUF_OFF + i * RX_BUF_SLOT +
 				   RX_HEADROOM, cpu + BP_OFF + i * sizeof(u32));
+	/* The hardware reads the buffer pool from DDR; push our writes out. */
+	flush_dcache_range((unsigned long)(cpu + BP_OFF),
+		ALIGN((unsigned long)(cpu + BP_OFF) +
+		      ZX279133_IDM_RX_BUFFER_COUNT * sizeof(u32),
+		      ARCH_DMA_MINALIGN));
 	wmb();
 
 	control = readl(idm);
@@ -138,6 +144,13 @@ int zx279133_idm_send(struct zx279133_idm_ring *ring, const void *frame,
 	if (ret < 0)
 		return ret;
 
+	/* Push descriptor and frame payload out to DDR before ringing the
+	 * doorbell; otherwise the engine DMA-reads stale (zero) cachelines. */
+	flush_dcache_range((unsigned long)&tx[slot],
+		ALIGN((unsigned long)&tx[slot] + sizeof(*tx), ARCH_DMA_MINALIGN));
+	flush_dcache_range((unsigned long)((u8 *)ring->cpu + TX_BUF_OFF),
+		ALIGN((unsigned long)((u8 *)ring->cpu + TX_BUF_OFF) + len,
+		      ARCH_DMA_MINALIGN));
 	ring->tx_pending = true;
 	wmb();
 	writel(BIT(ZX279133_IDM_TX_DOORBELL_SHIFT),
@@ -161,10 +174,15 @@ static void idm_return_rx(struct zx279133_idm_ring *ring,
 	u8 *bp = (u8 *)ring->cpu + BP_OFF;
 
 	put_unaligned_be32(dma, bp + ring->bp_prod * sizeof(u32));
+	flush_dcache_range((unsigned long)(bp + ring->bp_prod * sizeof(u32)),
+		ALIGN((unsigned long)(bp + ring->bp_prod * sizeof(u32)) +
+		      sizeof(u32), ARCH_DMA_MINALIGN));
 	ring->bp_prod = (ring->bp_prod + 1) & (ZX279133_IDM_BP_RING_SIZE - 1);
 	ring->rx_cons[queue] = (ring->rx_cons[queue] + 1) &
 			      (ZX279133_IDM_RX_RING_SIZE - 1);
 	WRITE_ONCE(desc->address, 0);
+	flush_dcache_range((unsigned long)desc,
+		ALIGN((unsigned long)desc + sizeof(*desc), ARCH_DMA_MINALIGN));
 	wmb();
 	writel(1 | (queue << 12), ring->regs + ZX279133_IDM_RX_RELEASE);
 	writel(1, ring->regs + ZX279133_IDM_BP_REFILL);
@@ -192,6 +210,9 @@ static int idm_poll_rx(struct zx279133_idm_ring *ring, unsigned int hw_port,
 		if (!zx279133_idm_rx_count(ring->regs, queue))
 			continue;
 		desc = rx + queue * ZX279133_IDM_RX_RING_SIZE + ring->rx_cons[queue];
+		/* Hardware DMA-wrote this descriptor; drop any stale cacheline. */
+		invalidate_dcache_range((unsigned long)desc,
+			ALIGN((unsigned long)desc + sizeof(*desc), ARCH_DMA_MINALIGN));
 		dma = le32_to_cpu(READ_ONCE(desc->address));
 		if (!dma)
 			continue;
@@ -214,6 +235,8 @@ static int idm_poll_rx(struct zx279133_idm_ring *ring, unsigned int hw_port,
 		ring->held_queue = queue;
 		ring->held_len = len;
 		*packet = (u8 *)ring->cpu + (dma - ring->dma_alias);
+		invalidate_dcache_range((unsigned long)*packet,
+			ALIGN((unsigned long)*packet + len, ARCH_DMA_MINALIGN));
 		return len;
 	}
 	return -EAGAIN;

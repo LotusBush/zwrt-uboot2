@@ -50,26 +50,30 @@ int zx279133_idm_decode_rx(__le32 flags, unsigned int hw_port)
 {
 	u32 word = le32_to_cpu(flags);
 	unsigned int len = word & ZX_IDM_RX_LENGTH;
-	unsigned int source = (word >> ZX_IDM_RX_SOURCE_SHIFT) & ZX_IDM_RX_SOURCE_MASK;
 
+	/* ZWRT never drops a frame because its source port differs from the
+	 * receiving CPU queue: source only selects the destination netdev.
+	 * With a single netif all valid frames must be accepted, otherwise
+	 * broadcast ARP from the other LAN ports is discarded here. */
 	if (word & ZX_IDM_RX_BAD_FLAGS)
 		return -EBADMSG;
 	if (len < ETH_HLEN || len > ZX279133_TX_FRAME_MAX)
 		return -EMSGSIZE;
-	if (source != hw_port)
-		return -ENOMSG;
 	return len;
 }
 
 u16 zx279133_idm_rx_count(void __iomem *idm, unsigned int queue)
 {
-	/* Each bank holds eight 16-bit counters, packed two per register. */
-	unsigned int reg;
-	u32 packed;
+	/* Mirrors ZWRT zx279133_idm_rx_count(): the 16-bit count for a queue
+	 * is split across two registers 16 bytes apart (banks +49/+53). */
+	unsigned int pair = queue >> 1;
+	u32 first, second;
 
 	if (queue >= ZX279133_IDM_CPU_RX_QUEUES)
 		return 0;
-	reg = 49 + (queue >> 1);
-	packed = readl(idm + sizeof(u32) * reg);
-	return (queue & 1) ? packed >> 16 : packed;
+	first = readl(idm + 4 * (pair + 49));
+	second = readl(idm + 4 * (pair + 53));
+	if (queue & 1)
+		return (second & GENMASK(31, 16)) | (first >> 16);
+	return (second << 16) | (first & GENMASK(15, 0));
 }
