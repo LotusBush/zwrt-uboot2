@@ -117,6 +117,26 @@ static int zx_key_arrow(void)
 	return 0;
 }
 
+/*
+ * Read the flash directly.  rtk_mtd_read() checks bad blocks first, which
+ * makes the nand core build its flash BBT (nand_block_checkbad ->
+ * scan_bbt) and that walks the whole chip: far too slow at boot.  The
+ * bootloader never needs the BBT to load the kernel slot.
+ */
+static int zx_nand_read(struct mtd_info *mtd, u64 off, void *buf, size_t len)
+{
+	size_t retlen = 0;
+	int ret;
+
+	ret = mtd_read(mtd, off, len, &retlen, buf);
+	if (ret == -EUCLEAN && retlen == len)
+		ret = 0;
+	if (!ret && retlen != len)
+		ret = -EIO;
+
+	return ret;
+}
+
 /* Boot the system: the ZWRT FIT in the kernel1 slot behind its 480B header. */
 static int zx_boot_system(void)
 {
@@ -139,7 +159,7 @@ static int zx_boot_system(void)
 	}
 	printf("  [BOOT] kernel1 at 0x%x; reading the slot header\n",
 	       SG350H_KERNEL1_OFF);
-	ret = rtk_mtd_read(mtd, SG350H_KERNEL1_OFF, head, sizeof(head));
+	ret = zx_nand_read(mtd, SG350H_KERNEL1_OFF, head, sizeof(head));
 	if (ret) {
 		printf("  [BOOT] reading the kernel1 slot failed (%d)\n", ret);
 		goto out;
@@ -159,7 +179,7 @@ static int zx_boot_system(void)
 	printf("  [BOOT] reading the FIT from kernel1 (%u bytes)\n", total);
 	for (done = 0; done < total; done += chunk) {
 		chunk = min_t(u32, total - done, 1024 * 1024);
-		ret = rtk_mtd_read(mtd, SG350H_KERNEL1_OFF + ZX_SLOT_HEADER + done,
+		ret = zx_nand_read(mtd, SG350H_KERNEL1_OFF + ZX_SLOT_HEADER + done,
 				   buf + done, chunk);
 		if (ret)
 			break;
