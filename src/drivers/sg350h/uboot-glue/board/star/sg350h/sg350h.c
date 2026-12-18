@@ -9,8 +9,10 @@ DECLARE_GLOBAL_DATA_PTR;
 
 /* Saved in start.S from the previous stage's VBAR_EL3 (OEM PSCI monitor). */
 u64 zx_saved_vbar_el3 = ~0ULL;
-u32 zx_saved_vbar0 = 0;
-u32 zx_saved_vbar400 = 0;
+/* non-zero initialisers keep these in .data (zero-init .bss landed on
+ * __rel_dyn_start and corrupted the relocation table) */
+u32 zx_saved_vbar0 = 0xdeadbeef;
+u32 zx_saved_vbar400 = 0xdeadbeef;
 
 /*
  * The OEM boot flow keeps the EL3 Secure Monitor / PSCI resident blob at
