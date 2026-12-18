@@ -335,15 +335,33 @@ static int zx_boot_system(void)
 						int o = 0, nx = 0, n = 0;
 						u32 tg = 0;
 
-						while (n < 200000) {
+						printf("  [BOOT] walk dt=0x40:\n");
+						while (n < 64) {
 							tg = fdt_next_tag(f, o, &nx);
+							printf("    off=0x%x tag=0x%x next=%d",
+							       o, tg, nx);
+							if (tg == FDT_BEGIN_NODE) {
+								int nl = 0;
+								const char *nm = fdt_get_name(f, o, &nl);
+
+								printf(" name='%s'(%d)",
+								       nm ? nm : "?", nl);
+							} else if (tg == FDT_PROP) {
+								const char *pn = NULL;
+								int pe = 0;
+								u32 plen = zx_be32(f + 0x40 + o + 4);
+								u32 pname = zx_be32(f + 0x40 + o + 8);
+
+								fdt_getprop_by_offset(f, o, &pn, &pe);
+								printf(" len=0x%x nameoff=0x%x prop='%s'(e=%d)",
+								       plen, pname, pn ? pn : "?", pe);
+							}
+							printf("\n");
 							if (nx < 0 || tg == FDT_END)
 								break;
 							o = nx;
 							n++;
 						}
-						printf("  [BOOT] walk dt=0x40: off=0x%x tag=0x%x next=%d steps=%d\n",
-						       o, tg, nx, n);
 						if (nx < 0) {
 							u32 k;
 
