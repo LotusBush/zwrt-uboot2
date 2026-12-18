@@ -57,7 +57,7 @@ static void zx_menu_draw(int sel, int remain)
 
 	printf("\033[2J\033[H");
 	printf("\n");
-	printf("  ZX27913x Boot Menu  (skd848)\n");
+	printf("  SG350H Boot Menu  (ZX279133)\n");
 	printf("  ========================================\n");
 	for (i = 0; i < ZX_MENU_COUNT; i++)
 		printf("  %c [%d] %s\n", i == sel ? '>' : ' ', i,
@@ -123,16 +123,21 @@ static int zx_boot_system(void)
 	static u8 head[ZX_SLOT_HEADER + 8] __aligned(4);
 	unsigned char *buf = (unsigned char *)CONFIG_SYS_LOAD_ADDR;
 	struct mtd_info *mtd;
-	u32 total;
+	u32 total, done, chunk;
 	int ret;
 
+	puts("  [BOOT] probing MTD devices\n");
 	mtd_probe_devices();
+	puts("  [BOOT] looking up the kernel1 partition\n");
 	mtd = get_mtd_device_nm("kernel1");
 	if (IS_ERR(mtd)) {
 		printf("  [BOOT] kernel1 partition not found (%ld)\n",
 		       PTR_ERR(mtd));
 		return -ENODEV;
 	}
+	printf("  [BOOT] kernel1 at 0x%llx, %llu bytes; reading the slot header\n",
+	       (unsigned long long)mtd->offset,
+	       (unsigned long long)mtd->size);
 	ret = rtk_mtd_read(mtd, 0, head, sizeof(head));
 	if (ret) {
 		printf("  [BOOT] reading the kernel1 slot failed (%d)\n", ret);
@@ -150,11 +155,21 @@ static int zx_boot_system(void)
 		ret = -EINVAL;
 		goto out;
 	}
-	ret = rtk_mtd_read(mtd, ZX_SLOT_HEADER, buf, total);
+	printf("  [BOOT] reading the FIT from kernel1 (%u bytes)\n", total);
+	for (done = 0; done < total; done += chunk) {
+		chunk = min_t(u32, total - done, 1024 * 1024);
+		ret = rtk_mtd_read(mtd, ZX_SLOT_HEADER + done, buf + done,
+				   chunk);
+		if (ret)
+			break;
+		putc('.');
+	}
+	putc('\n');
 	if (ret) {
 		printf("  [BOOT] reading the kernel1 FIT failed (%d)\n", ret);
 		goto out;
 	}
+	puts("  [BOOT] FIT read back\n");
 	ret = fit_check_format(buf, total);
 	if (ret) {
 		printf("  [BOOT] kernel1 FIT check failed (%d)\n", ret);
