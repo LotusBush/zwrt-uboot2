@@ -102,7 +102,7 @@ int board_init(void)
 #ifdef CONFIG_RTK_WEB_FAILSAFE
 	rtk_board_reset_latch();
 	zx_reg_capture_early();
-	printf("  [DIAG] 20:12 build: denali U-Boot driver forced PIO (NO_DMA)\n");
+	printf("  [DIAG] 20:2x build: two-stage PIOPROBE (board_late_init + pre-bootm), NO_DMA forced\n");
 #endif
 	return 0;
 }
@@ -111,6 +111,9 @@ int board_late_init(void)
 {
 	printf("  [BOOT] running at EL%u\n", current_el());
 #ifdef CONFIG_RTK_WEB_FAILSAFE
+	extern void zx_pio_probe(void);
+	printf("  [PIOPROBE] === call #1: after NAND probe/scan, before FIT read ===\n");
+	zx_pio_probe();
 	zx_boot_menu();
 #endif
 	return 0;

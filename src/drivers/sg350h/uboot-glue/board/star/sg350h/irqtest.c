@@ -158,11 +158,18 @@ static void zx_reg_compare_early(void)
 		printf("  [REGCMP] no early capture\n");
 		return;
 	}
-	for (i = 0; i < 128; i++) {
-		u32 cur = nreg(i * 0x10);
-		if (cur != zx_early_regs[i])
-			printf("  [REGCMP] [+0x%03x] early=%08x now=%08x\n",
-			       i * 0x10, zx_early_regs[i], cur);
+	{
+		int ndiff = 0;
+		for (i = 0; i < 128; i++) {
+			u32 cur = nreg(i * 0x10);
+			if (cur != zx_early_regs[i]) {
+				ndiff++;
+				printf("  [REGCMP] [+0x%03x] early=%08x now=%08x\n",
+				       i * 0x10, zx_early_regs[i], cur);
+			}
+		}
+		printf("  [REGCMP] %d diffs across 128 regs (0x000..0x7f0)\n",
+		       ndiff);
 	}
 }
 
