@@ -49,6 +49,17 @@ int ft_board_setup(void *blob, struct bd_info *bd)
 	fdt64_t rsv[2];
 
 	size = (size + 0xfffULL) & ~0xfffULL;
+	{
+		int cpus = fdt_path_offset(blob, "/cpus");
+		int cpu1 = (cpus >= 0) ? fdt_subnode_offset(blob, cpus, "cpu@1") : -1;
+
+		if (cpu1 >= 0) {
+			int dr = fdt_del_node(blob, cpu1);
+			printf("  [FDT] delete cpu@1 -> %d\n", dr);
+		} else {
+			printf("  [FDT] cpu@1 not found (%d)\n", cpu1);
+		}
+	}
 	parent = fdt_path_offset(blob, "/reserved-memory");
 	if (parent < 0) {
 		printf("  [FDT] no /reserved-memory node (%d)\n", parent);
