@@ -311,10 +311,12 @@ struct denali_nand_info {
 	unsigned int revision;		/* IP revision */
 	unsigned int caps;		/* IP capability (or quirk) */
 	const struct nand_ecc_caps *ecc_caps;
+	/* ZTE ZX279133: ECC geometry inherited from the running boot stage. */
 	u32 boot_ecc_step;
 	u32 boot_ecc_strength;
 	u32 boot_main_size;
 	u32 boot_spare_size;
+	u32 strap_ecc_strength;
 	u32 (*host_read)(struct denali_nand_info *denali, u32 addr);
 	void (*host_write)(struct denali_nand_info *denali, u32 addr, u32 data);
 	void (*setup_dma)(struct denali_nand_info *denali, dma_addr_t dma_addr,
@@ -324,10 +326,16 @@ struct denali_nand_info {
 #define DENALI_CAP_HW_ECC_FIXUP			BIT(0)
 #define DENALI_CAP_DMA_64BIT			BIT(1)
 #define DENALI_CAP_NO_DMA			BIT(2)
-#define DENALI_CAP_ZTE_AUTO_ECC		BIT(3)
+#define DENALI_CAP_ZTE_AUTO_ECC			BIT(4)
 
 int denali_calc_ecc_bytes(int step_size, int strength);
 int denali_wait_reset_complete(struct denali_nand_info *denali);
 int denali_init(struct denali_nand_info *denali);
+
+/* ZTE diagnostic: snapshot controller registers left by the previous boot
+ * stage at probe time, and restore them right before bootm so Linux sees the
+ * same controller state as when the vendor bootloader boots it directly. */
+void denali_zx_snapshot(struct denali_nand_info *denali);
+void denali_zx_restore(void);
 
 #endif /* __DENALI_H__ */

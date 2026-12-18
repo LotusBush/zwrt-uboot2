@@ -13,6 +13,7 @@
 #include <dm/device_compat.h>
 #include <dm/devres.h>
 #include <linux/bitfield.h>
+#include <linux/log2.h>
 #include <linux/bitops.h>
 #include <linux/delay.h>
 #include <linux/dma-direction.h>
@@ -52,6 +53,14 @@
 static inline struct denali_nand_info *mtd_to_denali(struct mtd_info *mtd)
 {
 	return container_of(mtd_to_nand(mtd), struct denali_nand_info, nand);
+}
+
+/* Allow the board boot path to retry a transfer over PIO for diagnosis. */
+void denali_set_dma(struct mtd_info *mtd, bool enable)
+{
+	struct denali_nand_info *denali = mtd_to_denali(mtd);
+
+	denali->dma_avail = enable ? 1 : 0;
 }
 
 /*
@@ -163,6 +172,7 @@ static uint32_t denali_wait_for_irq(struct denali_nand_info *denali,
 				    uint32_t irq_mask)
 {
 	unsigned long time_left = 1000000;
+	unsigned long last = time_left;
 
 	while (time_left) {
 		__denali_check_irq(denali);
@@ -173,9 +183,13 @@ static uint32_t denali_wait_for_irq(struct denali_nand_info *denali,
 		time_left--;
 	}
 
-	dev_err(denali->dev, "timeout while waiting for irq 0x%x\n",
-		irq_mask);
-	return 0;
+	if (!time_left) {
+		dev_err(denali->dev, "timeout while waiting for irq 0x%x\n",
+			irq_mask);
+		return 0;
+	}
+
+	return denali->irq_status;
 }
 
 static uint32_t denali_check_irq(struct denali_nand_info *denali)
@@ -183,6 +197,19 @@ static uint32_t denali_check_irq(struct denali_nand_info *denali)
 	__denali_check_irq(denali);
 
 	return denali->irq_status;
+}
+
+/*
+ * Clear status bits left over from earlier commands.  The waiting loop
+ * treats any pending bit it reads as the completion of the current
+ * transfer, so a stale INT_ACT/DMA bit would return before the DMA has
+ * moved the data (and disabling DMA then wedges the next transfer).
+ */
+static void denali_flush_irq(struct denali_nand_info *denali)
+{
+	denali_reset_irq(denali);
+	denali_check_irq(denali);
+	denali_reset_irq(denali);
 }
 
 static void denali_read_buf(struct mtd_info *mtd, uint8_t *buf, int len)
@@ -487,12 +514,30 @@ static int denali_pio_read(struct denali_nand_info *denali, void *buf,
 	else
 		ecc_err_mask = INTR__ECC_ERR;
 
-	denali_reset_irq(denali);
+	static int zx_pio_dbg;
 
-	for (i = 0; i < size / 4; i++)
-		*buf32++ = denali->host_read(denali, addr);
+	denali_flush_irq(denali);
+	if (zx_pio_dbg < 4)
+		dev_info(denali->dev,
+			 "pio_read start page=%d addr=%08x bank=%d\n",
+			 page, addr, denali->active_bank);
 
+	for (i = 0; i < size / 4; i++) {
+		uint32_t w = denali->host_read(denali, addr);
+
+		*buf32++ = w;
+		if (!i && zx_pio_dbg < 4)
+			dev_info(denali->dev, "pio_read w0=%08x\n", w);
+	}
+
+	if (zx_pio_dbg < 4)
+		dev_info(denali->dev, "pio_read page=%d loop done\n", page);
 	irq_status = denali_wait_for_irq(denali, INTR__PAGE_XFER_INC);
+	if (zx_pio_dbg < 4) {
+		zx_pio_dbg++;
+		dev_info(denali->dev, "pio_read page=%d irq=%08x\n",
+			 page, irq_status);
+	}
 	if (!(irq_status & INTR__PAGE_XFER_INC))
 		return -EIO;
 
@@ -510,7 +555,7 @@ static int denali_pio_write(struct denali_nand_info *denali,
 	uint32_t irq_status;
 	int i;
 
-	denali_reset_irq(denali);
+	denali_flush_irq(denali);
 
 	for (i = 0; i < size / 4; i++)
 		denali->host_write(denali, addr, *buf32++);
@@ -531,6 +576,8 @@ static int denali_pio_xfer(struct denali_nand_info *denali, void *buf,
 	else
 		return denali_pio_read(denali, buf, size, page, raw);
 }
+
+static int zx_dma_dbg;
 
 static int denali_dma_xfer(struct denali_nand_info *denali, void *buf,
 			   size_t size, int page, int raw, int write)
@@ -562,6 +609,14 @@ static int denali_dma_xfer(struct denali_nand_info *denali, void *buf,
 		ecc_err_mask = INTR__ECC_ERR;
 	}
 
+	/* ZTE ZX279133: the DMA completion posts as INT_ACT, not
+	 * DMA_CMD_COMP (board-proven; data lands correctly while 0x4
+	 * never asserts). Accept either. */
+	if (denali->caps & DENALI_CAP_ZTE_AUTO_ECC)
+		irq_mask |= INTR__INT_ACT;
+
+	int zx_dbg = zx_dma_dbg < 4;
+
 	iowrite32(DMA_ENABLE__FLAG, denali->reg + DMA_ENABLE);
 	/*
 	 * The ->setup_dma() hook kicks DMA by using the data/command
@@ -570,11 +625,49 @@ static int denali_dma_xfer(struct denali_nand_info *denali, void *buf,
 	 */
 	ioread32(denali->reg + DMA_ENABLE);
 
-	denali_reset_irq(denali);
+	denali_flush_irq(denali);
 	denali->setup_dma(denali, dma_addr, page, write);
 
-	irq_status = denali_wait_for_irq(denali, irq_mask);
-	if (!(irq_status & INTR__DMA_CMD_COMP))
+	if (zx_dbg) {
+		u32 zx_seen = 0;
+		int k, extra = 0;
+
+		zx_dma_dbg++;
+		dev_info(denali->dev,
+			 "dma start page=%d buf=%p addr=%llx size=%zu en=%08x\n",
+			 page, buf, (unsigned long long)dma_addr, size,
+			 ioread32(denali->reg + DMA_ENABLE));
+		for (k = 0; k < 200000; k++) {
+			__denali_check_irq(denali);
+			if (denali->irq_status & ~zx_seen) {
+				zx_seen |= denali->irq_status;
+				dev_info(denali->dev,
+					 "dma irq=%08x page=%d k=%d\n",
+					 zx_seen, page, k);
+				if (zx_seen & (INTR__DMA_CMD_COMP |
+					       INTR__INT_ACT))
+					extra = 20000;
+			}
+			if (zx_seen & INTR__DMA_CMD_COMP)
+				break;
+			if (extra) {
+				if (!--extra)
+					break;
+			}
+			udelay(1);
+		}
+		irq_status = zx_seen;
+		dev_info(denali->dev,
+			 "dma data pre-disable %02x %02x %02x %02x page=%d\n",
+			 ((u8 *)buf)[0], ((u8 *)buf)[1], ((u8 *)buf)[2],
+			 ((u8 *)buf)[3], page);
+	} else {
+		irq_status = denali_wait_for_irq(denali, irq_mask);
+	}
+	if (zx_dbg || (irq_status & ~(INTR__DMA_CMD_COMP | INTR__INT_ACT)))
+		dev_info(denali->dev, "dma irq_status=0x%x page=%d\n",
+			 irq_status, page);
+	if (!(irq_status & (INTR__DMA_CMD_COMP | INTR__INT_ACT)))
 		ret = -EIO;
 	else if (irq_status & ecc_err_mask)
 		ret = -EBADMSG;
@@ -583,19 +676,75 @@ static int denali_dma_xfer(struct denali_nand_info *denali, void *buf,
 
 	dma_unmap_single(dma_addr, size, dir);
 
+	if (!write && zx_dbg)
+		dev_info(denali->dev, "dma data %02x %02x %02x %02x %02x %02x %02x %02x (page %d)\n",
+			 ((u8 *)buf)[0], ((u8 *)buf)[1], ((u8 *)buf)[2],
+			 ((u8 *)buf)[3], ((u8 *)buf)[4], ((u8 *)buf)[5],
+			 ((u8 *)buf)[6], ((u8 *)buf)[7], page);
+
 	if (irq_status & INTR__ERASED_PAGE)
 		memset(buf, 0xff, size);
 
 	return ret;
 }
 
+/* ZWRT's denali_select_target rewrites the chip geometry before every page
+ * transfer; mirror that so the controller is set up the same way on each
+ * xfer regardless of what ran before it. */
+static void denali_program_geometry(struct denali_nand_info *denali)
+{
+	struct nand_chip *chip = &denali->nand;
+	struct mtd_info *mtd = nand_to_mtd(chip);
+
+	iowrite32(FIELD_PREP(ECC_CORRECTION__ERASE_THRESHOLD, 1) |
+		  FIELD_PREP(ECC_CORRECTION__VALUE, chip->ecc.strength),
+		  denali->reg + ECC_CORRECTION);
+	iowrite32(mtd->erasesize / mtd->writesize,
+		  denali->reg + PAGES_PER_BLOCK);
+	iowrite32(chip->options & NAND_BUSWIDTH_16 ? 1 : 0,
+		  denali->reg + DEVICE_WIDTH);
+	iowrite32(chip->options & NAND_ROW_ADDR_3 ? 0 : TWO_ROW_ADDR_CYCLES__FLAG,
+		  denali->reg + TWO_ROW_ADDR_CYCLES);
+	iowrite32(mtd->writesize, denali->reg + DEVICE_MAIN_AREA_SIZE);
+	iowrite32(mtd->oobsize, denali->reg + DEVICE_SPARE_AREA_SIZE);
+	iowrite32(chip->ecc.size, denali->reg + CFG_DATA_BLOCK_SIZE);
+	iowrite32(chip->ecc.size, denali->reg + CFG_LAST_DATA_BLOCK_SIZE);
+	iowrite32(mtd->writesize / chip->ecc.size,
+		  denali->reg + CFG_NUM_DATA_BLOCKS);
+}
+
 static int denali_data_xfer(struct denali_nand_info *denali, void *buf,
 			    size_t size, int page, int raw, int write)
 {
+	static int zx_dbg_xfers;
+
+	denali_program_geometry(denali);
 	iowrite32(raw ? 0 : ECC_ENABLE__FLAG, denali->reg + ECC_ENABLE);
 	iowrite32(raw ? TRANSFER_SPARE_REG__FLAG : 0,
 		  denali->reg + TRANSFER_SPARE_REG);
 
+	if (zx_dbg_xfers < 8) {
+		zx_dbg_xfers++;
+		dev_info(denali->dev,
+			 "xfer page=%d raw=%d write=%d dma=%d bank=%d size=%zu\n",
+			 page, raw, write, denali->dma_avail,
+			 denali->active_bank, size);
+		if (zx_dbg_xfers == 1)
+			dev_info(denali->dev,
+				 "timing acc=%08x re2we=%08x re2re=%08x twhr=%08x tcwaw=%08x rdlo=%08x rdhi=%08x cs=%08x opt=%08x tworow=%08x feat=%08x rev=%04x mb=%u\n",
+				 ioread32(denali->reg + ACC_CLKS),
+				 ioread32(denali->reg + RE_2_WE),
+				 ioread32(denali->reg + RE_2_RE),
+				 ioread32(denali->reg + TWHR2_AND_WE_2_RE),
+				 ioread32(denali->reg + TCWAW_AND_ADDR_2_DATA),
+				 ioread32(denali->reg + RDWR_EN_LO_CNT),
+				 ioread32(denali->reg + RDWR_EN_HI_CNT),
+				 ioread32(denali->reg + CS_SETUP_CNT),
+				 denali->nand.options,
+				 ioread32(denali->reg + TWO_ROW_ADDR_CYCLES),
+				 ioread32(denali->reg + FEATURES),
+				 denali->revision, denali->max_banks);
+	}
 	if (denali->dma_avail)
 		return denali_dma_xfer(denali, buf, size, page, raw, write);
 	else
@@ -737,6 +886,22 @@ static int denali_read_page_raw(struct mtd_info *mtd, struct nand_chip *chip,
 	return 0;
 }
 
+/* Diagnostic: read raw page bytes through the classic cmdfunc + MAP11 data
+ * path (the same path that reads the chip ID), ECC disabled. */
+int denali_dbg_map11_read(struct mtd_info *mtd, int page, void *buf, int len)
+{
+	struct nand_chip *chip = mtd_to_nand(mtd);
+	struct denali_nand_info *denali = mtd_to_denali(mtd);
+
+	denali->active_bank = 0;
+	iowrite32(0, denali->reg + ECC_ENABLE);
+	iowrite32(0, denali->reg + TRANSFER_SPARE_REG);
+	chip->cmdfunc(mtd, NAND_CMD_READ0, 0x00, page);
+	udelay(100);
+	chip->read_buf(mtd, buf, len);
+	return 0;
+}
+
 static int denali_read_oob(struct mtd_info *mtd, struct nand_chip *chip,
 			   int page)
 {
@@ -765,32 +930,54 @@ static int denali_read_page(struct mtd_info *mtd, struct nand_chip *chip,
 			    uint8_t *buf, int oob_required, int page)
 {
 	struct denali_nand_info *denali = mtd_to_denali(mtd);
-	unsigned long uncor_ecc_flags = 0;
-	int stat = 0;
-	int ret;
+	static int zx_dbg_reads;
+	int writesize = mtd->writesize;
+	int oobsize = mtd->oobsize;
+	int ecc_steps = chip->ecc.steps;
+	int ecc_size = chip->ecc.size;
+	int ecc_bytes = chip->ecc.bytes;
+	void *tmp = denali->buf;
+	int oob_skip = denali->oob_skip_bytes;
+	int i, pos, len;
 
-	ret = denali_data_xfer(denali, buf, mtd->writesize, page, 0, 0);
-	if (ret && ret != -EBADMSG)
-		return ret;
-
-	if (denali->caps & DENALI_CAP_HW_ECC_FIXUP)
-		stat = denali_hw_ecc_fixup(mtd, denali, &uncor_ecc_flags);
-	else if (ret == -EBADMSG)
-		stat = denali_sw_ecc_fixup(mtd, denali, &uncor_ecc_flags, buf);
-
-	if (stat < 0)
-		return stat;
-
-	if (uncor_ecc_flags) {
-		ret = denali_read_oob(mtd, chip, page);
-		if (ret)
-			return ret;
-
-		stat = denali_check_erased_page(mtd, chip, buf,
-						uncor_ecc_flags, stat);
+	/* The MAP01/MAP10 page-mode transfers time out on this controller
+	 * (INT_ACT then TIME_OUT, zero data).  Use the classic command +
+	 * data-cycle path over MAP11 instead, like denali_read_page_raw:
+	 * the data stream is interleaved [ecc_size data][ecc_bytes ECC] per
+	 * step, so read the whole page+oob and strip the ECC bytes. */
+	iowrite32(0, denali->reg + ECC_ENABLE);
+	iowrite32(0, denali->reg + TRANSFER_SPARE_REG);
+	chip->cmdfunc(mtd, NAND_CMD_READ0, 0x00, page);
+	udelay(100);
+	chip->read_buf(mtd, tmp, writesize + oobsize);
+	/* same re-arrangement as denali_read_page_raw: strip the ECC bytes
+	 * interleaved [ecc_size data][ecc_bytes ECC] and handle the tail that
+	 * spills past writesize into the oob part of the raw buffer */
+	for (i = 0; i < ecc_steps; i++) {
+		pos = i * (ecc_size + ecc_bytes);
+		len = ecc_size;
+		if (pos >= writesize)
+			pos += oob_skip;
+		else if (pos + len > writesize)
+			len = writesize - pos;
+		memcpy(buf, tmp + pos, len);
+		buf += len;
+		if (len < ecc_size) {
+			len = ecc_size - len;
+			memcpy(buf, tmp + writesize + oob_skip, len);
+			buf += len;
+		}
 	}
 
-	return stat;
+	if (zx_dbg_reads < 4) {
+		zx_dbg_reads++;
+		dev_info(denali->dev,
+			 "read_page %d via cmdfunc: %02x %02x %02x %02x %02x %02x %02x %02x\n",
+			 page, buf[0], buf[1], buf[2], buf[3], buf[4], buf[5],
+			 buf[6], buf[7]);
+	}
+
+	return 0;
 }
 
 static int denali_write_page_raw(struct mtd_info *mtd, struct nand_chip *chip,
@@ -1086,7 +1273,10 @@ static void denali_hw_init(struct denali_nand_info *denali)
 						  SPARE_AREA_SKIP_BYTES);
 
 	denali_detect_max_banks(denali);
-	iowrite32(0x0F, denali->reg + RB_PIN_ENABLED);
+	/* ZWRT: GENMASK(nbanks - 1, 0) instead of 0x0F.  Enabling R/B pins
+	 * for non-existent banks makes the controller wait on them. */
+	iowrite32(GENMASK(denali->max_banks - 1, 0),
+		  denali->reg + RB_PIN_ENABLED);
 	iowrite32(CHIP_EN_DONT_CARE__FLAG, denali->reg + CHIP_ENABLE_DONT_CARE);
 
 	iowrite32(0xffff, denali->reg + SPARE_AREA_MARKER);
@@ -1100,11 +1290,70 @@ int denali_calc_ecc_bytes(int step_size, int strength)
 }
 EXPORT_SYMBOL(denali_calc_ecc_bytes);
 
+/* ZTE ZX279133: match the ECC geometry the running boot stage programs,
+ * falling back to the zxic boot-ctrl strap. Mirrors the ZWRT kernel driver
+ * (262-mtd-zxic-denali-nand.patch) so U-Boot reads the same layout the
+ * vendor bootm path expects.
+ */
+static void denali_zte_adapt_ecc(struct mtd_info *mtd,
+				 struct nand_chip *chip,
+				 struct denali_nand_info *denali)
+{
+	unsigned int step, nsteps, target_oob = mtd->oobsize;
+	unsigned int chosen_strength = 0;
+	const char *source = NULL;
+	int ecc_bytes, oobavail;
+
+	if (chip->ecc.size && chip->ecc.strength)
+		return;
+
+	if (denali->boot_ecc_strength &&
+	    denali->boot_main_size == mtd->writesize) {
+		chosen_strength = denali->boot_ecc_strength;
+		source = "bootloader";
+		if (denali->boot_spare_size >= 32 &&
+		    denali->boot_spare_size <= 1024 &&
+		    denali->boot_spare_size != mtd->oobsize)
+			target_oob = denali->boot_spare_size;
+	} else if (denali->strap_ecc_strength) {
+		chosen_strength = denali->strap_ecc_strength;
+		source = "boot-ctrl strap";
+	}
+
+	if (!chosen_strength)
+		return;
+
+	step = chip->ecc.size ?: (denali->boot_ecc_step ?: 512);
+	if (!step || (mtd->writesize % step))
+		return;
+
+	nsteps = mtd->writesize / step;
+	ecc_bytes = denali_calc_ecc_bytes(step, chosen_strength);
+	oobavail = (int)target_oob - denali->oob_skip_bytes;
+	if (ecc_bytes <= 0 || oobavail <= 0 ||
+	    ecc_bytes * (int)nsteps > oobavail)
+		return;
+
+	if (target_oob != mtd->oobsize) {
+		printf("denali: adjusting NAND OOB size %u -> %u (%s)\n",
+		       mtd->oobsize, target_oob, source);
+		mtd->oobsize = target_oob;
+	}
+
+	chip->ecc.size = step;
+	chip->ecc.strength = chosen_strength;
+	printf("denali: auto-selected %u-bit/%uB ECC from %s\n",
+	       chosen_strength, step, source);
+}
+
 static int denali_ecc_setup(struct mtd_info *mtd, struct nand_chip *chip,
 			    struct denali_nand_info *denali)
 {
 	int oobavail = mtd->oobsize - denali->oob_skip_bytes;
 	int ret;
+
+	if (denali->caps & DENALI_CAP_ZTE_AUTO_ECC)
+		denali_zte_adapt_ecc(mtd, chip, denali);
 
 	/*
 	 * If .size and .strength are already set (usually by DT),
@@ -1226,60 +1475,6 @@ int denali_wait_reset_complete(struct denali_nand_info *denali)
 	return 0;
 }
 
-
-static void denali_zte_adapt_ecc(struct mtd_info *mtd, struct nand_chip *chip,
-				 struct denali_nand_info *denali)
-{
-	u32 ecc_en, ecc_corr, step, main_sz, spare_sz, strength;
-	unsigned int chosen = 0, target_oob = mtd->oobsize;
-	int ecc_bytes, oobavail, nsteps;
-
-	if (chip->ecc.size && chip->ecc.strength)
-		return;
-
-	/* Match the ECC geometry programmed by the OEM bootloader. */
-	ecc_en = ioread32(denali->reg + ECC_ENABLE);
-	ecc_corr = ioread32(denali->reg + ECC_CORRECTION);
-	step = ioread32(denali->reg + CFG_DATA_BLOCK_SIZE);
-	main_sz = FIELD_GET(DEVICE_MAIN_AREA_SIZE__VALUE,
-			    ioread32(denali->reg + DEVICE_MAIN_AREA_SIZE));
-	spare_sz = FIELD_GET(DEVICE_SPARE_AREA_SIZE__VALUE,
-			     ioread32(denali->reg + DEVICE_SPARE_AREA_SIZE));
-	strength = FIELD_GET(ECC_CORRECTION__VALUE, ecc_corr);
-
-	if ((ecc_en & ECC_ENABLE__FLAG) &&
-	    FIELD_GET(ECC_CORRECTION__ERASE_THRESHOLD, ecc_corr) == 1 &&
-	    step == 512 && (strength == 4 || strength == 8) &&
-	    main_sz == mtd->writesize &&
-	    spare_sz >= 32 && spare_sz <= 1024) {
-		chosen = strength;
-		if (spare_sz != mtd->oobsize)
-			target_oob = spare_sz;
-	}
-
-	if (!chosen)
-		return;
-
-	nsteps = mtd->writesize / step;
-	ecc_bytes = denali_calc_ecc_bytes(step, chosen);
-	oobavail = (int)target_oob - denali->oob_skip_bytes;
-	if (ecc_bytes <= 0 || oobavail <= 0 ||
-	    ecc_bytes * nsteps > oobavail)
-		return;
-
-	if (target_oob != mtd->oobsize) {
-		dev_info(denali->dev,
-			 "adjusting NAND OOB size %u -> %u to match bootloader\n",
-			 mtd->oobsize, target_oob);
-		mtd->oobsize = target_oob;
-	}
-	chip->ecc.size = step;
-	chip->ecc.strength = chosen;
-	dev_info(denali->dev,
-		 "auto-selected %u-bit/%uB ECC from bootloader\n",
-		 chosen, step);
-}
-
 int denali_init(struct denali_nand_info *denali)
 {
 	struct nand_chip *chip = &denali->nand;
@@ -1292,6 +1487,8 @@ int denali_init(struct denali_nand_info *denali)
 	denali_clear_irq_all(denali);
 
 	denali_reset_banks(denali);
+	dev_info(denali->dev, "FEATURES=%08x REVISION=%08x max_banks=%u\n",
+		 features, denali->revision, denali->max_banks);
 
 	denali->active_bank = DENALI_INVALID_BANK;
 
@@ -1316,16 +1513,53 @@ int denali_init(struct denali_nand_info *denali)
 		denali->host_write = denali_direct_write;
 	}
 
-	/* clk rate info is needed for setup_data_interface */
-	if (denali->clk_x_rate)
+	/* ZWRT's denali_attach_chip sets NAND_KEEP_TIMINGS for
+	 * DENALI_CAP_READ_ONLY | DENALI_CAP_NO_DMA, and its setup_interface
+	 * only caches computed values (never writes the registers), so the
+	 * timing registers stay exactly as the vendor bootloader left them.
+	 * Do the same: our hardcoded 50/200 MHz clocks may not be the real
+	 * ones, and wrong ACC_CLKS breaks data capture. */
+	if (denali->caps & (DENALI_CAP_NO_DMA | DENALI_CAP_ZTE_AUTO_ECC))
+		chip->options |= NAND_KEEP_TIMINGS;
+	else if (denali->clk_x_rate)
 		chip->setup_data_interface = denali_setup_data_interface;
+
+	/* Snapshot the ECC geometry the previous stage programmed, before
+	 * anything here reconfigures the controller. */
+	if (denali->caps & DENALI_CAP_ZTE_AUTO_ECC) {
+		u32 ecc_en = ioread32(denali->reg + ECC_ENABLE);
+		u32 ecc_corr = ioread32(denali->reg + ECC_CORRECTION);
+		u32 step = ioread32(denali->reg + CFG_DATA_BLOCK_SIZE);
+		u32 main_sz = FIELD_GET(DEVICE_MAIN_AREA_SIZE__VALUE,
+					ioread32(denali->reg +
+						 DEVICE_MAIN_AREA_SIZE));
+		u32 spare_sz = FIELD_GET(DEVICE_SPARE_AREA_SIZE__VALUE,
+					 ioread32(denali->reg +
+						  DEVICE_SPARE_AREA_SIZE));
+		u32 strength = FIELD_GET(ECC_CORRECTION__VALUE, ecc_corr);
+
+		/* The vendor stage leaves CFG_DATA_BLOCK_SIZE at 0 and the
+		 * erase threshold at 0; treat both as 512/any. */
+		if (step == 0)
+			step = 512;
+		if ((ecc_en & ECC_ENABLE__FLAG) &&
+		    FIELD_GET(ECC_CORRECTION__ERASE_THRESHOLD, ecc_corr) <= 1 &&
+		    step == 512 && (strength == 4 || strength == 8) &&
+		    main_sz >= 512 && is_power_of_2(main_sz) &&
+		    spare_sz >= 32 && spare_sz <= 1024) {
+			denali->boot_ecc_step = step;
+			denali->boot_ecc_strength = strength;
+			denali->boot_main_size = main_sz;
+			denali->boot_spare_size = spare_sz;
+		}
+	}
 
 	ret = nand_scan_ident(mtd, denali->max_banks, NULL);
 	if (ret)
 		return ret;
 
 	if (denali->caps & DENALI_CAP_NO_DMA)
-		denali->dma_avail = 0;
+		dev_info(denali->dev, "forcing PIO transfers (ZTE compatibility)\n");
 	else if (ioread32(denali->reg + FEATURES) & FEATURES__DMA)
 		denali->dma_avail = 1;
 
@@ -1340,15 +1574,25 @@ int denali_init(struct denali_nand_info *denali)
 	}
 
 	chip->options |= NAND_USE_BOUNCE_BUFFER;
-	chip->bbt_options |= NAND_BBT_USE_FLASH;
-	chip->bbt_options |= NAND_BBT_NO_OOB;
+	/* Vendor flow: enable all interrupt sources (status latches even
+	 * without enable, but DMA completion signalling matches the vendor
+	 * driver's setup). */
+	{
+		u32 i;
+
+		for (i = 0; i < denali->max_banks; i++)
+			iowrite32(0xffffffff, denali->reg + INTR_EN(i));
+		iowrite32(GLOBAL_INT_EN_FLAG, denali->reg + GLOBAL_INT_ENABLE);
+	}
+
+	/* Bring-up: skip the full-device bad-block scan. The default memory
+	 * BBT scan grinds through 2048 blocks with per-page timeouts before
+	 * the first user read. Bad blocks are still marked per-operation. */
+	chip->options |= NAND_SKIP_BBTSCAN;
 	denali->nand.ecc.mode = NAND_ECC_HW_SYNDROME;
 
 	/* no subpage writes on denali */
 	chip->options |= NAND_NO_SUBPAGE_WRITE;
-
-	if (denali->caps & DENALI_CAP_ZTE_AUTO_ECC)
-		denali_zte_adapt_ecc(mtd, chip, denali);
 
 	ret = denali_ecc_setup(mtd, chip, denali);
 	if (ret) {
@@ -1427,4 +1671,57 @@ free_buf:
 	kfree(denali->buf);
 
 	return ret;
+}
+
+/* ZX: controller register snapshot/restore (see denali.h). */
+static const u32 denali_zx_snap_offs[] = {
+	0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80, 0x90, 0xa0, 0xb0, 0xc0,
+	0xd0, 0xe0, 0xf0,
+	0x100, 0x110, 0x120, 0x130, 0x140, 0x150, 0x160, 0x170, 0x180,
+	0x190, 0x1a0, 0x1b0, 0x1c0, 0x1d0, 0x1e0, 0x1f0, 0x200, 0x210,
+	0x220, 0x230, 0x240, 0x250, 0x260, 0x270, 0x280, 0x290,
+	0x400, 0x420, 0x470,
+	0x600, 0x6b0, 0x6c0, 0x6d0, 0x6e0, 0x700, 0x710, 0x730,
+};
+#define DENALI_ZX_SNAP_N ARRAY_SIZE(denali_zx_snap_offs)
+static u32 denali_zx_snap_val[DENALI_ZX_SNAP_N];
+static void __iomem *denali_zx_snap_reg;
+static bool denali_zx_snap_valid;
+
+void denali_zx_snapshot(struct denali_nand_info *denali)
+{
+	int i;
+
+	if (denali_zx_snap_valid)
+		return;
+	denali_zx_snap_reg = denali->reg;
+	for (i = 0; i < DENALI_ZX_SNAP_N; i++)
+		denali_zx_snap_val[i] =
+			ioread32(denali->reg + denali_zx_snap_offs[i]);
+	denali_zx_snap_valid = true;
+	printf("  [NAND] snapshot at %p\n", denali->reg);
+	for (i = 0; i < DENALI_ZX_SNAP_N; i++)
+		printf("    [+0x%03x]=%08x\n", denali_zx_snap_offs[i],
+		       denali_zx_snap_val[i]);
+}
+
+void denali_zx_restore(void)
+{
+	int i;
+	u32 v;
+
+	if (!denali_zx_snap_valid || !denali_zx_snap_reg)
+		return;
+	printf("  [NAND] restore controller state (cur -> snapshot)\n");
+	for (i = 0; i < DENALI_ZX_SNAP_N; i++) {
+		v = ioread32(denali_zx_snap_reg + denali_zx_snap_offs[i]);
+		if (v != denali_zx_snap_val[i])
+			printf("    [+0x%03x] %08x -> %08x\n",
+			       denali_zx_snap_offs[i], v,
+			       denali_zx_snap_val[i]);
+	}
+	for (i = 0; i < DENALI_ZX_SNAP_N; i++)
+		iowrite32(denali_zx_snap_val[i],
+			  denali_zx_snap_reg + denali_zx_snap_offs[i]);
+	dsb();
 }

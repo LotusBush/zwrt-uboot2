@@ -52,6 +52,8 @@ extern void denali_set_dma(struct mtd_info *mtd, bool enable);
 #define ARROW_DOWN		2
 #define ZX_KEY_RESET		(-2)
 
+void denali_zx_restore(void);
+
 static inline u32 zx_be32(const u8 *p)
 {
 	return ((u32)p[0] << 24) | ((u32)p[1] << 16) |
@@ -460,6 +462,7 @@ static int zx_boot_system(void)
 	}
 	printf("  [BOOT] Booting kernel1 FIT (%u bytes) from 0x%lx\n", total,
 	       (ulong)(buf + ZX_SLOT_HEADER));
+	denali_zx_restore();
 	ret = run_commandf("bootm 0x%lx", (ulong)(buf + ZX_SLOT_HEADER));
 	printf("  [BOOT] bootm failed (%d)\n", ret);
 
