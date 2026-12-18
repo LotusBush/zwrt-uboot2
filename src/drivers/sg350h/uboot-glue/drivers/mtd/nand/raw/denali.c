@@ -1489,6 +1489,12 @@ int denali_init(struct denali_nand_info *denali)
 	denali_reset_banks(denali);
 	dev_info(denali->dev, "FEATURES=%08x REVISION=%08x max_banks=%u\n",
 		 features, denali->revision, denali->max_banks);
+#ifdef CONFIG_RTK_WEB_FAILSAFE
+	{
+		extern void zx_map01_test(const char *tag);
+		zx_map01_test("A: after hw_init+clear_irq+reset_banks");
+	}
+#endif
 
 	denali->active_bank = DENALI_INVALID_BANK;
 
@@ -1557,6 +1563,12 @@ int denali_init(struct denali_nand_info *denali)
 	ret = nand_scan_ident(mtd, denali->max_banks, NULL);
 	if (ret)
 		return ret;
+#ifdef CONFIG_RTK_WEB_FAILSAFE
+	{
+		extern void zx_map01_test(const char *tag);
+		zx_map01_test("B: after nand_scan_ident");
+	}
+#endif
 
 	if (denali->caps & DENALI_CAP_NO_DMA)
 		dev_info(denali->dev, "forcing PIO transfers (ZTE compatibility)\n");
@@ -1659,6 +1671,12 @@ int denali_init(struct denali_nand_info *denali)
 	ret = nand_scan_tail(mtd);
 	if (ret)
 		goto free_buf;
+#ifdef CONFIG_RTK_WEB_FAILSAFE
+	{
+		extern void zx_map01_test(const char *tag);
+		zx_map01_test("C: after nand_scan_tail");
+	}
+#endif
 
 	ret = nand_register(0, mtd);
 	if (ret) {

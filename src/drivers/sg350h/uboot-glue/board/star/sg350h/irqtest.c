@@ -332,3 +332,62 @@ void zx_pio_probe_early(void)
 	printf("  [EARLY] registers restored\n");
 	asm volatile("msr daif, %0" :: "r"(daif) : "memory");
 }
+
+
+/* Compact MAP01 page-0 test usable at arbitrary points inside the denali
+ * driver.  Saves/restores the 20 registers it writes and clears INTR_ST
+ * so it leaves the controller as it found it (if the read completes). */
+void zx_map01_test(const char *tag)
+{
+	static const u16 offs[20] = { 0x10, 0x60, 0xd0, 0xe0, 0xf0, 0x150,
+		0x160, 0x170, 0x180, 0x190, 0x1b0, 0x230, 0x240, 0x250, 0x280,
+		0x410, 0x420, 0x6b0, 0x6c0, 0x6d0 };
+	u32 saved[20], features, rev, nbanks, iar;
+	int i;
+
+	for (i = 0; i < 20; i++)
+		saved[i] = nreg(offs[i]);
+	features = nreg(0x3f0);
+	rev = __builtin_bswap16((u16)nreg(0x370));
+	nbanks = 1u << (features & 3u);
+	if (rev < 0x0501)
+		nbanks <<= 1;
+	printf("  [MAPTEST] %s: FEATURES=%08x REV=%04x nbanks=%u\n",
+	       tag, features, rev, nbanks);
+	nreg_w(0x230, 2);
+	nreg_w(0x10, 0);
+	nreg_w(0x60, nbanks == 32 ? 0xffffffffu : ((1u << nbanks) - 1));
+	nreg_w(0xd0, 1);
+	nreg_w(0xe0, 1);
+	nreg_w(0x240, 0xffff);
+	nreg_w(0x280, 1);
+	if (!(nreg(0x250) & 7u))
+		nreg_w(0x250, 1);
+	nreg_w(0x410, 0xffffffff);
+	nreg_w(0x420, 0xffffffff);
+	nreg_w(0xf0, 1);
+	nreg_w(0x150, 64);
+	nreg_w(0x160, 0);
+	nreg_w(0x170, 2048);
+	nreg_w(0x180, 64);
+	nreg_w(0x190, nreg(0x190));
+	nreg_w(0x1b0, (1u << 16) | 4);
+	nreg_w(0x6b0, 512);
+	nreg_w(0x6c0, 512);
+	nreg_w(0x6d0, 4);
+	dsb();
+	*(volatile u32 *)((unsigned long)NAND_HOST_BASE + 0x00) = (1u << 26) | 0u;
+	printf("  [MAPTEST] %s: CTRL written, reading DATA...\n", tag);
+	iar = *(volatile u32 *)((unsigned long)NAND_HOST_BASE + 0x10);
+	printf("  [MAPTEST] %s: word0=%08x\n", tag, iar);
+	for (i = 1; i < 512; i++)
+		iar = *(volatile u32 *)((unsigned long)NAND_HOST_BASE + 0x10);
+	printf("  [MAPTEST] %s: 512 words done last=%08x intr_st=%08x\n",
+	       tag, iar, nreg(0x410));
+	dsb();
+	nreg_w(0x410, 0xffffffff);
+	for (i = 0; i < 20; i++)
+		nreg_w(offs[i], saved[i]);
+	dsb();
+	printf("  [MAPTEST] %s: restored, PASS\n", tag);
+}
