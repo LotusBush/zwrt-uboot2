@@ -731,7 +731,7 @@ static int denali_data_xfer(struct denali_nand_info *denali, void *buf,
 			 denali->active_bank, size);
 		if (zx_dbg_xfers == 1)
 			dev_info(denali->dev,
-				 "timing acc=%08x re2we=%08x re2re=%08x twhr=%08x tcwaw=%08x rdlo=%08x rdhi=%08x cs=%08x\n",
+				 "timing acc=%08x re2we=%08x re2re=%08x twhr=%08x tcwaw=%08x rdlo=%08x rdhi=%08x cs=%08x opt=%08x tworow=%08x\n",
 				 ioread32(denali->reg + ACC_CLKS),
 				 ioread32(denali->reg + RE_2_WE),
 				 ioread32(denali->reg + RE_2_RE),
@@ -739,7 +739,9 @@ static int denali_data_xfer(struct denali_nand_info *denali, void *buf,
 				 ioread32(denali->reg + TCWAW_AND_ADDR_2_DATA),
 				 ioread32(denali->reg + RDWR_EN_LO_CNT),
 				 ioread32(denali->reg + RDWR_EN_HI_CNT),
-				 ioread32(denali->reg + CS_SETUP_CNT));
+				 ioread32(denali->reg + CS_SETUP_CNT),
+				 denali->nand.options,
+				 ioread32(denali->reg + TWO_ROW_ADDR_CYCLES));
 	}
 	if (denali->dma_avail)
 		return denali_dma_xfer(denali, buf, size, page, raw, write);
@@ -1231,7 +1233,10 @@ static void denali_hw_init(struct denali_nand_info *denali)
 						  SPARE_AREA_SKIP_BYTES);
 
 	denali_detect_max_banks(denali);
-	iowrite32(0x0F, denali->reg + RB_PIN_ENABLED);
+	/* ZWRT: GENMASK(nbanks - 1, 0) instead of 0x0F.  Enabling R/B pins
+	 * for non-existent banks makes the controller wait on them. */
+	iowrite32(GENMASK(denali->max_banks - 1, 0),
+		  denali->reg + RB_PIN_ENABLED);
 	iowrite32(CHIP_EN_DONT_CARE__FLAG, denali->reg + CHIP_ENABLE_DONT_CARE);
 
 	iowrite32(0xffff, denali->reg + SPARE_AREA_MARKER);
@@ -1442,6 +1447,8 @@ int denali_init(struct denali_nand_info *denali)
 	denali_clear_irq_all(denali);
 
 	denali_reset_banks(denali);
+	dev_info(denali->dev, "FEATURES=%08x REVISION=%08x max_banks=%u\n",
+		 features, denali->revision, denali->max_banks);
 
 	denali->active_bank = DENALI_INVALID_BANK;
 
