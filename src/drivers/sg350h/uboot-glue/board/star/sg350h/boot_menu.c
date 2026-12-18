@@ -292,6 +292,32 @@ static int zx_boot_system(void)
 			       alt_strings, alt_struct);
 		}
 	}
+	{
+		u8 *f = buf + ZX_SLOT_HEADER;
+		u32 off_strings = zx_be32(f + 0x0c);
+		int fc = fdt_check_full(f, total);
+		u32 j;
+
+		printf("  [BOOT] fdt_check_full=%d memrsv=%d\n", fc,
+		       fdt_num_mem_rsv(f));
+		if (fc) {
+			for (j = 0x28; j < 0x80; j++) {
+				if (zx_be32(f + j) == 0x00000001 &&
+				    zx_be32(f + j + 4) == 0x00000000) {
+					zx_put_be32(f + 0x08, j);
+					zx_put_be32(f + 0x24, off_strings - j);
+					fc = fdt_check_full(f, total);
+					printf("  [BOOT] try dt=0x%x -> %d\n", j, fc);
+					if (!fc) {
+						printf("  [BOOT] using dt=0x%x\n", j);
+						break;
+					}
+				}
+			}
+		}
+		if (fc)
+			printf("  [BOOT] fdt struct still invalid (%d)\n", fc);
+	}
 	ret = fit_check_format(buf + ZX_SLOT_HEADER, total);
 	if (ret)
 		printf("  [BOOT] FIT check %d; calling bootm anyway\n", ret);
