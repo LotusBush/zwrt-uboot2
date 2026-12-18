@@ -239,6 +239,20 @@ static int zx_boot_system(void)
 		return ret;
 	}
 	puts("  [BOOT] FIT read back\n");
+	{
+		const void *f = buf + ZX_SLOT_HEADER;
+		const u8 *fb = f;
+
+		printf("  [BOOT] fdt hdr:");
+		for (i = 0; i < 40; i++)
+			printf(" %02x", fb[i]);
+		printf("\n  [BOOT] fdt tot=%u u=%u ver=%u comp=%u offs=%u ssz=%u offstr=%u strsz=%u hdr=%d\n",
+		       fdt_totalsize(f), (unsigned)fdt_totalsize(f),
+		       fdt_version(f), fdt_last_comp_version(f),
+		       fdt_off_dt_struct(f), fdt_size_dt_struct(f),
+		       fdt_off_dt_strings(f), fdt_size_dt_strings(f),
+		       fdt_check_header(f));
+	}
 	ret = fit_check_format(buf + ZX_SLOT_HEADER, total);
 	if (ret) {
 		printf("  [BOOT] kernel1 FIT check failed (%d)\n", ret);
