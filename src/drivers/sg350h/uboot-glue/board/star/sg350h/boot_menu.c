@@ -301,6 +301,18 @@ static int zx_boot_system(void)
 		printf("  [BOOT] fdt_check_full=%d memrsv=%d\n", fc,
 		       fdt_num_mem_rsv(f));
 		if (fc) {
+			const char *rn;
+			int rl = 0;
+
+			printf("  [BOOT] dt bytes@38:");
+			for (i = 0; i < 96; i++)
+				printf(" %02x", f[0x38 + i]);
+			printf("\n");
+			rn = fdt_get_name(f, 0, &rl);
+			printf("  [BOOT] root name len=%d name='%s'\n",
+			       rl, rn ? rn : "(null)");
+		}
+		if (fc) {
 			for (j = 0x28; j < 0x80; j++) {
 				if (zx_be32(f + j) == 0x00000001 &&
 				    zx_be32(f + j + 4) == 0x00000000) {
