@@ -186,6 +186,32 @@ static void zx_probe_slots(struct mtd_info *mtd, unsigned char *page)
  * Reads are page aligned and page sized on purpose: a partial page would
  * take the nand bounce-buffer path, which returns zeros here.
  */
+
+static void zx_scan_el3_vectors(void)
+{
+	u32 addr;
+	int found = 0;
+
+	for (addr = 0x9c000000UL; addr < 0xa0000000UL; addr += 0x800) {
+		volatile u32 *p = (volatile u32 *)addr;
+		int cnt = 0, k;
+
+		if ((p[0] & 0xfc000000) != 0x14000000)
+			continue;
+		for (k = 0; k < 16; k++)
+			if ((p[k * 0x20] & 0xfc000000) == 0x14000000)
+				cnt++;
+		if (cnt >= 8) {
+			printf("  [BOOT] vec-like @0x%x cnt=%d p0=%08x p400=%08x\n",
+			       addr, cnt, p[0], p[0x100]);
+			if (++found >= 8)
+				break;
+		}
+	}
+	if (!found)
+		printf("  [BOOT] no vector table in 0x9c000000..0xa0000000\n");
+}
+
 static int zx_boot_system(void)
 {
 	static const u8 slot_magic[16] = {
@@ -401,6 +427,11 @@ static int zx_boot_system(void)
 		       zx_saved_vbar0, zx_saved_vbar400,
 		       *(volatile u32 *)(0x9ff70000UL),
 		       *(volatile u32 *)(0x9ff70400UL));
+		printf("  [BOOT] 9ff41000=%08x 9ff41800=%08x 9ff41000+400=%08x\n",
+		       *(volatile u32 *)(0x9ff41000UL),
+		       *(volatile u32 *)(0x9ff41800UL),
+		       *(volatile u32 *)(0x9ff41400UL));
+		zx_scan_el3_vectors();
 	}
 	printf("  [BOOT] Booting kernel1 FIT (%u bytes) from 0x%lx\n", total,
 	       (ulong)(buf + ZX_SLOT_HEADER));
