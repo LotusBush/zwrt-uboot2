@@ -287,8 +287,15 @@ static int zx_boot_system(void)
 		    alt_struct && alt_struct == off_strings - off_struct) {
 			zx_put_be32(f + 0x20, alt_strings);
 			zx_put_be32(f + 0x24, alt_struct);
-			memset(f + 0x28, 0, 16);
-			printf("  [BOOT] ZTE FIT header normalised (strings=%u struct=%u)\n",
+			/*
+			 * The 8-byte insert at 0x20 shifted all following data
+			 * by +8, but the stored offsets are pre-shift values.
+			 */
+			zx_put_be32(f + 0x08, off_struct + 8);
+			zx_put_be32(f + 0x0c, off_strings + 8);
+			zx_put_be32(f + 0x10, zx_be32(f + 0x10) + 8);
+			memset(f + 0x28, 0, 24);
+			printf("  [BOOT] ZTE FIT header normalised (strings=%u struct=%u offs+8)\n",
 			       alt_strings, alt_struct);
 		}
 	}
