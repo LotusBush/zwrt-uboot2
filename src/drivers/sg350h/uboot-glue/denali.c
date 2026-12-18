@@ -55,6 +55,14 @@ static inline struct denali_nand_info *mtd_to_denali(struct mtd_info *mtd)
 	return container_of(mtd_to_nand(mtd), struct denali_nand_info, nand);
 }
 
+/* Allow the board boot path to retry a transfer over PIO for diagnosis. */
+void denali_set_dma(struct mtd_info *mtd, bool enable)
+{
+	struct denali_nand_info *denali = mtd_to_denali(mtd);
+
+	denali->dma_avail = enable ? 1 : 0;
+}
+
 /*
  * Direct Addressing - the slave address forms the control information (command
  * type, bank, block, and page address).  The slave data is the actual data to

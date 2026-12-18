@@ -23,6 +23,9 @@
 #include <linux/kernel.h>
 #include <mtd.h>
 #include <nand.h>
+#include <linux/mtd/rawnand.h>
+
+extern void denali_set_dma(struct mtd_info *mtd, bool enable);
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -137,6 +140,28 @@ static int zx_nand_read(struct mtd_info *mtd, u64 off, void *buf, size_t len)
 	return ret;
 }
 
+/* Probe a few fixed offsets to see where the slot data actually lives. */
+static void zx_probe_slots(struct mtd_info *mtd)
+{
+	static const u32 offs[] = {
+		0x00000000, 0x00600000, 0x02200000, 0x03200000,
+	};
+	unsigned int i, j;
+
+	for (i = 0; i < ARRAY_SIZE(offs); i++) {
+		u8 buf[32];
+		size_t rl = 0;
+		int r;
+
+		memset(buf, 0, sizeof(buf));
+		r = mtd_read(mtd, offs[i], sizeof(buf), &rl, buf);
+		printf("  [BOOT] probe 0x%08x: r=%d len=%zu :", offs[i], r, rl);
+		for (j = 0; j < 16; j++)
+			printf(" %02x", buf[j]);
+		printf("\n");
+	}
+}
+
 /* Boot the system: the ZWRT FIT in the kernel1 slot behind its 480B header. */
 static int zx_boot_system(void)
 {
@@ -149,7 +174,7 @@ static int zx_boot_system(void)
 	unsigned char *buf = (unsigned char *)CONFIG_SYS_LOAD_ADDR;
 	struct mtd_info *mtd;
 	u32 total, done, chunk;
-	int ret;
+	int ret, r;
 
 	/* kernel1 sits at a fixed offset; no partition table needed. */
 	mtd = get_nand_dev_by_index(0);
@@ -176,6 +201,26 @@ static int zx_boot_system(void)
 		for (i = 0; i < 4; i++)
 			printf(" %02x", head[ZX_SLOT_HEADER + i]);
 		printf("\n");
+		printf("  [BOOT] mtd writesize=%u erasesize=%u size=%llu\n",
+		       mtd->writesize, mtd->erasesize,
+		       (unsigned long long)mtd->size);
+		{
+			struct nand_chip *c = mtd_to_nand(mtd);
+
+			printf("  [BOOT] ecc size=%u strength=%u bytes=%u mode=%d\n",
+			       c->ecc.size, c->ecc.strength, c->ecc.bytes,
+			       c->ecc.mode);
+		}
+		zx_probe_slots(mtd);
+		printf("  [BOOT] retry the header over PIO\n");
+		denali_set_dma(mtd, false);
+		memset(head, 0, sizeof(head));
+		r = zx_nand_read(mtd, SG350H_KERNEL1_OFF, head, sizeof(head));
+		printf("  [BOOT] PIO header r=%d:", r);
+		for (i = 0; i < 16; i++)
+			printf(" %02x", head[i]);
+		printf("\n");
+		denali_set_dma(mtd, true);
 		ret = -EINVAL;
 		goto out;
 	}
