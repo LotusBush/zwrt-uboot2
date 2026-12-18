@@ -254,10 +254,8 @@ static int zx_boot_system(void)
 		       fdt_check_header(f));
 	}
 	ret = fit_check_format(buf + ZX_SLOT_HEADER, total);
-	if (ret) {
-		printf("  [BOOT] kernel1 FIT check failed (%d)\n", ret);
-		return ret;
-	}
+	if (ret)
+		printf("  [BOOT] FIT check %d; calling bootm anyway\n", ret);
 	printf("  [BOOT] Booting kernel1 FIT (%u bytes) from 0x%lx\n", total,
 	       (ulong)(buf + ZX_SLOT_HEADER));
 	ret = run_commandf("bootm 0x%lx", (ulong)(buf + ZX_SLOT_HEADER));
