@@ -14,7 +14,7 @@ void board_autoboot_fail(void)
 	rtk_start_failsafe();
 }
 
-static bool rtk_board_reset_held(void)
+bool rtk_board_reset_held(void)
 {
 	const struct rtk_board_desc *desc = rtk_board_desc();
 	unsigned int i;

@@ -3,6 +3,7 @@
 #define __RTK_FAILSAFE_H
 
 void rtk_board_reset_latch(void);
+bool rtk_board_reset_held(void);
 int rtk_web_failsafe_start(void);
 int rtk_start_failsafe(void);
 int rtk_board_failsafe_spy(void);

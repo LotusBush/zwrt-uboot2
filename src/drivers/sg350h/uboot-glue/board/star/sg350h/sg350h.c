@@ -3,6 +3,7 @@
 #include <fdtdec.h>
 #ifdef CONFIG_RTK_WEB_FAILSAFE
 #include "failsafe/failsafe.h"
+#include "boot_menu.h"
 #endif
 
 int dram_init(void)
@@ -27,7 +28,7 @@ int board_init(void)
 int board_late_init(void)
 {
 #ifdef CONFIG_RTK_WEB_FAILSAFE
-	rtk_board_failsafe_spy();
+	zx_boot_menu();
 #endif
 	return 0;
 }

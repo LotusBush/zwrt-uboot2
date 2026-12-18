@@ -1,0 +1,302 @@
+// SPDX-License-Identifier: GPL-2.0+
+/*
+ * ZX27913x (skd848) boot framework -- the boot modes of the reference
+ * third-party U-Boot, carried over from the earlier skd848 framework:
+ *
+ *   0. boot the system
+ *   1. web recovery  (HTTP upload)
+ *   2. tftp recovery (auto download)
+ *   3. command line
+ *   4. reboot
+ *
+ * Five second countdown: any key press stops it and enables arrow-key
+ * navigation; ENTER selects, digits 0-4 select directly.  Holding the
+ * reset/restore key (gpio0.0, active low) for two seconds at any time
+ * during the countdown enters the web recovery service.
+ */
+#include <command.h>
+#include <env.h>
+#include <fdtdec.h>
+#include <image.h>
+#include <linux/delay.h>
+#include <linux/err.h>
+#include <linux/kernel.h>
+#include <mtd.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include "boot_menu.h"
+#include "failsafe/failsafe.h"
+#include "failsafe/storage.h"
+
+#define ZX_MENU_TIMEOUT_SEC	5
+#define ZX_KEY_SETTLE_MS	50
+#define ZX_RESET_HOLD_MS	2000
+#define ZX_SLOT_HEADER		0x1e0
+
+#define KEY_ESC			0x1b
+#define KEY_ENTER		0x0d
+#define KEY_ENTER2		0x0a
+#define ARROW_UP		1
+#define ARROW_DOWN		2
+#define ZX_KEY_RESET		(-2)
+
+static const char *const zx_menu_items[] = {
+	"Boot system",
+	"Web recovery   (HTTP upload)",
+	"TFTP recovery  (auto download)",
+	"Command line   (U-Boot shell)",
+	"Reboot",
+};
+
+#define ZX_MENU_COUNT	ARRAY_SIZE(zx_menu_items)
+
+static void zx_menu_draw(int sel, int remain)
+{
+	int i;
+
+	printf("\033[2J\033[H");
+	printf("\n");
+	printf("  ZX27913x Boot Menu  (skd848)\n");
+	printf("  ========================================\n");
+	for (i = 0; i < ZX_MENU_COUNT; i++)
+		printf("  %c [%d] %s\n", i == sel ? '>' : ' ', i,
+		       zx_menu_items[i]);
+	printf("  ========================================\n");
+	if (remain >= 0)
+		printf("  Booting system in %d s  (press any key to stop)\n",
+		       remain);
+	else
+		printf("  UP/DOWN to move, ENTER to select (or press 0-4)\n");
+}
+
+/*
+ * Read one byte, return -1 on timeout.  While waiting for a key, keep
+ * watching the reset key so a two second press enters web recovery.
+ */
+static int zx_key_get(int timeout_ms, int *held_ms)
+{
+	ulong start = get_timer(0);
+
+	while (get_timer(start) < timeout_ms) {
+		if (tstc())
+			return getchar();
+		if (held_ms) {
+			if (rtk_board_reset_held()) {
+				*held_ms += 5;
+				if (*held_ms >= ZX_RESET_HOLD_MS)
+					return ZX_KEY_RESET;
+			} else {
+				*held_ms = 0;
+			}
+		}
+		mdelay(5);
+	}
+
+	return -1;
+}
+
+/* Parse an ESC [ A / ESC [ B sequence */
+static int zx_key_arrow(void)
+{
+	int c;
+
+	if (zx_key_get(100, NULL) != '[')
+		return 0;
+	c = zx_key_get(100, NULL);
+	if (c == 'A')
+		return ARROW_UP;
+	if (c == 'B')
+		return ARROW_DOWN;
+
+	return 0;
+}
+
+/* Boot the system: the ZWRT FIT in the kernel1 slot behind its 480B header. */
+static int zx_boot_system(void)
+{
+	static const u8 slot_magic[16] = {
+		0x99, 0x99, 0x99, 0x99, 0x44, 0x44, 0x44, 0x44,
+		0x55, 0x55, 0x55, 0x55, 0xaa, 0xaa, 0xaa, 0xaa,
+	};
+	static const u8 fit_magic[4] = { 0xd0, 0x0d, 0xfe, 0xed };
+	static u8 head[ZX_SLOT_HEADER + 8] __aligned(4);
+	unsigned char *buf = (unsigned char *)CONFIG_SYS_LOAD_ADDR;
+	struct mtd_info *mtd;
+	u32 total;
+	int ret;
+
+	mtd_probe_devices();
+	mtd = get_mtd_device_nm("kernel1");
+	if (IS_ERR(mtd)) {
+		printf("  [BOOT] kernel1 partition not found (%ld)\n",
+		       PTR_ERR(mtd));
+		return -ENODEV;
+	}
+	ret = rtk_mtd_read(mtd, 0, head, sizeof(head));
+	if (ret) {
+		printf("  [BOOT] reading the kernel1 slot failed (%d)\n", ret);
+		goto out;
+	}
+	if (memcmp(head, slot_magic, sizeof(slot_magic)) ||
+	    memcmp(head + ZX_SLOT_HEADER, fit_magic, sizeof(fit_magic))) {
+		printf("  [BOOT] kernel1 does not hold a ZTE slot FIT image\n");
+		ret = -EINVAL;
+		goto out;
+	}
+	total = fdt_totalsize(head + ZX_SLOT_HEADER);
+	if (total < 0x100 || total > mtd->size - ZX_SLOT_HEADER) {
+		printf("  [BOOT] kernel1 FIT size %u looks wrong\n", total);
+		ret = -EINVAL;
+		goto out;
+	}
+	ret = rtk_mtd_read(mtd, ZX_SLOT_HEADER, buf, total);
+	if (ret) {
+		printf("  [BOOT] reading the kernel1 FIT failed (%d)\n", ret);
+		goto out;
+	}
+	ret = fit_check_format(buf, total);
+	if (ret) {
+		printf("  [BOOT] kernel1 FIT check failed (%d)\n", ret);
+		goto out;
+	}
+	put_mtd_device(mtd);
+
+	printf("  [BOOT] Booting kernel1 FIT (%u bytes) from 0x%lx\n", total,
+	       (ulong)buf);
+	run_commandf("bootm 0x%lx", (ulong)buf);
+	printf("  [BOOT] bootm failed\n");
+
+	return -EIO;
+
+out:
+	put_mtd_device(mtd);
+	return ret;
+}
+
+static void zx_mode_boot(void)
+{
+	printf("\n  [BOOT] Starting system...\n");
+	if (zx_boot_system())
+		printf("  [BOOT] Boot failed; returning to the menu\n");
+}
+
+static void zx_mode_web(void)
+{
+	int ret;
+
+	printf("\n  [WEB] Web recovery mode\n");
+	printf("  [WEB] Connect a LAN port, then open the management page\n");
+	ret = rtk_web_failsafe_start();
+	if (ret)
+		printf("  [WEB] HTTP service failed (%d)\n", ret);
+}
+
+static void zx_mode_tftp(void)
+{
+	const char *script = env_get("tftpflash");
+
+	printf("\n  [TFTP] Auto recovery\n");
+	if (script && *script) {
+		run_command(script, 0);
+	} else {
+		printf("  [TFTP] no 'tftpflash' script; set one or use the command line\n");
+	}
+}
+
+static bool zx_exit_to_cli;
+
+static void zx_mode_run(int sel)
+{
+	switch (sel) {
+	case 0:
+		zx_mode_boot();
+		break;
+	case 1:
+		zx_mode_web();
+		break;
+	case 2:
+		zx_mode_tftp();
+		break;
+	case 3:
+		printf("\n  [CMD] Command line\n");
+		/* Keep autoboot from taking the failure path (bootcmd empty). */
+		env_set("bootcmd", "true");
+		zx_exit_to_cli = true;
+		break;
+	case 4:
+		printf("\n  [BOOT] Rebooting...\n");
+		do_reset(NULL, 0, 0, NULL);
+		break;
+	}
+}
+
+/* Boot framework entry: runs once from board_late_init(). */
+void zx_boot_menu(void)
+{
+	int sel = 0;
+	int remain = ZX_MENU_TIMEOUT_SEC;
+	int held = 0;
+	int key, arrow;
+
+	mdelay(ZX_KEY_SETTLE_MS);
+	if (rtk_board_reset_held()) {
+		printf("\n  [BOOT] Recovery key held, entering web recovery\n");
+		zx_mode_web();
+	}
+
+	zx_menu_draw(sel, remain);
+
+	for (;;) {
+		key = zx_key_get(1000, remain >= 0 ? &held : NULL);
+
+		if (key == ZX_KEY_RESET) {
+			printf("\n  [BOOT] Recovery key held for 2 s, entering web recovery\n");
+			held = 0;
+			zx_mode_web();
+			remain = ZX_MENU_TIMEOUT_SEC;
+			zx_menu_draw(sel, remain);
+			continue;
+		}
+
+		if (key < 0) {
+			if (remain < 0)
+				continue;
+			remain--;
+			if (remain <= 0) {
+				zx_mode_boot();
+				held = 0;
+				remain = ZX_MENU_TIMEOUT_SEC;
+			}
+			zx_menu_draw(sel, remain);
+			continue;
+		}
+
+		/* any key stops the countdown */
+		remain = -1;
+		held = 0;
+
+		if (key == KEY_ESC) {
+			arrow = zx_key_arrow();
+			if (arrow == ARROW_UP)
+				sel = (sel + ZX_MENU_COUNT - 1) % ZX_MENU_COUNT;
+			else if (arrow == ARROW_DOWN)
+				sel = (sel + 1) % ZX_MENU_COUNT;
+		} else if (key >= '0' && key <= '0' + ZX_MENU_COUNT - 1) {
+			sel = key - '0';
+			zx_menu_draw(sel, -1);
+			zx_mode_run(sel);
+			if (zx_exit_to_cli)
+				return;
+			remain = ZX_MENU_TIMEOUT_SEC;
+		} else if (key == KEY_ENTER || key == KEY_ENTER2) {
+			zx_menu_draw(sel, -1);
+			zx_mode_run(sel);
+			if (zx_exit_to_cli)
+				return;
+			remain = ZX_MENU_TIMEOUT_SEC;
+		}
+
+		zx_menu_draw(sel, remain);
+	}
+}
