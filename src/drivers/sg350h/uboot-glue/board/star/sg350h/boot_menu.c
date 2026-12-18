@@ -384,11 +384,18 @@ static int zx_boot_system(void)
 	if (ret)
 		printf("  [BOOT] FIT check %d; calling bootm anyway\n", ret);
 	if (current_el() == 3) {
+		u64 vnow = 0;
+
 		printf("  [BOOT] saved vbar_el3=0x%llx\n",
 		       (unsigned long long)zx_saved_vbar_el3);
 		if (zx_saved_vbar_el3 && zx_saved_vbar_el3 != ~0ULL)
 			asm volatile("msr vbar_el3, %0"
 				     : : "r"(zx_saved_vbar_el3));
+		asm volatile("mrs %0, vbar_el3" : "=r"(vnow));
+		printf("  [BOOT] vbar_el3 now=0x%llx vec+0=%08x vec+400=%08x\n",
+		       (unsigned long long)vnow,
+		       *(volatile u32 *)(zx_saved_vbar_el3),
+		       *(volatile u32 *)(zx_saved_vbar_el3 + 0x400));
 	}
 	printf("  [BOOT] Booting kernel1 FIT (%u bytes) from 0x%lx\n", total,
 	       (ulong)(buf + ZX_SLOT_HEADER));
