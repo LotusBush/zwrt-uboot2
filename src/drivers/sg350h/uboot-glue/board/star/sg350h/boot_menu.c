@@ -26,6 +26,7 @@
 #include <linux/mtd/rawnand.h>
 #include <asm/system.h>
 extern u64 zx_saved_vbar_el3;
+extern u32 zx_saved_vbar0, zx_saved_vbar400;
 
 extern void denali_set_dma(struct mtd_info *mtd, bool enable);
 #include <stdio.h>
@@ -396,6 +397,10 @@ static int zx_boot_system(void)
 		       (unsigned long long)vnow,
 		       *(volatile u32 *)(zx_saved_vbar_el3),
 		       *(volatile u32 *)(zx_saved_vbar_el3 + 0x400));
+		printf("  [BOOT] early vec+0=%08x vec+400=%08x 9ff70000=%08x+400=%08x\n",
+		       zx_saved_vbar0, zx_saved_vbar400,
+		       *(volatile u32 *)(0x9ff70000UL),
+		       *(volatile u32 *)(0x9ff70400UL));
 	}
 	printf("  [BOOT] Booting kernel1 FIT (%u bytes) from 0x%lx\n", total,
 	       (ulong)(buf + ZX_SLOT_HEADER));

@@ -122,6 +122,12 @@ pie_fixup_done:
 	mrs	x1, vbar_el3
 	adrp	x2, zx_saved_vbar_el3
 	str	x1, [x2, :lo12:zx_saved_vbar_el3]
+	ldr	w3, [x1]
+	adrp	x2, zx_saved_vbar0
+	str	w3, [x2, :lo12:zx_saved_vbar0]
+	ldr	w3, [x1, #0x400]
+	adrp	x2, zx_saved_vbar400
+	str	w3, [x2, :lo12:zx_saved_vbar400]
 	set_vbar vbar_el3, x0
 	mrs	x0, scr_el3
 	orr	x0, x0, #0xf			/* SCR_EL3.NS|IRQ|FIQ|EA */
