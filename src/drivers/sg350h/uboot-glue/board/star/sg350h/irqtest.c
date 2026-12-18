@@ -140,10 +140,38 @@ static inline void nreg_w(u32 off, u32 v)
 	*(volatile u32 *)((unsigned long)NAND_REG_BASE + off) = v;
 }
 
+u32 zx_early_regs[128];
+int zx_early_valid;
+
+void zx_reg_capture_early(void)
+{
+	int i;
+	for (i = 0; i < 128; i++)
+		zx_early_regs[i] = nreg(i * 0x10);
+	zx_early_valid = 1;
+}
+
+static void zx_reg_compare_early(void)
+{
+	int i;
+	if (!zx_early_valid) {
+		printf("  [REGCMP] no early capture\n");
+		return;
+	}
+	for (i = 0; i < 128; i++) {
+		u32 cur = nreg(i * 0x10);
+		if (cur != zx_early_regs[i])
+			printf("  [REGCMP] [+0x%03x] early=%08x now=%08x\n",
+			       i * 0x10, zx_early_regs[i], cur);
+	}
+}
+
 void zx_pio_probe(void)
 {
 	u32 features, intr, iar;
 	int i;
+
+	zx_reg_compare_early();
 
 	features = nreg(0x3f0);
 	printf("  [PIOPROBE] FEATURES=%08x (INDEX_ADDR=%d DMA=%d)\n", features,
@@ -197,12 +225,18 @@ void zx_pio_probe(void)
 	printf("  [PIOPROBE] geometry set; starting MAP01 page 0 read\n");
 
 	if (features & (1u << 11)) {
-		/* indexed access: CTRL then DATA */
+		/* indexed access: CTRL then DATA; full 512-word page like
+		 * Linux denali_pio_read() */
 		*(volatile u32 *)((unsigned long)NAND_HOST_BASE + 0x00) =
 			(1u << 26) | 0u;
 		printf("  [PIOPROBE] CTRL written, reading DATA...\n");
-		iar = *(volatile u32 *)((unsigned long)NAND_HOST_BASE + 0x10);
-		printf("  [PIOPROBE] word0=%08x\n", iar);
+		for (i = 0; i < 512; i++) {
+			iar = *(volatile u32 *)((unsigned long)NAND_HOST_BASE +
+						0x10);
+			if (i == 0)
+				printf("  [PIOPROBE] word0=%08x\n", iar);
+		}
+		printf("  [PIOPROBE] read 512 words, last=%08x\n", iar);
 	} else {
 		printf("  [PIOPROBE] direct MAP01 read...\n");
 		iar = *(volatile u32 *)((unsigned long)NAND_HOST_BASE +
@@ -212,7 +246,8 @@ void zx_pio_probe(void)
 	dsb();
 	intr = nreg(0x410);
 	printf("  [PIOPROBE] done: INTR_ST=%08x\n", intr);
-	(void)i;
+	nreg_w(0x410, 0xffffffff);
+	dsb();
 }
 
 

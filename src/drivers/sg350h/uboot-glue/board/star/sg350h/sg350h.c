@@ -33,6 +33,7 @@ phys_addr_t board_get_usable_ram_top(phys_size_t total_size)
 #include "failsafe/failsafe.h"
 #include "boot_menu.h"
 extern void zx_pio_probe_early(void);
+extern void zx_reg_capture_early(void);
 #endif
 
 
@@ -100,7 +101,7 @@ int board_init(void)
 {
 #ifdef CONFIG_RTK_WEB_FAILSAFE
 	rtk_board_reset_latch();
-	zx_pio_probe_early();
+	zx_reg_capture_early();
 #endif
 	return 0;
 }
