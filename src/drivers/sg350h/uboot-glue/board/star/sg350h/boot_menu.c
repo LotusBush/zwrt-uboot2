@@ -24,6 +24,7 @@
 #include <mtd.h>
 #include <nand.h>
 #include <linux/mtd/rawnand.h>
+#include <asm/system.h>
 
 extern void denali_set_dma(struct mtd_info *mtd, bool enable);
 #include <stdio.h>
@@ -394,6 +395,7 @@ static void zx_mode_boot(void)
 	int ret;
 
 	printf("\n  [BOOT] Starting system...\n");
+	printf("  [BOOT] running at EL%u\n", current_el());
 	ret = zx_boot_system();
 	if (!ret)
 		return;
