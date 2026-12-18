@@ -49,6 +49,20 @@ extern void denali_set_dma(struct mtd_info *mtd, bool enable);
 #define ARROW_DOWN		2
 #define ZX_KEY_RESET		(-2)
 
+static inline u32 zx_be32(const u8 *p)
+{
+	return ((u32)p[0] << 24) | ((u32)p[1] << 16) |
+	       ((u32)p[2] << 8) | (u32)p[3];
+}
+
+static inline void zx_put_be32(u8 *p, u32 v)
+{
+	p[0] = v >> 24;
+	p[1] = v >> 16;
+	p[2] = v >> 8;
+	p[3] = v;
+}
+
 static const char *const zx_menu_items[] = {
 	"Boot system",
 	"Web recovery   (HTTP upload)",
@@ -252,6 +266,31 @@ static int zx_boot_system(void)
 		       fdt_off_dt_struct(f), fdt_size_dt_struct(f),
 		       fdt_off_dt_strings(f), fdt_size_dt_strings(f),
 		       fdt_check_header(f));
+	}
+	/*
+	 * ZTE's kernel1 FIT has two extra words inserted at 0x20, so the real
+	 * size_dt_strings/size_dt_struct sit at 0x28/0x2c.  libfdt rejects the
+	 * header; normalise it in place (move the sizes back, clear rsvmap).
+	 */
+	{
+		u8 *f = buf + ZX_SLOT_HEADER;
+		u32 totalsz = zx_be32(f + 0x04);
+		u32 off_struct = zx_be32(f + 0x08);
+		u32 off_strings = zx_be32(f + 0x0c);
+		u32 sz_strings = zx_be32(f + 0x20);
+		u32 sz_struct = zx_be32(f + 0x24);
+		u32 alt_strings = zx_be32(f + 0x28);
+		u32 alt_struct = zx_be32(f + 0x2c);
+
+		if ((sz_strings > totalsz || sz_struct > totalsz) &&
+		    alt_strings && alt_strings < totalsz &&
+		    alt_struct && alt_struct == off_strings - off_struct) {
+			zx_put_be32(f + 0x20, alt_strings);
+			zx_put_be32(f + 0x24, alt_struct);
+			memset(f + 0x28, 0, 16);
+			printf("  [BOOT] ZTE FIT header normalised (strings=%u struct=%u)\n",
+			       alt_strings, alt_struct);
+		}
 	}
 	ret = fit_check_format(buf + ZX_SLOT_HEADER, total);
 	if (ret)
