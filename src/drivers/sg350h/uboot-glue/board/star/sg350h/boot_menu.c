@@ -187,29 +187,49 @@ static void zx_probe_slots(struct mtd_info *mtd, unsigned char *page)
  * take the nand bounce-buffer path, which returns zeros here.
  */
 
-static void zx_scan_el3_vectors(void)
+static void zx_dump_vec(const char *tag, ulong base)
 {
-	u32 addr;
+	int k;
+
+	printf("  [BOOT] %s @%08lx:", tag, base);
+	for (k = 0; k < 16; k++)
+		printf(" %08x", *(volatile u32 *)(base + k * 0x80));
+	printf("\n");
+}
+
+static ulong zx_scan_el3_vectors(void)
+{
+	ulong addr, pick = 0;
 	int found = 0;
 
 	for (addr = 0x9c000000UL; addr < 0xa0000000UL; addr += 0x800) {
 		volatile u32 *p = (volatile u32 *)addr;
-		int cnt = 0, k;
+		int cnt = 0, k, nop = 0, psci = 1;
 
-		if ((p[0] & 0xfc000000) != 0x14000000)
-			continue;
 		for (k = 0; k < 16; k++)
 			if ((p[k * 0x20] & 0xfc000000) == 0x14000000)
 				cnt++;
-		if (cnt >= 8) {
-			printf("  [BOOT] vec-like @0x%x cnt=%d p0=%08x p400=%08x\n",
-			       addr, cnt, p[0], p[0x100]);
-			if (++found >= 8)
-				break;
+		if (cnt >= 3)
+			printf("  [BOOT] vec-like @0x%lx cnt=%d\n", addr, cnt);
+		/* vendor psci vector table: b at 0,1,2 and 15, nop elsewhere */
+		if ((p[0x00] & 0xfc000000) != 0x14000000 ||
+		    (p[0x20] & 0xfc000000) != 0x14000000 ||
+		    (p[0x40] & 0xfc000000) != 0x14000000 ||
+		    (p[0x3c0] & 0xfc000000) != 0x14000000)
+			psci = 0;
+		for (k = 3; k < 15; k++)
+			if (p[k * 0x20] == 0xd503201f)
+				nop++;
+		if (psci && nop == 12) {
+			printf("  [BOOT] psci-vectors @0x%lx\n", addr);
+			if (!pick)
+				pick = addr;
+			found = 1;
 		}
 	}
 	if (!found)
-		printf("  [BOOT] no vector table in 0x9c000000..0xa0000000\n");
+		printf("  [BOOT] no psci vector table in 0x9c000000..0xa0000000\n");
+	return pick;
 }
 
 static int zx_boot_system(void)
@@ -427,11 +447,16 @@ static int zx_boot_system(void)
 		       zx_saved_vbar0, zx_saved_vbar400,
 		       *(volatile u32 *)(0x9ff70000UL),
 		       *(volatile u32 *)(0x9ff70400UL));
-		printf("  [BOOT] 9ff41000=%08x 9ff41800=%08x 9ff41000+400=%08x\n",
-		       *(volatile u32 *)(0x9ff41000UL),
-		       *(volatile u32 *)(0x9ff41800UL),
-		       *(volatile u32 *)(0x9ff41400UL));
-		zx_scan_el3_vectors();
+		zx_dump_vec("vecA", 0x9ff41000UL);
+		zx_dump_vec("vecB", 0x9ff41800UL);
+		{
+			ulong pick = zx_scan_el3_vectors();
+
+			if (pick) {
+				printf("  [BOOT] switch vbar_el3 -> 0x%lx\n", pick);
+				asm volatile("msr vbar_el3, %0" : : "r"(pick));
+			}
+		}
 	}
 	printf("  [BOOT] Booting kernel1 FIT (%u bytes) from 0x%lx\n", total,
 	       (ulong)(buf + ZX_SLOT_HEADER));
