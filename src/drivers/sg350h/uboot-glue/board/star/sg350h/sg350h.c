@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0+
 
 #include <fdtdec.h>
+#include <fdt_support.h>
 #include <asm/global_data.h>
 #include <linux/sizes.h>
 #include <asm/system.h>
@@ -32,6 +33,45 @@ phys_addr_t board_get_usable_ram_top(phys_size_t total_size)
 #include "failsafe/failsafe.h"
 #include "boot_menu.h"
 #endif
+
+
+/*
+ * Keep the kernel off the memory U-Boot (and its EL3 PSCI code/vectors)
+ * occupies after relocation.  Without this the kernel's top-down memblock
+ * allocations reuse that region and the first SMC (e.g. PSCI CPU_SUSPEND
+ * from cpuidle) jumps into overwritten memory.
+ */
+int ft_board_setup(void *blob, struct bd_info *bd)
+{
+	u64 base = (u64)gd->relocaddr;
+	u64 size = (u64)gd->mon_len;
+	int parent, node, ret;
+	fdt64_t rsv[2];
+
+	size = (size + 0xfffULL) & ~0xfffULL;
+	parent = fdt_path_offset(blob, "/reserved-memory");
+	if (parent < 0) {
+		printf("  [FDT] no /reserved-memory node (%d)\n", parent);
+		return 0;
+	}
+	node = fdt_add_subnode(blob, parent, "u-boot");
+	if (node < 0) {
+		printf("  [FDT] add u-boot reserved node failed (%d)\n", node);
+		return 0;
+	}
+	rsv[0] = cpu_to_fdt64(base);
+	rsv[1] = cpu_to_fdt64(size);
+	ret = fdt_setprop(blob, node, "reg", rsv, sizeof(rsv));
+	if (!ret)
+		ret = fdt_setprop(blob, node, "no-map", NULL, 0);
+	if (ret) {
+		printf("  [FDT] set u-boot reserved props failed (%d)\n", ret);
+		return 0;
+	}
+	printf("  [FDT] reserved-memory u-boot: 0x%llx..0x%llx\n",
+	       (unsigned long long)base, (unsigned long long)(base + size));
+	return 0;
+}
 
 int dram_init(void)
 {
