@@ -464,9 +464,6 @@ static int zx_boot_system(void)
 	}
 	printf("  [BOOT] Booting kernel1 FIT (%u bytes) from 0x%lx\n", total,
 	       (ulong)(buf + ZX_SLOT_HEADER));
-	denali_zx_restore();
-	zx_pio_probe();
-	zx_el3_irq_selftest();
 	ret = run_commandf("bootm 0x%lx", (ulong)(buf + ZX_SLOT_HEADER));
 	printf("  [BOOT] bootm failed (%d)\n", ret);
 

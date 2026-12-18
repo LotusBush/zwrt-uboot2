@@ -1485,26 +1485,17 @@ int denali_init(struct denali_nand_info *denali)
 	denali_hw_init(denali);
 
 	denali_clear_irq_all(denali);
-#ifdef CONFIG_RTK_WEB_FAILSAFE
-	{
-		extern void zx_map01_test(const char *tag);
-		zx_map01_test("A0: after hw_init+clear_irq, before reset_banks");
-	}
-#endif
-	/* Diagnostic: skip denali_reset_banks().  It writes DEVICE_RESET for
-	 * banks 1..3 that do not exist on this board, leaving the controller's
-	 * auto-sequencer stuck so later MAP01 page reads never complete.
-	 * The OEM bootloader already reset the chip; Linux resets it again.
-	 * Keep the max_banks=1 result the old loop produced. */
+	/* Do NOT run denali_reset_banks(): it writes DEVICE_RESET for every
+	 * bank reported by FEATURES (4 here) while only bank 0 has a chip.
+	 * Resetting the non-existent banks leaves the controller's
+	 * auto-sequencer stuck, so every later MAP01 page read (used by Linux
+	 * denali_pio_read) never completes and the bus read stalls.
+	 * The OEM bootloader has already reset the chip and Linux resets it
+	 * again during nand_scan_ident; keep the max_banks=1 the old loop
+	 * converged to on this board. */
 	denali->max_banks = 1;
 	dev_info(denali->dev, "FEATURES=%08x REVISION=%08x max_banks=%u\n",
 		 features, denali->revision, denali->max_banks);
-#ifdef CONFIG_RTK_WEB_FAILSAFE
-	{
-		extern void zx_map01_test(const char *tag);
-		zx_map01_test("A: after skipped reset_banks (max_banks=1)");
-	}
-#endif
 
 	denali->active_bank = DENALI_INVALID_BANK;
 
@@ -1573,12 +1564,6 @@ int denali_init(struct denali_nand_info *denali)
 	ret = nand_scan_ident(mtd, denali->max_banks, NULL);
 	if (ret)
 		return ret;
-#ifdef CONFIG_RTK_WEB_FAILSAFE
-	{
-		extern void zx_map01_test(const char *tag);
-		zx_map01_test("B: after nand_scan_ident");
-	}
-#endif
 
 	if (denali->caps & DENALI_CAP_NO_DMA)
 		dev_info(denali->dev, "forcing PIO transfers (ZTE compatibility)\n");
@@ -1681,12 +1666,6 @@ int denali_init(struct denali_nand_info *denali)
 	ret = nand_scan_tail(mtd);
 	if (ret)
 		goto free_buf;
-#ifdef CONFIG_RTK_WEB_FAILSAFE
-	{
-		extern void zx_map01_test(const char *tag);
-		zx_map01_test("C: after nand_scan_tail");
-	}
-#endif
 
 	ret = nand_register(0, mtd);
 	if (ret) {
