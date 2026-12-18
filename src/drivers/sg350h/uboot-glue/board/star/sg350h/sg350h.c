@@ -1,6 +1,25 @@
 // SPDX-License-Identifier: GPL-2.0+
 
 #include <fdtdec.h>
+#include <asm/global_data.h>
+#include <linux/sizes.h>
+
+DECLARE_GLOBAL_DATA_PTR;
+
+/*
+ * The OEM boot flow keeps the EL3 Secure Monitor / PSCI resident blob at
+ * 0x9ff70000, inside the top 19 MiB of DDR that Linux reserves as
+ * bmu-reserved-memory (0x9ed00000..0x9fffffff).  U-Boot's default relocation
+ * target is the top of DRAM, so it overwrites that blob and the kernel takes
+ * an undefined-instruction fault on its first SMC.  Keep U-Boot below the
+ * reserved tail of DRAM.
+ */
+#define SG350H_USABLE_RAM_TOP	0x9d000000UL
+
+phys_addr_t board_get_usable_ram_top(phys_size_t total_size)
+{
+	return min(gd->ram_top, (phys_addr_t)SG350H_USABLE_RAM_TOP);
+}
 #ifdef CONFIG_RTK_WEB_FAILSAFE
 #include "failsafe/failsafe.h"
 #include "boot_menu.h"
