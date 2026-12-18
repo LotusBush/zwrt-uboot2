@@ -517,9 +517,18 @@ static int denali_pio_read(struct denali_nand_info *denali, void *buf,
 	static int zx_pio_dbg;
 
 	denali_flush_irq(denali);
+	if (zx_pio_dbg < 4)
+		dev_info(denali->dev,
+			 "pio_read start page=%d addr=%08x bank=%d\n",
+			 page, addr, denali->active_bank);
 
-	for (i = 0; i < size / 4; i++)
-		*buf32++ = denali->host_read(denali, addr);
+	for (i = 0; i < size / 4; i++) {
+		uint32_t w = denali->host_read(denali, addr);
+
+		*buf32++ = w;
+		if (!i && zx_pio_dbg < 4)
+			dev_info(denali->dev, "pio_read w0=%08x\n", w);
+	}
 
 	if (zx_pio_dbg < 4)
 		dev_info(denali->dev, "pio_read page=%d loop done\n", page);
@@ -677,8 +686,20 @@ static int denali_data_xfer(struct denali_nand_info *denali, void *buf,
 	if (zx_dbg_xfers < 8) {
 		zx_dbg_xfers++;
 		dev_info(denali->dev,
-			 "xfer page=%d raw=%d write=%d dma=%d size=%zu\n",
-			 page, raw, write, denali->dma_avail, size);
+			 "xfer page=%d raw=%d write=%d dma=%d bank=%d size=%zu\n",
+			 page, raw, write, denali->dma_avail,
+			 denali->active_bank, size);
+		if (zx_dbg_xfers == 1)
+			dev_info(denali->dev,
+				 "timing acc=%08x re2we=%08x re2re=%08x twhr=%08x tcwaw=%08x rdlo=%08x rdhi=%08x cs=%08x\n",
+				 ioread32(denali->reg + ACC_CLKS),
+				 ioread32(denali->reg + RE_2_WE),
+				 ioread32(denali->reg + RE_2_RE),
+				 ioread32(denali->reg + TWHR2_AND_WE_2_RE),
+				 ioread32(denali->reg + TCWAW_AND_ADDR_2_DATA),
+				 ioread32(denali->reg + RDWR_EN_LO_CNT),
+				 ioread32(denali->reg + RDWR_EN_HI_CNT),
+				 ioread32(denali->reg + CS_SETUP_CNT));
 	}
 	if (denali->dma_avail)
 		return denali_dma_xfer(denali, buf, size, page, raw, write);
@@ -1405,8 +1426,15 @@ int denali_init(struct denali_nand_info *denali)
 		denali->host_write = denali_direct_write;
 	}
 
-	/* clk rate info is needed for setup_data_interface */
-	if (denali->clk_x_rate)
+	/* ZWRT's denali_attach_chip sets NAND_KEEP_TIMINGS for
+	 * DENALI_CAP_READ_ONLY | DENALI_CAP_NO_DMA, and its setup_interface
+	 * only caches computed values (never writes the registers), so the
+	 * timing registers stay exactly as the vendor bootloader left them.
+	 * Do the same: our hardcoded 50/200 MHz clocks may not be the real
+	 * ones, and wrong ACC_CLKS breaks data capture. */
+	if (denali->caps & DENALI_CAP_NO_DMA)
+		chip->options |= NAND_KEEP_TIMINGS;
+	else if (denali->clk_x_rate)
 		chip->setup_data_interface = denali_setup_data_interface;
 
 	/* Snapshot the ECC geometry the previous stage programmed, before
