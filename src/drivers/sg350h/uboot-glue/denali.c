@@ -731,7 +731,7 @@ static int denali_data_xfer(struct denali_nand_info *denali, void *buf,
 			 denali->active_bank, size);
 		if (zx_dbg_xfers == 1)
 			dev_info(denali->dev,
-				 "timing acc=%08x re2we=%08x re2re=%08x twhr=%08x tcwaw=%08x rdlo=%08x rdhi=%08x cs=%08x opt=%08x tworow=%08x\n",
+				 "timing acc=%08x re2we=%08x re2re=%08x twhr=%08x tcwaw=%08x rdlo=%08x rdhi=%08x cs=%08x opt=%08x tworow=%08x feat=%08x rev=%04x mb=%u\n",
 				 ioread32(denali->reg + ACC_CLKS),
 				 ioread32(denali->reg + RE_2_WE),
 				 ioread32(denali->reg + RE_2_RE),
@@ -741,7 +741,9 @@ static int denali_data_xfer(struct denali_nand_info *denali, void *buf,
 				 ioread32(denali->reg + RDWR_EN_HI_CNT),
 				 ioread32(denali->reg + CS_SETUP_CNT),
 				 denali->nand.options,
-				 ioread32(denali->reg + TWO_ROW_ADDR_CYCLES));
+				 ioread32(denali->reg + TWO_ROW_ADDR_CYCLES),
+				 ioread32(denali->reg + FEATURES),
+				 denali->revision, denali->max_banks);
 	}
 	if (denali->dma_avail)
 		return denali_dma_xfer(denali, buf, size, page, raw, write);
@@ -881,6 +883,22 @@ static int denali_read_page_raw(struct mtd_info *mtd, struct nand_chip *chip,
 		memcpy(oob, tmp_buf + size - len, len);
 	}
 
+	return 0;
+}
+
+/* Diagnostic: read raw page bytes through the classic cmdfunc + MAP11 data
+ * path (the same path that reads the chip ID), ECC disabled. */
+int denali_dbg_map11_read(struct mtd_info *mtd, int page, void *buf, int len)
+{
+	struct nand_chip *chip = mtd_to_nand(mtd);
+	struct denali_nand_info *denali = mtd_to_denali(mtd);
+
+	denali->active_bank = 0;
+	iowrite32(0, denali->reg + ECC_ENABLE);
+	iowrite32(0, denali->reg + TRANSFER_SPARE_REG);
+	chip->cmdfunc(mtd, NAND_CMD_READ0, 0x00, page);
+	udelay(100);
+	chip->read_buf(mtd, buf, len);
 	return 0;
 }
 

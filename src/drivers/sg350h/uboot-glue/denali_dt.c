@@ -46,7 +46,8 @@ static const struct denali_dt_data denali_zte_zx_data = {
 	/* Vendor bootm reads pages with our same DMA path; PIO MAP01 hangs
 	 * on this SoC from U-Boot.  Keep DMA and preserve bootloader timing
 	 * (NAND_KEEP_TIMINGS, see denali_init). */
-	.caps = DENALI_CAP_HW_ECC_FIXUP | DENALI_CAP_ZTE_AUTO_ECC,
+	.caps = DENALI_CAP_HW_ECC_FIXUP | DENALI_CAP_DMA_64BIT |
+		DENALI_CAP_ZTE_AUTO_ECC,
 	.oob_skip_bytes = 2,
 	.ecc_caps = &denali_zte_zx_ecc_caps,
 };

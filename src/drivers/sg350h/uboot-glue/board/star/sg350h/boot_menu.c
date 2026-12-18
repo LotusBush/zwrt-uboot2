@@ -189,6 +189,21 @@ static int zx_boot_system(void)
 	}
 	printf("  [BOOT] kernel1 at 0x%x; reading the first page\n",
 	       SG350H_KERNEL1_OFF);
+	{
+		extern int denali_dbg_map11_read(struct mtd_info *, int, void *,
+						 int);
+		unsigned char tmp[32];
+		int j;
+
+		memset(tmp, 0, sizeof(tmp));
+		denali_dbg_map11_read(mtd,
+				      (int)(SG350H_KERNEL1_OFF / mtd->writesize),
+				      tmp, sizeof(tmp));
+		printf("  [BOOT] map11 raw:");
+		for (j = 0; j < 32; j++)
+			printf(" %02x", tmp[j]);
+		printf("\n");
+	}
 	ret = zx_nand_read(mtd, SG350H_KERNEL1_OFF, buf, mtd->writesize);
 	if (ret) {
 		printf("  [BOOT] reading the kernel1 slot failed (%d)\n", ret);
