@@ -214,3 +214,79 @@ void zx_pio_probe(void)
 	printf("  [PIOPROBE] done: INTR_ST=%08x\n", intr);
 	(void)i;
 }
+
+
+/* Early MAP01 probe: run from board_init() before any U-Boot driver (NAND,
+ * net, USB ...) has touched the SoC.  If this still stalls, the controller
+ * state inherited from the OEM U-Boot itself cannot do MAP01 PIO.
+ * IRQs are masked around the risky read and DAIF is printed.
+ */
+void zx_pio_probe_early(void)
+{
+	u64 daif;
+	u32 features, iar, rev, nbanks;
+	int i;
+
+	(void)i;
+
+	asm volatile("mrs %0, daif" : "=r"(daif));
+	features = nreg(0x3f0);
+	rev = __builtin_bswap16((u16)nreg(0x370));
+	nbanks = 1u << (features & 3u);
+	if (rev < 0x0501)
+		nbanks <<= 1;
+	printf("  [EARLY] daif=%llx FEATURES=%08x REV=%04x nbanks=%u\n",
+	       (unsigned long long)daif, features, rev, nbanks);
+	printf("  [EARLY] timing: twhr2=%08x tcwaw=%08x re2we=%08x acc=%08x rdlo=%08x rdhi=%08x cs=%08x re2re=%08x\n",
+	       nreg(0x100), nreg(0x110), nreg(0x120), nreg(0x130),
+	       nreg(0x1f0), nreg(0x200), nreg(0x220), nreg(0x290));
+	printf("  [EARLY] misc: eccen=%08x ecccorr=%08x two_row=%08x gint=%08x intr_en=%08x intr_st=%08x dma_en=%08x\n",
+	       nreg(0xe0), nreg(0x1b0), nreg(0x190), nreg(0xf0),
+	       nreg(0x420), nreg(0x410), nreg(0x700));
+
+	static const u16 offs[] = { 0x10, 0x60, 0xd0, 0xe0, 0xf0, 0x150, 0x160,
+		0x170, 0x180, 0x190, 0x1b0, 0x230, 0x240, 0x250, 0x280, 0x410,
+		0x420, 0x6b0, 0x6c0, 0x6d0 };
+	u32 saved[20];
+	for (i = 0; i < 20; i++)
+		saved[i] = nreg(offs[i]);
+
+	asm volatile("msr daifset, #3" ::: "memory");
+	/* kernel denali_init + select_target writes */
+	nreg_w(0x230, 2);
+	nreg_w(0x10, 0);
+	nreg_w(0x60, nbanks == 32 ? 0xffffffffu : ((1u << nbanks) - 1));
+	nreg_w(0xd0, 1);
+	nreg_w(0xe0, 1);
+	nreg_w(0x240, 0xffff);
+	nreg_w(0x280, 1);
+	if (!(nreg(0x250) & 7u))
+		nreg_w(0x250, 1);
+	nreg_w(0x410, 0xffffffff);
+	nreg_w(0x420, 0xffffffff);
+	nreg_w(0xf0, 1);
+	iar = nreg(0x190);
+	nreg_w(0x150, 64);
+	nreg_w(0x160, 0);
+	nreg_w(0x170, 2048);
+	nreg_w(0x180, 64);
+	nreg_w(0x190, iar);
+	nreg_w(0x1b0, (1u << 16) | 4);
+	nreg_w(0x6b0, 512);
+	nreg_w(0x6c0, 512);
+	nreg_w(0x6d0, 4);
+	nreg_w(0xe0, 1);
+	dsb();
+	isb();
+	printf("  [EARLY] geometry set, MAP01 page 0 read: CTRL...\n");
+	*(volatile u32 *)((unsigned long)NAND_HOST_BASE + 0x00) = (1u << 26) | 0u;
+	printf("  [EARLY] CTRL written, reading DATA...\n");
+	iar = *(volatile u32 *)((unsigned long)NAND_HOST_BASE + 0x10);
+	printf("  [EARLY] word0=%08x intr_st=%08x\n", iar, nreg(0x410));
+	dsb();
+	for (i = 0; i < 20; i++)
+		nreg_w(offs[i], saved[i]);
+	dsb();
+	printf("  [EARLY] registers restored\n");
+	asm volatile("msr daif, %0" :: "r"(daif) : "memory");
+}

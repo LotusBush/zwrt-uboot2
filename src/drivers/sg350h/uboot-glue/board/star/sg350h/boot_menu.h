@@ -6,3 +6,5 @@
 void zx_boot_menu(void);
 
 #endif /* __ZX27913X_BOOT_MENU_H */
+
+void zx_pio_probe_early(void);
