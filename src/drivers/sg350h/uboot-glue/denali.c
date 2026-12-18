@@ -931,17 +931,43 @@ static int denali_read_page(struct mtd_info *mtd, struct nand_chip *chip,
 {
 	struct denali_nand_info *denali = mtd_to_denali(mtd);
 	static int zx_dbg_reads;
+	int writesize = mtd->writesize;
+	int oobsize = mtd->oobsize;
+	int ecc_steps = chip->ecc.steps;
+	int ecc_size = chip->ecc.size;
+	int ecc_bytes = chip->ecc.bytes;
+	void *tmp = denali->buf;
+	int oob_skip = denali->oob_skip_bytes;
+	int i, pos, len;
 
 	/* The MAP01/MAP10 page-mode transfers time out on this controller
 	 * (INT_ACT then TIME_OUT, zero data).  Use the classic command +
-	 * data-cycle path over MAP11 instead: the same path that reads the
-	 * chip ID and that returned the kernel1 slot magic.  Raw page data,
-	 * ECC engine off. */
+	 * data-cycle path over MAP11 instead, like denali_read_page_raw:
+	 * the data stream is interleaved [ecc_size data][ecc_bytes ECC] per
+	 * step, so read the whole page+oob and strip the ECC bytes. */
 	iowrite32(0, denali->reg + ECC_ENABLE);
 	iowrite32(0, denali->reg + TRANSFER_SPARE_REG);
 	chip->cmdfunc(mtd, NAND_CMD_READ0, 0x00, page);
 	udelay(100);
-	chip->read_buf(mtd, buf, mtd->writesize);
+	chip->read_buf(mtd, tmp, writesize + oobsize);
+	/* same re-arrangement as denali_read_page_raw: strip the ECC bytes
+	 * interleaved [ecc_size data][ecc_bytes ECC] and handle the tail that
+	 * spills past writesize into the oob part of the raw buffer */
+	for (i = 0; i < ecc_steps; i++) {
+		pos = i * (ecc_size + ecc_bytes);
+		len = ecc_size;
+		if (pos >= writesize)
+			pos += oob_skip;
+		else if (pos + len > writesize)
+			len = writesize - pos;
+		memcpy(buf, tmp + pos, len);
+		buf += len;
+		if (len < ecc_size) {
+			len = ecc_size - len;
+			memcpy(buf, tmp + writesize + oob_skip, len);
+			buf += len;
+		}
+	}
 
 	if (zx_dbg_reads < 4) {
 		zx_dbg_reads++;
