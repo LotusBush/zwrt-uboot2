@@ -331,6 +331,20 @@ static int zx_boot_system(void)
 						printf("  [BOOT] using dt=0x%x\n", j);
 						break;
 					}
+					if (j == 0x40) {
+						int o = j, nx = 0, n;
+						u32 tg;
+
+						printf("  [BOOT] walk dt=0x%x:", j);
+						for (n = 0; n < 24; n++) {
+							tg = fdt_next_tag(f, o, &nx);
+							printf(" @%x:%x>%x", o, tg, nx);
+							if (nx <= 0 || tg == 0x9 || tg == 0xffffffff)
+								break;
+							o = nx;
+						}
+						printf("\n");
+					}
 				}
 			}
 		}
