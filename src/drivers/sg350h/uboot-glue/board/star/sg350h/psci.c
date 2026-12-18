@@ -22,14 +22,51 @@
 /* 32768 Hz / 32 = 1024 Hz counter */
 #define ZX_WDT_1S		(1024)
 
+
+/* EL3-side debug trace directly to the ZX UART (DR +0x04, FR +0x14, TXFF bit5) */
+static void __secure zx_el3_putc(char c)
+{
+	volatile u32 *fr = (volatile u32 *)(0x10d0d000UL + 0x14);
+	volatile u32 *dr = (volatile u32 *)(0x10d0d000UL + 0x04);
+	int i;
+
+	for (i = 0; i < 200000; i++) {
+		if (!(*fr & (1u << 5)))
+			break;
+	}
+	*dr = (u32)c;
+}
+
+static void __secure zx_el3_puts(const char *s)
+{
+	while (*s)
+		zx_el3_putc(*s++);
+}
+
 __secure u32 psci_version(void)
 {
+	zx_el3_puts("\r\n[EL3] psci_version\r\n");
 	return ARM_PSCI_VER_0_2;
+}
+
+__secure s32 psci_cpu_suspend(u32 function_id, u32 state, u32 entry,
+			      u32 context)
+{
+	zx_el3_puts("\r\n[EL3] cpu_suspend32\r\n");
+	return ARM_PSCI_RET_NI;
+}
+
+__secure s32 psci_cpu_suspend_64(u32 function_id, u64 state, u64 entry,
+				 u64 context)
+{
+	zx_el3_puts("\r\n[EL3] cpu_suspend64\r\n");
+	return ARM_PSCI_RET_NI;
 }
 
 __secure s32 psci_cpu_on_64(u32 function_id, u64 mpidr,
 			    u64 entry_point_address, u64 context_id)
 {
+	zx_el3_puts("\r\n[EL3] cpu_on\r\n");
 	/* Secondary core power-up is not wired up yet. */
 	return ARM_PSCI_RET_NI;
 }
@@ -44,6 +81,7 @@ __secure s32 psci_cpu_on(u32 function_id, u32 mpidr, u32 entry_point_address,
 __secure s32 psci_affinity_info_64(u32 function_id, u64 target_affinity,
 				   u32 lowest_affinity_level)
 {
+	zx_el3_puts("\r\n[EL3] affinity\r\n");
 	if (lowest_affinity_level != 0)
 		return ARM_PSCI_RET_INVAL;
 	if (target_affinity & ~0xffULL)
