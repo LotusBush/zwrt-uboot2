@@ -102,6 +102,7 @@ int board_init(void)
 #ifdef CONFIG_RTK_WEB_FAILSAFE
 	rtk_board_reset_latch();
 	zx_reg_capture_early();
+	printf("  [DIAG] 20:12 build: denali U-Boot driver forced PIO (NO_DMA)\n");
 #endif
 	return 0;
 }
