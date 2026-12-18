@@ -984,6 +984,34 @@ static const struct httpd_app fs_app = {
 	.stopped = fs_stopped,
 };
 
+/*
+ * U-Boot's lwIP netif takes its address from "ipaddr<N>" where N is the
+ * eth device index (get_udev_ipv4_info()).  On SG350H the active port is an
+ * internal GE at index 1..4, so setting only the global "ipaddr" leaves the
+ * netif at 0.0.0.0 and the DHCP pool becomes 0.0.0.x.  Mirror the recovery
+ * address onto every eth index before the netif is created.
+ */
+static void mirror_recovery_addr(void)
+{
+	const char *addr = env_get("httpd_ipaddr");
+	const char *mask = env_get("httpd_netmask");
+	char name[16];
+	int i;
+
+	if (!addr || !*addr)
+		addr = CONFIG_HTTPD_SERVER_IP;
+	if (!mask || !*mask)
+		mask = CONFIG_HTTPD_SERVER_NETMASK;
+	env_set("ipaddr", addr);
+	env_set("netmask", mask);
+	for (i = 0; i < 5; i++) {
+		snprintf(name, sizeof(name), "ipaddr%d", i);
+		env_set(name, addr);
+		snprintf(name, sizeof(name), "netmask%d", i);
+		env_set(name, mask);
+	}
+}
+
 int rtk_web_failsafe_start(void)
 {
 	struct httpd_app app = fs_app;
@@ -992,6 +1020,7 @@ int rtk_web_failsafe_start(void)
 	sg350h_ubi_concat_init();
 	if (httpd_is_serving())
 		return 0;
+	mirror_recovery_addr();
 	app.page_size = rtk_failsafe_page_size;
 
 	return httpd_serve(&app, env_get_yesno("httpd_dhcp") != 0);
