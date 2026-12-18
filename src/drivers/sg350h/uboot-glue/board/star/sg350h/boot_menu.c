@@ -25,6 +25,7 @@
 #include <nand.h>
 #include <linux/mtd/rawnand.h>
 #include <asm/system.h>
+extern u64 zx_saved_vbar_el3;
 
 extern void denali_set_dma(struct mtd_info *mtd, bool enable);
 #include <stdio.h>
@@ -382,6 +383,13 @@ static int zx_boot_system(void)
 	ret = fit_check_format(buf + ZX_SLOT_HEADER, total);
 	if (ret)
 		printf("  [BOOT] FIT check %d; calling bootm anyway\n", ret);
+	if (current_el() == 3) {
+		printf("  [BOOT] saved vbar_el3=0x%llx\n",
+		       (unsigned long long)zx_saved_vbar_el3);
+		if (zx_saved_vbar_el3 && zx_saved_vbar_el3 != ~0ULL)
+			asm volatile("msr vbar_el3, %0"
+				     : : "r"(zx_saved_vbar_el3));
+	}
 	printf("  [BOOT] Booting kernel1 FIT (%u bytes) from 0x%lx\n", total,
 	       (ulong)(buf + ZX_SLOT_HEADER));
 	ret = run_commandf("bootm 0x%lx", (ulong)(buf + ZX_SLOT_HEADER));

@@ -7,6 +7,9 @@
 
 DECLARE_GLOBAL_DATA_PTR;
 
+/* Saved in start.S from the previous stage's VBAR_EL3 (OEM PSCI monitor). */
+u64 zx_saved_vbar_el3 = ~0ULL;
+
 /*
  * The OEM boot flow keeps the EL3 Secure Monitor / PSCI resident blob at
  * 0x9ff70000, inside the top 19 MiB of DDR that Linux reserves as
