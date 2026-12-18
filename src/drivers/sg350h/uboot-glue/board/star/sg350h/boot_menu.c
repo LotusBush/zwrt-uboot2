@@ -140,8 +140,11 @@ static int zx_nand_read(struct mtd_info *mtd, u64 off, void *buf, size_t len)
 	return ret;
 }
 
-/* Probe a few fixed offsets to see where the slot data actually lives. */
-static void zx_probe_slots(struct mtd_info *mtd)
+/*
+ * Probe a few fixed offsets.  Each probe reads one full page so it uses the
+ * aligned buffer directly (the sub-page path bounces through chip buffers).
+ */
+static void zx_probe_slots(struct mtd_info *mtd, unsigned char *page)
 {
 	static const u32 offs[] = {
 		0x00000000, 0x00600000, 0x02200000, 0x03200000,
@@ -149,20 +152,23 @@ static void zx_probe_slots(struct mtd_info *mtd)
 	unsigned int i, j;
 
 	for (i = 0; i < ARRAY_SIZE(offs); i++) {
-		u8 buf[32];
 		size_t rl = 0;
 		int r;
 
-		memset(buf, 0, sizeof(buf));
-		r = mtd_read(mtd, offs[i], sizeof(buf), &rl, buf);
+		memset(page, 0, mtd->writesize);
+		r = mtd_read(mtd, offs[i], mtd->writesize, &rl, page);
 		printf("  [BOOT] probe 0x%08x: r=%d len=%zu :", offs[i], r, rl);
 		for (j = 0; j < 16; j++)
-			printf(" %02x", buf[j]);
+			printf(" %02x", page[j]);
 		printf("\n");
 	}
 }
 
-/* Boot the system: the ZWRT FIT in the kernel1 slot behind its 480B header. */
+/*
+ * Boot the system: the ZWRT FIT in the kernel1 slot behind its 480B header.
+ * Reads are page aligned and page sized on purpose: a partial page would
+ * take the nand bounce-buffer path, which returns zeros here.
+ */
 static int zx_boot_system(void)
 {
 	static const u8 slot_magic[16] = {
@@ -170,11 +176,10 @@ static int zx_boot_system(void)
 		0x55, 0x55, 0x55, 0x55, 0xaa, 0xaa, 0xaa, 0xaa,
 	};
 	static const u8 fit_magic[4] = { 0xd0, 0x0d, 0xfe, 0xed };
-	static u8 head[ZX_SLOT_HEADER + 8] __aligned(4);
 	unsigned char *buf = (unsigned char *)CONFIG_SYS_LOAD_ADDR;
 	struct mtd_info *mtd;
-	u32 total, done, chunk;
-	int ret, r;
+	u32 total, len, done, chunk;
+	int ret, i;
 
 	/* kernel1 sits at a fixed offset; no partition table needed. */
 	mtd = get_nand_dev_by_index(0);
@@ -182,24 +187,22 @@ static int zx_boot_system(void)
 		puts("  [BOOT] no NAND device\n");
 		return -ENODEV;
 	}
-	printf("  [BOOT] kernel1 at 0x%x; reading the slot header\n",
+	printf("  [BOOT] kernel1 at 0x%x; reading the first page\n",
 	       SG350H_KERNEL1_OFF);
-	ret = zx_nand_read(mtd, SG350H_KERNEL1_OFF, head, sizeof(head));
+	ret = zx_nand_read(mtd, SG350H_KERNEL1_OFF, buf, mtd->writesize);
 	if (ret) {
 		printf("  [BOOT] reading the kernel1 slot failed (%d)\n", ret);
-		goto out;
+		return ret;
 	}
-	if (memcmp(head, slot_magic, sizeof(slot_magic)) ||
-	    memcmp(head + ZX_SLOT_HEADER, fit_magic, sizeof(fit_magic))) {
-		int i;
-
+	if (memcmp(buf, slot_magic, sizeof(slot_magic)) ||
+	    memcmp(buf + ZX_SLOT_HEADER, fit_magic, sizeof(fit_magic))) {
 		printf("  [BOOT] kernel1 does not hold a ZTE slot FIT image\n");
 		printf("  [BOOT] head:");
 		for (i = 0; i < 16; i++)
-			printf(" %02x", head[i]);
+			printf(" %02x", buf[i]);
 		printf("  fit@0x1e0:");
 		for (i = 0; i < 4; i++)
-			printf(" %02x", head[ZX_SLOT_HEADER + i]);
+			printf(" %02x", buf[ZX_SLOT_HEADER + i]);
 		printf("\n");
 		printf("  [BOOT] mtd writesize=%u erasesize=%u size=%llu\n",
 		       mtd->writesize, mtd->erasesize,
@@ -211,30 +214,30 @@ static int zx_boot_system(void)
 			       c->ecc.size, c->ecc.strength, c->ecc.bytes,
 			       c->ecc.mode);
 		}
-		zx_probe_slots(mtd);
-		printf("  [BOOT] retry the header over PIO\n");
+		zx_probe_slots(mtd, buf);
+		memset(buf, 0, mtd->writesize);
 		denali_set_dma(mtd, false);
-		memset(head, 0, sizeof(head));
-		r = zx_nand_read(mtd, SG350H_KERNEL1_OFF, head, sizeof(head));
-		printf("  [BOOT] PIO header r=%d:", r);
+		ret = zx_nand_read(mtd, SG350H_KERNEL1_OFF, buf,
+				   mtd->writesize);
+		printf("  [BOOT] PIO first page r=%d:", ret);
 		for (i = 0; i < 16; i++)
-			printf(" %02x", head[i]);
+			printf(" %02x", buf[i]);
 		printf("\n");
 		denali_set_dma(mtd, true);
-		ret = -EINVAL;
-		goto out;
+		return -EINVAL;
 	}
-	total = fdt_totalsize(head + ZX_SLOT_HEADER);
+	total = fdt_totalsize(buf + ZX_SLOT_HEADER);
 	if (total < 0x100 || total > SG350H_KERNEL1_SIZE - ZX_SLOT_HEADER) {
 		printf("  [BOOT] kernel1 FIT size %u looks wrong\n", total);
-		ret = -EINVAL;
-		goto out;
+		return -EINVAL;
 	}
-	printf("  [BOOT] reading the FIT from kernel1 (%u bytes)\n", total);
-	for (done = 0; done < total; done += chunk) {
-		chunk = min_t(u32, total - done, 1024 * 1024);
-		ret = zx_nand_read(mtd, SG350H_KERNEL1_OFF + ZX_SLOT_HEADER + done,
-				   buf + done, chunk);
+	len = (ZX_SLOT_HEADER + total + mtd->writesize - 1) &
+	      ~(mtd->writesize - 1);
+	printf("  [BOOT] reading the slot (%u bytes)\n", len);
+	for (done = mtd->writesize; done < len; done += chunk) {
+		chunk = min_t(u32, len - done, 1024 * 1024);
+		ret = zx_nand_read(mtd, SG350H_KERNEL1_OFF + done, buf + done,
+				   chunk);
 		if (ret)
 			break;
 		putc('.');
@@ -242,23 +245,20 @@ static int zx_boot_system(void)
 	putc('\n');
 	if (ret) {
 		printf("  [BOOT] reading the kernel1 FIT failed (%d)\n", ret);
-		goto out;
+		return ret;
 	}
 	puts("  [BOOT] FIT read back\n");
-	ret = fit_check_format(buf, total);
+	ret = fit_check_format(buf + ZX_SLOT_HEADER, total);
 	if (ret) {
 		printf("  [BOOT] kernel1 FIT check failed (%d)\n", ret);
-		goto out;
+		return ret;
 	}
 	printf("  [BOOT] Booting kernel1 FIT (%u bytes) from 0x%lx\n", total,
-	       (ulong)buf);
-	ret = run_commandf("bootm 0x%lx", (ulong)buf);
+	       (ulong)(buf + ZX_SLOT_HEADER));
+	ret = run_commandf("bootm 0x%lx", (ulong)(buf + ZX_SLOT_HEADER));
 	printf("  [BOOT] bootm failed (%d)\n", ret);
 
 	return ret ? ret : -EIO;
-
-out:
-	return ret;
 }
 
 static void zx_mode_boot(void)
