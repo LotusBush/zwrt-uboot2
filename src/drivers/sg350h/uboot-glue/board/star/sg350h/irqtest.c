@@ -120,3 +120,72 @@ void zx_el3_irq_selftest(void)
 
 	printf("  [IRQTEST] result: NO FIQ received in loop -> EL3 interrupt delivery NOT working\n");
 }
+
+/* ZX279133 denali MAP01 PIO page-read probe.
+ *
+ * After the register snapshot has been restored, set the chip geometry the
+ * same way Linux' denali_select_target() does, then perform one MAP01 page
+ * read (page 0) exactly like Linux' denali_pio_read().  Each step is printed
+ * before it executes; if the bus read stalls, the log stops at the marker.
+ */
+#define NAND_REG_BASE	((volatile u32 *)0x01000000UL)
+#define NAND_HOST_BASE	((volatile u32 *)0x01080000UL)
+
+static inline u32 nreg(u32 off)
+{
+	return *(volatile u32 *)((unsigned long)NAND_REG_BASE + off);
+}
+static inline void nreg_w(u32 off, u32 v)
+{
+	*(volatile u32 *)((unsigned long)NAND_REG_BASE + off) = v;
+}
+
+void zx_pio_probe(void)
+{
+	u32 features, intr, iar;
+	int i;
+
+	features = nreg(0x3f0);
+	printf("  [PIOPROBE] FEATURES=%08x (INDEX_ADDR=%d DMA=%d)\n", features,
+	       !!(features & (1u << 11)), !!(features & (1u << 6)));
+	printf("  [PIOPROBE] before: ECC_ENABLE=%08x ECC_CORR=%08x CFG_BLK=%08x CFG_NUM=%08x GINT=%08x INTR_EN=%08x INTR_ST=%08x\n",
+	       nreg(0xe0), nreg(0x1b0), nreg(0x6b0), nreg(0x6d0), nreg(0xf0),
+	       nreg(0x420), nreg(0x410));
+
+	/* geometry as Linux denali_select_target() writes it; keep the
+	 * TWO_ROW_ADDR_CYCLES value that U-Boot's working reads used */
+	iar = nreg(0x190);
+	printf("  [PIOPROBE] keeping TWO_ROW_ADDR_CYCLES=%08x\n", iar);
+	nreg_w(0x150, 64);		/* PAGES_PER_BLOCK = 131072/2048 */
+	nreg_w(0x160, 0);		/* DEVICE_WIDTH (8-bit) */
+	nreg_w(0x170, 2048);		/* DEVICE_MAIN_AREA_SIZE */
+	nreg_w(0x180, 64);		/* DEVICE_SPARE_AREA_SIZE */
+	nreg_w(0x190, iar);		/* TWO_ROW_ADDR_CYCLES */
+	nreg_w(0x1b0, (1u << 16) | 4);	/* ECC_CORRECTION: thresh 1, 4-bit */
+	nreg_w(0x6b0, 512);		/* CFG_DATA_BLOCK_SIZE */
+	nreg_w(0x6c0, 512);		/* CFG_LAST_DATA_BLOCK_SIZE */
+	nreg_w(0x6d0, 4);		/* CFG_NUM_DATA_BLOCKS */
+	nreg_w(0xe0, 1);		/* ECC_ENABLE */
+	dsb();
+	isb();
+
+	printf("  [PIOPROBE] geometry set; starting MAP01 page 0 read\n");
+
+	if (features & (1u << 11)) {
+		/* indexed access: CTRL then DATA */
+		*(volatile u32 *)((unsigned long)NAND_HOST_BASE + 0x00) =
+			(1u << 26) | 0u;
+		printf("  [PIOPROBE] CTRL written, reading DATA...\n");
+		iar = *(volatile u32 *)((unsigned long)NAND_HOST_BASE + 0x10);
+		printf("  [PIOPROBE] word0=%08x\n", iar);
+	} else {
+		printf("  [PIOPROBE] direct MAP01 read...\n");
+		iar = *(volatile u32 *)((unsigned long)NAND_HOST_BASE +
+					(1u << 26));
+		printf("  [PIOPROBE] word0=%08x\n", iar);
+	}
+	dsb();
+	intr = nreg(0x410);
+	printf("  [PIOPROBE] done: INTR_ST=%08x\n", intr);
+	(void)i;
+}

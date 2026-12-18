@@ -54,6 +54,7 @@ extern void denali_set_dma(struct mtd_info *mtd, bool enable);
 
 void denali_zx_restore(void);
 void zx_el3_irq_selftest(void);
+void zx_pio_probe(void);
 
 static inline u32 zx_be32(const u8 *p)
 {
@@ -464,6 +465,7 @@ static int zx_boot_system(void)
 	printf("  [BOOT] Booting kernel1 FIT (%u bytes) from 0x%lx\n", total,
 	       (ulong)(buf + ZX_SLOT_HEADER));
 	denali_zx_restore();
+	zx_pio_probe();
 	zx_el3_irq_selftest();
 	ret = run_commandf("bootm 0x%lx", (ulong)(buf + ZX_SLOT_HEADER));
 	printf("  [BOOT] bootm failed (%d)\n", ret);
