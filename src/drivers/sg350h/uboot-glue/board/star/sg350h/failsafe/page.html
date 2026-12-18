@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>rtl9617c恢复模式</title>
+<title>SG350H 恢复模式 · ZTE WRT</title>
 <script>(function(){var v=localStorage.getItem('rtk_theme')||'auto';var d=v==='auto'?matchMedia('(prefers-color-scheme: dark)').matches:v==='dark';document.documentElement.dataset.theme=d?'dark':'light'})()</script>
 <style>
 :root{color-scheme:light;
@@ -168,7 +168,7 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 <aside class="sidebar">
 <div class="sidebar-brand">
 <svg class="logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"></rect><rect x="9" y="9" width="6" height="6"></rect><line x1="9" y1="1" x2="9" y2="4"></line><line x1="15" y1="1" x2="15" y2="4"></line><line x1="9" y1="20" x2="9" y2="23"></line><line x1="15" y1="20" x2="15" y2="23"></line><line x1="1" y1="9" x2="4" y2="9"></line><line x1="1" y1="15" x2="4" y2="15"></line><line x1="20" y1="9" x2="23" y2="9"></line><line x1="20" y1="15" x2="23" y2="15"></line></svg>
-<div class="title">rtl9617c恢复模式<small>U-Boot WEBUI</small></div>
+<div class="title">SG350H 恢复模式<small>ZTE WRT · ZX279133</small></div>
 </div>
 <div class="sidebar-controls">
 <div class="control-row"><div>🌓 主题</div><select id="theme_select"><option value="auto">自动</option><option value="light">浅色</option><option value="dark">深色</option></select></div>
@@ -205,11 +205,11 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 </div>
 <div class="card-main">
 <div class="sysinfo" id="deviceInfo">正在读取设备信息…</div>
-<div class="i w"><strong>首次安装</strong>
-<ul><li>重建 UBI → 在「Factory」导入 <span data-dev="factory"></span> 镜像 → 在「环境变量」恢复默认  → 回到这里刷写</li></ul></div>
+<div class="i w"><strong>ZWRT 一键刷机</strong>
+<ul><li>上传 ZWRT <b>squashfs-sysupgrade.tar</b>：自动拆出 kernel 写入 kernel1（mt6，0x99999999 FIT），root 写入 UBI <span data-dev="fit"></span> 卷</li><li>刷机流程会自行重建 UBI 卷布局（dynamic rootfs + rootfs_data）；首次安装也可先在「UBI 管理」重建</li></ul></div>
 <div class="settings-page"><div class="settings-section">
-<h3 class="settings-heading">FIT镜像</h3>
-<p class="settings-help">镜像边上传边写入 <span data-dev="fit"></span> 卷，写完回读校验，大小不受内存限制。</p>
+<h3 class="settings-heading">ZWRT sysupgrade 固件</h3>
+<p class="settings-help">整包先在内存解析 tar：kernel 写 kernel1（mt6），root squashfs 写入 UBI rootfs，剩余空间建 rootfs_data。写完回读校验。</p>
 <label class="file"><input id="firmwareFile" type="file"><b>选择文件</b><span>未选择文件</span></label>
 </div></div>
 </div>
@@ -258,7 +258,7 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 </div>
 <div class="settings-section">
 <h3 class="settings-heading">重建 UBI</h3>
-<div class="i w"><ul><li>重建先分离<span data-dev="ubi_device"></span>，再整区擦除并重新附加，仅创建空 <span data-dev="factory"></span>（<span data-dev="factory_bytes"></span> static）</li><li>固件卷 <span data-dev="fit"></span> 在安装固件时按镜像大小创建，rootfs_data 在首次启动固件时自动创建</li><li>重建后需重新导入 factory 镜像</li></ul></div>
+<div class="i w"><ul><li>重建会先分离 <span data-dev="ubi_device"></span>，整区擦除后重新附加，并创建一个占满剩余空间的 rootfs_data 卷</li><li>刷入 ZWRT sysupgrade 时会自动重建为 dynamic rootfs + rootfs_data 卷布局</li><li>UBI 覆盖 ubiconcat0 + ubiconcat1（约 211 MiB），mt3 前 2 MiB 留给 U-Boot</li></ul></div>
 <div class="form-actions"><button id="rebuildButton" class="button button-danger">重建 UBI</button></div>
 </div>
 </div>
@@ -291,7 +291,7 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 <section id="sec-volumes" hidden>
 <div class="card-head">
 <div class="upload-hero"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg></div>
-<h1>Factory</h1>
+<h1>板级数据</h1>
 </div>
 <div class="card-main">
 <div class="settings-page" id="boardDataList"><div class="sysinfo">正在读取…</div></div>
@@ -403,7 +403,7 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 </div>
 <div class="settings-section">
 <h3 class="settings-heading">重启设备</h3>
-<p class="settings-help">重启后按住 reset 键可再次进入 rtl9617c恢复模式。</p>
+<p class="settings-help">重启后按住 reset 键可再次进入 SG350H 恢复模式。</p>
 <div class="form-actions"><button data-action="reset" class="button plain">重启</button></div>
 </div>
 </div>
@@ -620,7 +620,7 @@ async function refreshInfo(){
  INFO=await api('GET','/api/info');
  if(INFO.protocol!==PROTOCOL)logLine('✘ 页面协议 '+PROTOCOL+' 与设备协议 '+INFO.protocol+' 不一致','err');
  const bd=INFO.board||{};
- text('deviceInfo','机型：'+INFO.model+(bd.ports?'（'+bd.ports+'）':'')+' · RAM / Flash：'+bytes(INFO.ram_bytes)+' / '+bytes(INFO.flash_bytes)+' · 可用内存：'+bytes(limit('ram_max',0)));
+ text('deviceInfo','机型：'+INFO.model+(bd.ports?'（'+bd.ports+'）':'')+' · SoC：ZX279133 · U-Boot：'+INFO.version+' · RAM / Flash：'+bytes(INFO.ram_bytes)+' / '+bytes(INFO.flash_bytes)+' · 分区 '+(INFO.mtd||[]).length+' 个 · 可用内存：'+bytes(limit('ram_max',0)));
  text('sideVersion',(bd.version||INFO.version||'—')+(INFO.version?' · '+INFO.version:''));
  applyDevice();boardData();targetsKey='';
 }
@@ -650,7 +650,7 @@ function renderTargets(){
 function hint(){
  const v=pickTarget('backupTarget');
  text('backupHint',!v?(STATUS.ubi&&STATUS.ubi.attached?'':'附加 UBI 后可备份 UBI 卷'):v.whole?'整片 Flash 的完整镜像，可用于整片恢复。':
-  v.name===name('fit','fit')?'固件卷（kernel + rootfs FIT）即当前整套固件，备份后可用于重新刷写。':
+  v.name===name('fit','fit')?'ZWRT 根文件系统卷（squashfs），备份后可用于恢复。':
   v.kind==='mtd'?'MTD 备份为物理主数据，坏块填充 FF；NAND OOB 不包含在文件中。':'UBI 卷数据。');
 }
 el('backupTarget').onchange=hint;
@@ -715,7 +715,7 @@ function needRam(file){
  if(room&&file.size>room)throw new Error('文件（'+bytes(file.size)+'）超过设备当前可用内存 '+bytes(room));
 }
 /* ── 各页面 ── */
-mountFlow(el('firmwareFile'),'写入固件',{go:file=>upload('firmware','',file)});
+mountFlow(el('firmwareFile'),'刷入 ZWRT',{validate:needRam,go:file=>upload('sysupgrade','',file),after:refreshInfo});
 mountFlow(el('ubootFile'),'写入 U-Boot',{
  validate:file=>{const want=limit('boot_bytes',0);if(file.size!==want)throw new Error('请选择完整 '+name('boot','boot')+' 镜像（'+bytes(want)+'），当前 '+bytes(file.size))},
  go:file=>upload('uboot','',file)});
@@ -744,7 +744,7 @@ function boardData(){
   mountFlow(input,'写入 '+item.name,{
    validate:file=>{
     if(ubiAttached()&&!(STATUS.ubi.volumes||[]).some(v=>v.name===item.name))throw new Error('UBI 中没有 '+item.name+' 卷，请先在「UBI 管理」重建 UBI');
-    if(file.size!==item.size)throw new Error('镜像（'+bytes(file.size)+'）必须与 '+item.name+' 定义大小 '+bytes(item.size)+' 完全一致，请确认 rtl9617c_factory 产出的镜像');
+    if(file.size!==item.size)throw new Error('镜像（'+bytes(file.size)+'）必须与 '+item.name+' 定义大小 '+bytes(item.size)+' 完全一致');
    },
    go:file=>upload('factory',item.name,file)});
  }

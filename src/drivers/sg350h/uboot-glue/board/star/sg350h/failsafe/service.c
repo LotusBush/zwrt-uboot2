@@ -988,6 +988,8 @@ int rtk_web_failsafe_start(void)
 {
 	struct httpd_app app = fs_app;
 
+	/* Register the concatenated "ubi" MTD used by rebuild and sysupgrade. */
+	sg350h_ubi_concat_init();
 	if (httpd_is_serving())
 		return 0;
 	app.page_size = rtk_failsafe_page_size;

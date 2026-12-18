@@ -41,6 +41,7 @@ enum write_op {
 	W_MTD,
 	W_NAND,
 	W_RAM,
+	W_SYSUPGRADE,
 };
 
 static const struct {
@@ -54,6 +55,7 @@ static const struct {
 	[W_MTD]		= { "mtd", false },
 	[W_NAND]	= { "nand", false },
 	[W_RAM]		= { "ram", true },
+	[W_SYSUPGRADE]	= { "sysupgrade", true },
 };
 
 enum write_stage {
@@ -309,6 +311,7 @@ int fs_write_open(const char *op, const char *target, u64 size,
 		}
 		break;
 	case W_RAM:
+	case W_SYSUPGRADE:
 		target = "";
 		break;
 	default:
@@ -593,6 +596,9 @@ static int write_commit(void)
 		break;
 	case W_RAM:
 		ret = boot_ram();
+		break;
+	case W_SYSUPGRADE:
+		ret = rtk_install_sysupgrade(w.buf, w.size, &ctx);
 		break;
 	}
 	if (ret) {

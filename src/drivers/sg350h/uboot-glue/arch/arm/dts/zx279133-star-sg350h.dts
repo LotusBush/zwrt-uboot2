@@ -142,6 +142,21 @@
 				label = "others";
 				reg = <0x04200000 0x00600000>;
 			};
+
+			partition@4800000 {
+				label = "parameter tags";
+				reg = <0x04800000 0x00400000>;
+			};
+
+			ubiconcat1: partition@4c00000 {
+				label = "ubiconcat1";
+				reg = <0x04c00000 0x0b300000>;
+			};
+
+			partition@ff00000 {
+				label = "GN25L95_datas";
+				reg = <0x0ff00000 0x00100000>;
+			};
 		};
 	};
 

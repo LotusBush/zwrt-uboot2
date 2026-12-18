@@ -77,6 +77,9 @@ int rtk_validate_loader(const void *image, size_t size);
 int rtk_install_boot(const void *image, size_t size,
 		     const struct storage_job *job);
 int rtk_rebuild_ubi(const struct storage_job *job);
+int sg350h_ubi_concat_init(void);
+int rtk_install_sysupgrade(const void *image, size_t size,
+			   const struct storage_job *job);
 
 /* UBI device and volume management; the device is the layout's ubi_part. */
 bool rtk_ubi_attached(void);
