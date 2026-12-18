@@ -3,6 +3,7 @@
 #include <fdtdec.h>
 #include <asm/global_data.h>
 #include <linux/sizes.h>
+#include <asm/system.h>
 
 DECLARE_GLOBAL_DATA_PTR;
 
@@ -46,6 +47,7 @@ int board_init(void)
 
 int board_late_init(void)
 {
+	printf("  [BOOT] running at EL%u\n", current_el());
 #ifdef CONFIG_RTK_WEB_FAILSAFE
 	zx_boot_menu();
 #endif
