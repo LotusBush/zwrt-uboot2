@@ -332,18 +332,27 @@ static int zx_boot_system(void)
 						break;
 					}
 					if (j == 0x40) {
-						int o = j, nx = 0, n;
-						u32 tg;
+						int o = 0, nx = 0, n = 0;
+						u32 tg = 0;
 
-						printf("  [BOOT] walk dt=0x%x:", j);
-						for (n = 0; n < 24; n++) {
+						while (n < 200000) {
 							tg = fdt_next_tag(f, o, &nx);
-							printf(" @%x:%x>%x", o, tg, nx);
-							if (nx <= 0 || tg == 0x9 || tg == 0xffffffff)
+							if (nx < 0 || tg == FDT_END)
 								break;
 							o = nx;
+							n++;
 						}
-						printf("\n");
+						printf("  [BOOT] walk dt=0x40: off=0x%x tag=0x%x next=%d steps=%d\n",
+						       o, tg, nx, n);
+						if (nx < 0) {
+							u32 k;
+
+							printf("  [BOOT] bad bytes@blob+0x%x:",
+							       0x40 + o);
+							for (k = 0; k < 32; k++)
+								printf(" %02x", f[0x40 + o + k]);
+							printf("\n");
+						}
 					}
 				}
 			}
