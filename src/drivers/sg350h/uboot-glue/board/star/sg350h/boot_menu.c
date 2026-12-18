@@ -22,6 +22,7 @@
 #include <linux/err.h>
 #include <linux/kernel.h>
 #include <mtd.h>
+#include <nand.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -33,6 +34,10 @@
 #define ZX_KEY_SETTLE_MS	50
 #define ZX_RESET_HOLD_MS	2000
 #define ZX_SLOT_HEADER		0x1e0
+
+/* ZWRT sg350h layout (zx279133-star-sg350h.dts): kernel1 is fixed. */
+#define SG350H_KERNEL1_OFF	0x02200000
+#define SG350H_KERNEL1_SIZE	0x02000000
 
 #define KEY_ESC			0x1b
 #define KEY_ENTER		0x0d
@@ -126,19 +131,15 @@ static int zx_boot_system(void)
 	u32 total, done, chunk;
 	int ret;
 
-	puts("  [BOOT] probing MTD devices\n");
-	mtd_probe_devices();
-	puts("  [BOOT] looking up the kernel1 partition\n");
-	mtd = get_mtd_device_nm("kernel1");
-	if (IS_ERR(mtd)) {
-		printf("  [BOOT] kernel1 partition not found (%ld)\n",
-		       PTR_ERR(mtd));
+	/* kernel1 sits at a fixed offset; no partition table needed. */
+	mtd = get_nand_dev_by_index(0);
+	if (!mtd) {
+		puts("  [BOOT] no NAND device\n");
 		return -ENODEV;
 	}
-	printf("  [BOOT] kernel1 at 0x%llx, %llu bytes; reading the slot header\n",
-	       (unsigned long long)mtd->offset,
-	       (unsigned long long)mtd->size);
-	ret = rtk_mtd_read(mtd, 0, head, sizeof(head));
+	printf("  [BOOT] kernel1 at 0x%x; reading the slot header\n",
+	       SG350H_KERNEL1_OFF);
+	ret = rtk_mtd_read(mtd, SG350H_KERNEL1_OFF, head, sizeof(head));
 	if (ret) {
 		printf("  [BOOT] reading the kernel1 slot failed (%d)\n", ret);
 		goto out;
@@ -150,7 +151,7 @@ static int zx_boot_system(void)
 		goto out;
 	}
 	total = fdt_totalsize(head + ZX_SLOT_HEADER);
-	if (total < 0x100 || total > mtd->size - ZX_SLOT_HEADER) {
+	if (total < 0x100 || total > SG350H_KERNEL1_SIZE - ZX_SLOT_HEADER) {
 		printf("  [BOOT] kernel1 FIT size %u looks wrong\n", total);
 		ret = -EINVAL;
 		goto out;
@@ -158,8 +159,8 @@ static int zx_boot_system(void)
 	printf("  [BOOT] reading the FIT from kernel1 (%u bytes)\n", total);
 	for (done = 0; done < total; done += chunk) {
 		chunk = min_t(u32, total - done, 1024 * 1024);
-		ret = rtk_mtd_read(mtd, ZX_SLOT_HEADER + done, buf + done,
-				   chunk);
+		ret = rtk_mtd_read(mtd, SG350H_KERNEL1_OFF + ZX_SLOT_HEADER + done,
+				   buf + done, chunk);
 		if (ret)
 			break;
 		putc('.');
@@ -175,8 +176,6 @@ static int zx_boot_system(void)
 		printf("  [BOOT] kernel1 FIT check failed (%d)\n", ret);
 		goto out;
 	}
-	put_mtd_device(mtd);
-
 	printf("  [BOOT] Booting kernel1 FIT (%u bytes) from 0x%lx\n", total,
 	       (ulong)buf);
 	run_commandf("bootm 0x%lx", (ulong)buf);
@@ -185,7 +184,6 @@ static int zx_boot_system(void)
 	return -EIO;
 
 out:
-	put_mtd_device(mtd);
 	return ret;
 }
 
