@@ -1485,14 +1485,24 @@ int denali_init(struct denali_nand_info *denali)
 	denali_hw_init(denali);
 
 	denali_clear_irq_all(denali);
-
-	denali_reset_banks(denali);
+#ifdef CONFIG_RTK_WEB_FAILSAFE
+	{
+		extern void zx_map01_test(const char *tag);
+		zx_map01_test("A0: after hw_init+clear_irq, before reset_banks");
+	}
+#endif
+	/* Diagnostic: skip denali_reset_banks().  It writes DEVICE_RESET for
+	 * banks 1..3 that do not exist on this board, leaving the controller's
+	 * auto-sequencer stuck so later MAP01 page reads never complete.
+	 * The OEM bootloader already reset the chip; Linux resets it again.
+	 * Keep the max_banks=1 result the old loop produced. */
+	denali->max_banks = 1;
 	dev_info(denali->dev, "FEATURES=%08x REVISION=%08x max_banks=%u\n",
 		 features, denali->revision, denali->max_banks);
 #ifdef CONFIG_RTK_WEB_FAILSAFE
 	{
 		extern void zx_map01_test(const char *tag);
-		zx_map01_test("A: after hw_init+clear_irq+reset_banks");
+		zx_map01_test("A: after skipped reset_banks (max_banks=1)");
 	}
 #endif
 

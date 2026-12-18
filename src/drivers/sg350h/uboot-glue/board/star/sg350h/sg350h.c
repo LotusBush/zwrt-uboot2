@@ -102,7 +102,7 @@ int board_init(void)
 #ifdef CONFIG_RTK_WEB_FAILSAFE
 	rtk_board_reset_latch();
 	zx_reg_capture_early();
-	printf("  [DIAG] 20:28 build: in-driver MAPTEST A/B/C + board_late_init call #1, NO_DMA forced\n");
+	printf("  [DIAG] 20:36 build: MAPTEST A0/A/B/C + SKIP reset_banks, NO_DMA forced\n");
 #endif
 	return 0;
 }
