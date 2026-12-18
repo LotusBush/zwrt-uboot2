@@ -607,6 +607,8 @@ static int denali_dma_xfer(struct denali_nand_info *denali, void *buf,
 	denali->setup_dma(denali, dma_addr, page, write);
 
 	irq_status = denali_wait_for_irq(denali, irq_mask);
+	dev_info(denali->dev, "dma irq_status=0x%x page=%d\n",
+		 irq_status, page);
 	if (!(irq_status & (INTR__DMA_CMD_COMP | INTR__INT_ACT)))
 		ret = -EIO;
 	else if (irq_status & ecc_err_mask)
@@ -615,6 +617,12 @@ static int denali_dma_xfer(struct denali_nand_info *denali, void *buf,
 	iowrite32(0, denali->reg + DMA_ENABLE);
 
 	dma_unmap_single(dma_addr, size, dir);
+
+	if (!write)
+		dev_info(denali->dev, "dma data %02x %02x %02x %02x %02x %02x %02x %02x (page %d)\n",
+			 ((u8 *)buf)[0], ((u8 *)buf)[1], ((u8 *)buf)[2],
+			 ((u8 *)buf)[3], ((u8 *)buf)[4], ((u8 *)buf)[5],
+			 ((u8 *)buf)[6], ((u8 *)buf)[7], page);
 
 	if (irq_status & INTR__ERASED_PAGE)
 		memset(buf, 0xff, size);
@@ -629,6 +637,9 @@ static int denali_data_xfer(struct denali_nand_info *denali, void *buf,
 	iowrite32(raw ? TRANSFER_SPARE_REG__FLAG : 0,
 		  denali->reg + TRANSFER_SPARE_REG);
 
+	dev_info(denali->dev,
+		 "xfer page=%d raw=%d write=%d dma=%d size=%zu\n",
+		 page, raw, write, denali->dma_avail, size);
 	if (denali->dma_avail)
 		return denali_dma_xfer(denali, buf, size, page, raw, write);
 	else
