@@ -930,32 +930,28 @@ static int denali_read_page(struct mtd_info *mtd, struct nand_chip *chip,
 			    uint8_t *buf, int oob_required, int page)
 {
 	struct denali_nand_info *denali = mtd_to_denali(mtd);
-	unsigned long uncor_ecc_flags = 0;
-	int stat = 0;
-	int ret;
+	static int zx_dbg_reads;
 
-	ret = denali_data_xfer(denali, buf, mtd->writesize, page, 0, 0);
-	if (ret && ret != -EBADMSG)
-		return ret;
+	/* The MAP01/MAP10 page-mode transfers time out on this controller
+	 * (INT_ACT then TIME_OUT, zero data).  Use the classic command +
+	 * data-cycle path over MAP11 instead: the same path that reads the
+	 * chip ID and that returned the kernel1 slot magic.  Raw page data,
+	 * ECC engine off. */
+	iowrite32(0, denali->reg + ECC_ENABLE);
+	iowrite32(0, denali->reg + TRANSFER_SPARE_REG);
+	chip->cmdfunc(mtd, NAND_CMD_READ0, 0x00, page);
+	udelay(100);
+	chip->read_buf(mtd, buf, mtd->writesize);
 
-	if (denali->caps & DENALI_CAP_HW_ECC_FIXUP)
-		stat = denali_hw_ecc_fixup(mtd, denali, &uncor_ecc_flags);
-	else if (ret == -EBADMSG)
-		stat = denali_sw_ecc_fixup(mtd, denali, &uncor_ecc_flags, buf);
-
-	if (stat < 0)
-		return stat;
-
-	if (uncor_ecc_flags) {
-		ret = denali_read_oob(mtd, chip, page);
-		if (ret)
-			return ret;
-
-		stat = denali_check_erased_page(mtd, chip, buf,
-						uncor_ecc_flags, stat);
+	if (zx_dbg_reads < 4) {
+		zx_dbg_reads++;
+		dev_info(denali->dev,
+			 "read_page %d via cmdfunc: %02x %02x %02x %02x %02x %02x %02x %02x\n",
+			 page, buf[0], buf[1], buf[2], buf[3], buf[4], buf[5],
+			 buf[6], buf[7]);
 	}
 
-	return stat;
+	return 0;
 }
 
 static int denali_write_page_raw(struct mtd_info *mtd, struct nand_chip *chip,
