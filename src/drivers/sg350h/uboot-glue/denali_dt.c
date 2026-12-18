@@ -40,6 +40,49 @@ static const struct denali_dt_data denali_uniphier_v5a_data = {
 	.ecc_caps = &denali_uniphier_v5a_ecc_caps,
 };
 
+NAND_ECC_CAPS_SINGLE(denali_zte_zx_ecc_caps, denali_calc_ecc_bytes,
+		     512, 4, 8);
+static const struct denali_dt_data denali_zte_zx_data = {
+	/* The vendor bootm driver runs DMA on this silicon (dma_avail=1,
+	 * proven by its own boot log); do not force PIO. */
+	.caps = DENALI_CAP_HW_ECC_FIXUP | DENALI_CAP_ZTE_AUTO_ECC,
+	.oob_skip_bytes = 2,
+	.ecc_caps = &denali_zte_zx_ecc_caps,
+};
+
+/* Boot-ctrl strap: 0x10e10170 [21:20], 0 = 4-bit, 1 = 8-bit BCH per 512B. */
+#define ZTE_BOOT_CTRL_REG	0x10e10170
+
+static void denali_dt_read_zte_strap_ecc(struct denali_nand_info *denali)
+{
+	u32 val;
+
+	val = readl((void __iomem *)ZTE_BOOT_CTRL_REG);
+	val &= 0x300000;
+	if (val == 0)
+		denali->strap_ecc_strength = 4;
+	else if (val == 0x100000)
+		denali->strap_ecc_strength = 8;
+}
+
+/* Gate on the boot strap: the parallel Denali path is boot mode 1. */
+static int denali_dt_boot_mode_matches(struct udevice *dev)
+{
+	u32 mask, match, val;
+
+	if (dev_read_u32_default(dev, "zte,boot-mode-mask", 0) == 0)
+		return 0;
+	mask = dev_read_u32_default(dev, "zte,boot-mode-mask", 0);
+	match = dev_read_u32_default(dev, "zte,boot-mode-match", 0);
+	val = readl((void __iomem *)ZTE_BOOT_CTRL_REG);
+	if ((val & mask) != (match & mask)) {
+		dev_info(dev, "boot strap %08x does not select this controller\n",
+			 val);
+		return -ENODEV;
+	}
+	return 0;
+}
+
 NAND_ECC_CAPS_SINGLE(denali_uniphier_v5b_ecc_caps, denali_calc_ecc_bytes,
 		     1024, 8, 16);
 static const struct denali_dt_data denali_uniphier_v5b_data = {
@@ -50,20 +93,10 @@ static const struct denali_dt_data denali_uniphier_v5b_data = {
 	.ecc_caps = &denali_uniphier_v5b_ecc_caps,
 };
 
-/* ZTE ZX279133/ZX279132 Denali: 4-bit/8-bit BCH per 512-byte step, PIO only. */
-NAND_ECC_CAPS_SINGLE(denali_zte_zx279133_ecc_caps, denali_calc_ecc_bytes,
-		     512, 4, 8);
-static const struct denali_dt_data denali_zte_zx279133_data = {
-	.caps = DENALI_CAP_HW_ECC_FIXUP | DENALI_CAP_NO_DMA |
-		DENALI_CAP_ZTE_AUTO_ECC,
-	.oob_skip_bytes = 2,
-	.ecc_caps = &denali_zte_zx279133_ecc_caps,
-};
-
 static const struct udevice_id denali_nand_dt_ids[] = {
 	{
 		.compatible = "zxic,zx-denali-nand",
-		.data = (unsigned long)&denali_zte_zx279133_data,
+		.data = (unsigned long)&denali_zte_zx_data,
 	},
 	{
 		.compatible = "altr,socfpga-denali-nand",
@@ -99,6 +132,15 @@ static int denali_dt_probe(struct udevice *dev)
 	denali->ecc_caps = data->ecc_caps;
 
 	denali->dev = dev;
+
+	if (dev_read_u32_default(dev, "zte,boot-mode-mask", 0)) {
+		int ret = denali_dt_boot_mode_matches(dev);
+
+		if (ret)
+			return ret;
+	}
+	if (denali->caps & DENALI_CAP_ZTE_AUTO_ECC)
+		denali_dt_read_zte_strap_ecc(denali);
 
 	ret = dev_read_resource_byname(dev, "denali_reg", &res);
 	if (ret)
