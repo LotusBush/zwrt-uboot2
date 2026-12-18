@@ -514,12 +514,21 @@ static int denali_pio_read(struct denali_nand_info *denali, void *buf,
 	else
 		ecc_err_mask = INTR__ECC_ERR;
 
+	static int zx_pio_dbg;
+
 	denali_flush_irq(denali);
 
 	for (i = 0; i < size / 4; i++)
 		*buf32++ = denali->host_read(denali, addr);
 
+	if (zx_pio_dbg < 4)
+		dev_info(denali->dev, "pio_read page=%d loop done\n", page);
 	irq_status = denali_wait_for_irq(denali, INTR__PAGE_XFER_INC);
+	if (zx_pio_dbg < 4) {
+		zx_pio_dbg++;
+		dev_info(denali->dev, "pio_read page=%d irq=%08x\n",
+			 page, irq_status);
+	}
 	if (!(irq_status & INTR__PAGE_XFER_INC))
 		return -EIO;
 
@@ -630,16 +639,47 @@ static int denali_dma_xfer(struct denali_nand_info *denali, void *buf,
 	return ret;
 }
 
+/* ZWRT's denali_select_target rewrites the chip geometry before every page
+ * transfer; mirror that so the controller is set up the same way on each
+ * xfer regardless of what ran before it. */
+static void denali_program_geometry(struct denali_nand_info *denali)
+{
+	struct nand_chip *chip = &denali->nand;
+	struct mtd_info *mtd = nand_to_mtd(chip);
+
+	iowrite32(FIELD_PREP(ECC_CORRECTION__ERASE_THRESHOLD, 1) |
+		  FIELD_PREP(ECC_CORRECTION__VALUE, chip->ecc.strength),
+		  denali->reg + ECC_CORRECTION);
+	iowrite32(mtd->erasesize / mtd->writesize,
+		  denali->reg + PAGES_PER_BLOCK);
+	iowrite32(chip->options & NAND_BUSWIDTH_16 ? 1 : 0,
+		  denali->reg + DEVICE_WIDTH);
+	iowrite32(chip->options & NAND_ROW_ADDR_3 ? 0 : TWO_ROW_ADDR_CYCLES__FLAG,
+		  denali->reg + TWO_ROW_ADDR_CYCLES);
+	iowrite32(mtd->writesize, denali->reg + DEVICE_MAIN_AREA_SIZE);
+	iowrite32(mtd->oobsize, denali->reg + DEVICE_SPARE_AREA_SIZE);
+	iowrite32(chip->ecc.size, denali->reg + CFG_DATA_BLOCK_SIZE);
+	iowrite32(chip->ecc.size, denali->reg + CFG_LAST_DATA_BLOCK_SIZE);
+	iowrite32(mtd->writesize / chip->ecc.size,
+		  denali->reg + CFG_NUM_DATA_BLOCKS);
+}
+
 static int denali_data_xfer(struct denali_nand_info *denali, void *buf,
 			    size_t size, int page, int raw, int write)
 {
+	static int zx_dbg_xfers;
+
+	denali_program_geometry(denali);
 	iowrite32(raw ? 0 : ECC_ENABLE__FLAG, denali->reg + ECC_ENABLE);
 	iowrite32(raw ? TRANSFER_SPARE_REG__FLAG : 0,
 		  denali->reg + TRANSFER_SPARE_REG);
 
-	dev_info(denali->dev,
-		 "xfer page=%d raw=%d write=%d dma=%d size=%zu\n",
-		 page, raw, write, denali->dma_avail, size);
+	if (zx_dbg_xfers < 8) {
+		zx_dbg_xfers++;
+		dev_info(denali->dev,
+			 "xfer page=%d raw=%d write=%d dma=%d size=%zu\n",
+			 page, raw, write, denali->dma_avail, size);
+	}
 	if (denali->dma_avail)
 		return denali_dma_xfer(denali, buf, size, page, raw, write);
 	else

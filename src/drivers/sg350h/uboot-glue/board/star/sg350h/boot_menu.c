@@ -215,15 +215,6 @@ static int zx_boot_system(void)
 			       c->ecc.mode);
 		}
 		zx_probe_slots(mtd, buf);
-		memset(buf, 0, mtd->writesize);
-		denali_set_dma(mtd, false);
-		ret = zx_nand_read(mtd, SG350H_KERNEL1_OFF, buf,
-				   mtd->writesize);
-		printf("  [BOOT] PIO first page r=%d:", ret);
-		for (i = 0; i < 16; i++)
-			printf(" %02x", buf[i]);
-		printf("\n");
-		denali_set_dma(mtd, true);
 		return -EINVAL;
 	}
 	total = fdt_totalsize(buf + ZX_SLOT_HEADER);
