@@ -166,7 +166,16 @@ static int zx_boot_system(void)
 	}
 	if (memcmp(head, slot_magic, sizeof(slot_magic)) ||
 	    memcmp(head + ZX_SLOT_HEADER, fit_magic, sizeof(fit_magic))) {
+		int i;
+
 		printf("  [BOOT] kernel1 does not hold a ZTE slot FIT image\n");
+		printf("  [BOOT] head:");
+		for (i = 0; i < 16; i++)
+			printf(" %02x", head[i]);
+		printf("  fit@0x1e0:");
+		for (i = 0; i < 4; i++)
+			printf(" %02x", head[ZX_SLOT_HEADER + i]);
+		printf("\n");
 		ret = -EINVAL;
 		goto out;
 	}
@@ -198,10 +207,10 @@ static int zx_boot_system(void)
 	}
 	printf("  [BOOT] Booting kernel1 FIT (%u bytes) from 0x%lx\n", total,
 	       (ulong)buf);
-	run_commandf("bootm 0x%lx", (ulong)buf);
-	printf("  [BOOT] bootm failed\n");
+	ret = run_commandf("bootm 0x%lx", (ulong)buf);
+	printf("  [BOOT] bootm failed (%d)\n", ret);
 
-	return -EIO;
+	return ret ? ret : -EIO;
 
 out:
 	return ret;
@@ -209,9 +218,17 @@ out:
 
 static void zx_mode_boot(void)
 {
+	int ret;
+
 	printf("\n  [BOOT] Starting system...\n");
-	if (zx_boot_system())
-		printf("  [BOOT] Boot failed; returning to the menu\n");
+	ret = zx_boot_system();
+	if (!ret)
+		return;
+	/* Keep the failure reason on screen; a redraw would wipe it. */
+	printf("\n  [BOOT] Boot failed (%d); press any key to return to the menu\n",
+	       ret);
+	while (zx_key_get(1000, NULL) < 0)
+		;
 }
 
 static void zx_mode_web(void)
