@@ -577,6 +577,8 @@ static int denali_pio_xfer(struct denali_nand_info *denali, void *buf,
 		return denali_pio_read(denali, buf, size, page, raw);
 }
 
+static int zx_dma_dbg;
+
 static int denali_dma_xfer(struct denali_nand_info *denali, void *buf,
 			   size_t size, int page, int raw, int write)
 {
@@ -613,6 +615,8 @@ static int denali_dma_xfer(struct denali_nand_info *denali, void *buf,
 	if (denali->caps & DENALI_CAP_ZTE_AUTO_ECC)
 		irq_mask |= INTR__INT_ACT;
 
+	int zx_dbg = zx_dma_dbg < 4;
+
 	iowrite32(DMA_ENABLE__FLAG, denali->reg + DMA_ENABLE);
 	/*
 	 * The ->setup_dma() hook kicks DMA by using the data/command
@@ -624,9 +628,45 @@ static int denali_dma_xfer(struct denali_nand_info *denali, void *buf,
 	denali_flush_irq(denali);
 	denali->setup_dma(denali, dma_addr, page, write);
 
-	irq_status = denali_wait_for_irq(denali, irq_mask);
-	dev_info(denali->dev, "dma irq_status=0x%x page=%d\n",
-		 irq_status, page);
+	if (zx_dbg) {
+		u32 zx_seen = 0;
+		int k, extra = 0;
+
+		zx_dma_dbg++;
+		dev_info(denali->dev,
+			 "dma start page=%d buf=%p addr=%llx size=%zu en=%08x\n",
+			 page, buf, (unsigned long long)dma_addr, size,
+			 ioread32(denali->reg + DMA_ENABLE));
+		for (k = 0; k < 200000; k++) {
+			__denali_check_irq(denali);
+			if (denali->irq_status & ~zx_seen) {
+				zx_seen |= denali->irq_status;
+				dev_info(denali->dev,
+					 "dma irq=%08x page=%d k=%d\n",
+					 zx_seen, page, k);
+				if (zx_seen & (INTR__DMA_CMD_COMP |
+					       INTR__INT_ACT))
+					extra = 20000;
+			}
+			if (zx_seen & INTR__DMA_CMD_COMP)
+				break;
+			if (extra) {
+				if (!--extra)
+					break;
+			}
+			udelay(1);
+		}
+		irq_status = zx_seen;
+		dev_info(denali->dev,
+			 "dma data pre-disable %02x %02x %02x %02x page=%d\n",
+			 ((u8 *)buf)[0], ((u8 *)buf)[1], ((u8 *)buf)[2],
+			 ((u8 *)buf)[3], page);
+	} else {
+		irq_status = denali_wait_for_irq(denali, irq_mask);
+	}
+	if (zx_dbg || (irq_status & ~(INTR__DMA_CMD_COMP | INTR__INT_ACT)))
+		dev_info(denali->dev, "dma irq_status=0x%x page=%d\n",
+			 irq_status, page);
 	if (!(irq_status & (INTR__DMA_CMD_COMP | INTR__INT_ACT)))
 		ret = -EIO;
 	else if (irq_status & ecc_err_mask)
@@ -636,7 +676,7 @@ static int denali_dma_xfer(struct denali_nand_info *denali, void *buf,
 
 	dma_unmap_single(dma_addr, size, dir);
 
-	if (!write)
+	if (!write && zx_dbg)
 		dev_info(denali->dev, "dma data %02x %02x %02x %02x %02x %02x %02x %02x (page %d)\n",
 			 ((u8 *)buf)[0], ((u8 *)buf)[1], ((u8 *)buf)[2],
 			 ((u8 *)buf)[3], ((u8 *)buf)[4], ((u8 *)buf)[5],
@@ -1432,7 +1472,7 @@ int denali_init(struct denali_nand_info *denali)
 	 * timing registers stay exactly as the vendor bootloader left them.
 	 * Do the same: our hardcoded 50/200 MHz clocks may not be the real
 	 * ones, and wrong ACC_CLKS breaks data capture. */
-	if (denali->caps & DENALI_CAP_NO_DMA)
+	if (denali->caps & (DENALI_CAP_NO_DMA | DENALI_CAP_ZTE_AUTO_ECC))
 		chip->options |= NAND_KEEP_TIMINGS;
 	else if (denali->clk_x_rate)
 		chip->setup_data_interface = denali_setup_data_interface;

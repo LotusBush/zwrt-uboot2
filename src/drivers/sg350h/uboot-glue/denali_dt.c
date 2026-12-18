@@ -43,10 +43,10 @@ static const struct denali_dt_data denali_uniphier_v5a_data = {
 NAND_ECC_CAPS_SINGLE(denali_zte_zx_ecc_caps, denali_calc_ecc_bytes,
 		     512, 4, 8);
 static const struct denali_dt_data denali_zte_zx_data = {
-	/* ZWRT 7.3.7 zxic,zx-denali-nand: DENALI_CAP_NO_DMA ("forcing PIO
-	 * transfers for ZTE compatibility"). */
-	.caps = DENALI_CAP_HW_ECC_FIXUP | DENALI_CAP_NO_DMA |
-		DENALI_CAP_ZTE_AUTO_ECC,
+	/* Vendor bootm reads pages with our same DMA path; PIO MAP01 hangs
+	 * on this SoC from U-Boot.  Keep DMA and preserve bootloader timing
+	 * (NAND_KEEP_TIMINGS, see denali_init). */
+	.caps = DENALI_CAP_HW_ECC_FIXUP | DENALI_CAP_ZTE_AUTO_ECC,
 	.oob_skip_bytes = 2,
 	.ecc_caps = &denali_zte_zx_ecc_caps,
 };
