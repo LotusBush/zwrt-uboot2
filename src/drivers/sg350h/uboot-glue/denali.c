@@ -199,6 +199,19 @@ static uint32_t denali_check_irq(struct denali_nand_info *denali)
 	return denali->irq_status;
 }
 
+/*
+ * Clear status bits left over from earlier commands.  The waiting loop
+ * treats any pending bit it reads as the completion of the current
+ * transfer, so a stale INT_ACT/DMA bit would return before the DMA has
+ * moved the data (and disabling DMA then wedges the next transfer).
+ */
+static void denali_flush_irq(struct denali_nand_info *denali)
+{
+	denali_reset_irq(denali);
+	denali_check_irq(denali);
+	denali_reset_irq(denali);
+}
+
 static void denali_read_buf(struct mtd_info *mtd, uint8_t *buf, int len)
 {
 	struct denali_nand_info *denali = mtd_to_denali(mtd);
@@ -501,7 +514,7 @@ static int denali_pio_read(struct denali_nand_info *denali, void *buf,
 	else
 		ecc_err_mask = INTR__ECC_ERR;
 
-	denali_reset_irq(denali);
+	denali_flush_irq(denali);
 
 	for (i = 0; i < size / 4; i++)
 		*buf32++ = denali->host_read(denali, addr);
@@ -524,7 +537,7 @@ static int denali_pio_write(struct denali_nand_info *denali,
 	uint32_t irq_status;
 	int i;
 
-	denali_reset_irq(denali);
+	denali_flush_irq(denali);
 
 	for (i = 0; i < size / 4; i++)
 		denali->host_write(denali, addr, *buf32++);
@@ -590,7 +603,7 @@ static int denali_dma_xfer(struct denali_nand_info *denali, void *buf,
 	 */
 	ioread32(denali->reg + DMA_ENABLE);
 
-	denali_reset_irq(denali);
+	denali_flush_irq(denali);
 	denali->setup_dma(denali, dma_addr, page, write);
 
 	irq_status = denali_wait_for_irq(denali, irq_mask);
