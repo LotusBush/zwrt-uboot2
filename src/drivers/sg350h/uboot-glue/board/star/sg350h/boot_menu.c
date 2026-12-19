@@ -42,7 +42,7 @@ extern void denali_set_dma(struct mtd_info *mtd, bool enable);
 #define ZX_SLOT_HEADER		0x1e0
 
 /* ZWRT sg350h layout (zx279133-star-sg350h.dts): kernel1 is fixed. */
-#define SG350H_KERNEL1_OFF	0x03200000
+#define SG350H_KERNEL1_OFF	0x02200000
 #define SG350H_KERNEL1_SIZE	0x02000000
 
 #define KEY_ESC			0x1b

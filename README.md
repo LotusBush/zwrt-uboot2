@@ -51,7 +51,7 @@
 | boot | 0x0 | 2 MiB | 原厂 U-Boot（只读，不写） |
 | loader | 0x200000 | 2 MiB | **zwrt-uboot2**（原 mt3 前 2 MiB） |
 | ubiconcat0 | 0x400000 | 30 MiB | UBI 第一段 |
-| kernel1 | 0x2200000 | 32 MiB | ZWRT FIT 内核槽（Boot system 读固定偏移 **0x3200000** = 原厂 mtd6） |
+| kernel1 | 0x2200000 | 32 MiB | ZWRT FIT 内核槽（Boot system 读固定偏移 0x2200000，与 DTS 一致） |
 | others | 0x4200000 | 6 MiB | BootImageNum=0 |
 | parameter tags | 0x4800000 | 4 MiB | 参数标签 |
 | ubiconcat1 | 0x4c00000 | 0xb300000 | UBI 第二段 |

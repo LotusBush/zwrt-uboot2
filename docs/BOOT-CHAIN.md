@@ -8,7 +8,7 @@
         └─ zwrt-uboot2 (loader 分区, 0x200000, 2 MiB)
               ├─ 5 秒倒计时（任意键停菜单）
               ├─ 按住复位 2 秒 → Web recovery（HTTP）
-              ├─ Boot system → 读 kernel1 FIT（固定 0x3200000）→ bootm → ZWRT
+              ├─ Boot system → 读 kernel1 FIT（固定 0x2200000）→ bootm → ZWRT
               ├─ Command line → U-Boot 命令行
               └─ Reboot
 ```
@@ -20,7 +20,7 @@
 | boot | 0x0 | 2 MiB | 原厂 U-Boot（只读） |
 | loader | 0x200000 | 2 MiB | zwrt-uboot2（mt3 前 2 MiB） |
 | ubiconcat0 | 0x400000 | 30 MiB | UBI 第一段 |
-| kernel1 | 0x2200000 | 32 MiB | ZWRT FIT 内核槽（**实际读取偏移 0x3200000 = 原厂 mtd6**） |
+| kernel1 | 0x2200000 | 32 MiB | ZWRT FIT 内核槽（Boot system 读 0x2200000） |
 | others | 0x4200000 | 6 MiB | BootImageNum=0 |
 | parameter tags | 0x4800000 | 4 MiB | 参数标签 |
 | ubiconcat1 | 0x4c00000 | 0xb300000 | UBI 第二段 |
@@ -28,9 +28,9 @@
 | ubi（concat） | 0xd100000 | 209 MiB | ubiconcat0 + ubiconcat1 |
 
 > 原厂布局: mtd1 boot 2M / mtd2 parameter 4M / mtd3 kernel0 32M / mtd4 middleware 4M /
-> mtd5 usercfg 8M / **mtd6 kernel1 32M (@0x3200000)** / mtd7 others 6M / mtd8..mtd14 …
+> mtd5 usercfg 8M / mtd6 kernel1 32M（原厂布局 @0x3200000；ZWRT 布局 kernel1 @0x2200000）/ mtd7 others 6M / mtd8..mtd14 …
 > ZWRT 布局把 kernel0 余量等并成 ubiconcat0/ubiconcat1（UBI）。
-> Boot system 读 kernel1 用固定偏移 0x3200000（原厂 mtd6 起始，固定不变）。
+> Boot system 读 kernel1 用固定偏移 0x2200000（与 ZWRT-mainline DTS 的 kernel1 分区一致）。
 
 ## 启动流程细节
 
@@ -42,7 +42,7 @@
    - 进入 Web recovery 前：9 个面板灯全闪 5 秒（每 200ms 亮/灭交替）
    - 5 秒后：非电源灯恢复原 pinmux 并清方向位（交还 PHY/硬件）；电源灯保持常亮
 3. **Boot system**（`zx_boot_system`）
-   - 读 kernel1 固定偏移 0x3200000 第一页
+   - 读 kernel1 固定偏移 0x2200000 第一页
    - 校验 ZTE slot 头 `99999999 44444444 55555555 aaaaaaaa` + FIT magic `d00dfeed` @0x1e0
    - `fdt_totalsize` → 分块读 FIT 到 RAM → `bootm` → ZWRT
 4. **Web recovery**（`zx_mode_web` → `rtk_web_failsafe_start`）

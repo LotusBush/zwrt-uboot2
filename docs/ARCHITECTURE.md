@@ -50,7 +50,7 @@
 ## 关键设计点
 
 - 镜像 ≤ 2 MiB：裸机 u-boot，非 Linux。
-- 引导只认固定偏移：kernel1 = 原厂 mtd6（0x3200000），不依赖分区表。
+- 引导只认固定偏移：kernel1 = 0x2200000（ZWRT 布局 DTS 一致），不依赖分区表。
 - sysupgrade 先完整校验再擦写；kernel/root 按擦除块补齐 0xff。
 - 写 loader 仅 mt3 前 2 MiB（0x200000..0x400000），UBI（0x400000 起）不碰。
 - 面板灯：9 个（power/pon/los/4×LAN/usb1/usb2），跨 4 个 GPIO bank；
