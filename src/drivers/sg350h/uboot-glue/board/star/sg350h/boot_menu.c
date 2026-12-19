@@ -629,3 +629,18 @@ void zx_boot_menu(void)
 		zx_menu_draw(sel, remain);
 	}
 }
+
+/*
+ * Web recovery "启动系统" button: the failsafe service runs the command
+ * "rtk_boot" (framework convention from rtl9617c-uboot).  Boot the ZWRT FIT
+ * from kernel1 exactly like menu item [0] Boot system.
+ */
+static int do_rtk_boot(struct cmd_tbl *cmdtp, int flag, int argc,
+		       char *const argv[])
+{
+	int ret = zx_boot_system();
+
+	return ret ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
+}
+
+U_BOOT_CMD(rtk_boot, 1, 0, do_rtk_boot, "boot ZWRT from kernel1", "");
