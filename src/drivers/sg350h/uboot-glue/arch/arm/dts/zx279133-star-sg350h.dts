@@ -129,8 +129,14 @@
 			};
 
 			partition@200000 {
+				label = "loader";
+				/* mt3 front 2 MiB: our micro U-Boot; never overlaps UBI. */
+				reg = <0x00200000 0x00200000>;
+			};
+
+			partition@400000 {
 				label = "ubiconcat0";
-				reg = <0x00200000 0x02000000>;
+				reg = <0x00400000 0x01e00000>;
 			};
 
 			partition@2200000 {

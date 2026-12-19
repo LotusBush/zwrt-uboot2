@@ -1,58 +1,53 @@
-# zwrt-uboot 极简镜像构建与打包
+# 构建
 
-## 目录职责
-- `system/`  — 从 ZWRT 基石复制的独立 OpenWrt 构建树（本地工作树，不进 git，可 `scripts/rebuild.sh` 重建）
-- `software/rootfs/` — 软件层源码（TTL 菜单 / web / CGI），进 git
-- `scripts/rebuild.sh` — 一键重建极简构建树并编译
-- `scripts/kernel-trim.sh` — 裁剪内核 config-7.3（关 BPF/KVM/WLAN/JFFS2 等，保 NAND/NET/串口）
+## 前置
 
-## 一键重建
+- 上游 U-Boot 2026.07 源码树
+- 工具链：`aarch64-openwrt-linux-gcc` 14.3（OpenWrt toolchain）
+- PPU 镜像：`zx279133-npu.bin`（来自 ZWRT 固件树）——通过 `SG350H_PPU_FILE` 传入（嵌入 board/star/sg350h/ppu-image.S）
+- 本仓库 `src/drivers/sg350h/uboot-glue/` 叠加到 U-Boot 树（路径一一对应）
+
+## 1. 叠加源码
+
+把 `src/drivers/sg350h/uboot-glue/` 里的文件按路径拷进 U-Boot 源码树（同路径覆盖/新增）。
+`micro/u-boot/` 为本地完整源码树（gitignored）。
+
+## 2. 编译
+
+```sh
+export PATH=<toolchain>/bin:$PATH
+unset CC
+export CROSS_COMPILE=aarch64-openwrt-linux-
+export ARCH=arm
+
+cd micro/u-boot
+make sg350h_ram_defconfig O=<build_dir>
+make olddefconfig O=<build_dir>
+make -j50 SG350H_PPU_FILE=<path>/zx279133-npu.bin O=<build_dir>
 ```
-bash /home/work/zx21973x/Project/uboot/zwrt-uboot/scripts/rebuild.sh
+
+产物：`<build_dir>/u-boot.bin`、`<build_dir>/u-boot.dtb`（约 790 KiB 的 uImage）。
+
+## 3. 内存版镜像（sg350h_micro_ram.uImage）
+
+```sh
+<build>/tools/mkimage -A arm64 -O u-boot -T standalone -C none \
+  -a 0x93000000 -e 0x93000000 -n "sg350h-micro" \
+  -d <build>/u-boot.bin sg350h_micro_ram.uImage
 ```
-产物：`system/bin/targets/zte/zx279133/immortalwrt-zte-zx279133-star_sg350h-initramfs.itb`
 
-## 关键约束（血泪教训）
-1. 绝不在 `ZWRT-mainline`（固件编译分支）里裁剪；它在独立 `system/` 树做。
-2. luci/passwall 必须从 `*_PACKAGES` 源头剥掉后 `make defconfig`；改 `.config` 无效。
-3. 剥掉 PON 依赖块后必须显式补 `CONFIG_PACKAGE_kmod-zte-direct-ge=y`（内部 GE 唯一 LAN 驱动）。
-4. zx-uboot package 绝不覆盖 `/etc/inittab`（与 base-files 冲突），用 `/etc/profile.d/99-zxmenu.sh`。
-5. 分区定位一律按名字从 `/proc/mtd` 查 mtdN，不硬编码（原厂 15 分区 / ZWRT 布局编号不同）。
-6. 下载源：把 `https://ftp.gnu.org/gnu` 放 `scripts/projectsmirrors.json` 的 @GNU 首位，否则卡死国内镜像。
+## 4. 写入版 loader（sg350h_loader_slot.bin）
 
-## 打包 kernel0 镜像（套 zxboot 480B 厂商头）
-```
-M=system/target/linux/zte/mkfw/zte-onu-mkfw.py
-ITB=system/bin/targets/zte/zx279133/immortalwrt-zte-zx279133-star_sg350h-initramfs.itb
-python3 $M "$ITB" OUT.bin --dummy-rootfs --slot-size 0x2000000 \
-  -v V0.1-zxuboot -p "STAR SG350H zx-uboot recovery"
-```
-校验：`xxd -l 16 OUT.bin` = `99999999 44444444 55555555 aaaaaaaa`；`xxd -s 0x1e0 -l 8` = `d00dfeed`。
+ZTE slot（0x1e0 字节厂商头 + FIT）封装：
 
-## 发布
-目录：`/home/work/firmware/zx27913x/uboot/<北京时间>/`；nginx 8090 root=`/home/work/firmware`，
-HTTP 路径 `http://10.16.1.10:8090/zx27913x/uboot/<北京时间>/<file>`。
+1. `mkimage -f loader.its loader.fit`，其中：
+   - kernel-1 = u-boot.bin，load/entry 0x93000000，type kernel，arch arm64，compression none，crc32
+   - fdt-1 = u-boot.dtb，type flat_dt，crc32
+   - configurations default = conf@00080002
+2. `python3 <ZWRT>/target/linux/zte/mkfw/zte-onu-mkfw.py loader.fit sg350h_loader_slot.bin -v V1.0.0 -p "SG350H micro U-Boot"`
 
-## 启动逻辑（web 框架版，非最终版）
-布局（用户定稿）：mtd1 boot(不动) / mtd2 parameter / mtd3 kernel0=精简系统 / ubi / mtd6 kernel1=ZWRT FIT / mtd7 others BootImageNum=0 / mtd14。
-- `30_zx_boot_gate`（preinit，自包含不依赖 hook 顺序）：系统加载完 5 秒倒计时；
-  RESET（gpio0.0 低有效，gpio sysfs）按住 2 秒 → 起 uhttpd(192.168.1.1:80)，系统继续完整启动，web 常驻。
-- 未按 → 找 kernel1 → `dd bs=480 skip=1` 剥厂商头 → `kexec -l`/`kexec -e`（kexec 即 Linux 下的 bootm）。
-- 全程带 `ZX-UBOOT:` trace；kexec 失败/kernel1 缺失 → 兜底起 web，boot 继续。
-- 不切槽、不改 BootImageNum、不碰 bootcmd。
-- 覆盖源：`package-src/base-files-overrides/lib/preinit/{30_zx_boot_gate,99_10_failsafe_login}`。
+## 5. 校验（发布前必做）
 
-## 启动门日志判读
-- `boot gate: kernel1 mtd dev = mtdX` — 找到/没找到 kernel1
-- `FIT extracted from +480: N B` — FIT 提取大小
-- `kexec -l ...` / `jumping to ZWRT kernel` — 实际跳转
-- `gpiochip present: ... (base ...)` — gpio0 export 失败时打印真实基址
-
-## web 刷机页面
-- `http://192.168.1.1/`：设备信息、分区表、固件上传（带进度）、选目标分区、重启。
-- CGI（JSON）：info / upload(校验 ZTE 480B 头) / flash(mtd erase + nandwrite, fail-closed) / reboot。
-- 菜单（zxmenu / profile.d hook）已全部删除。
-
-## 当前发布（框架版）
-- `/home/work/firmware/zx27913x/uboot/2026-12-17-20-04-43/zxuboot-sg350h-kernel0.bin`
-- 14028800B，SHA256 `b8b27bf23c261ed5a42eed65b1d53f65ac42649ea3b261428fe11d6e7106ac9e`
+- 编译 EXIT=0，且新代码在 `build_dir/.../linux-...` / `u-boot.bin` 中可见
+- `sg350h_micro_ram.uImage` 的 sha256 与上一版不同
+- loader 头：`xxd -l 16` = `99999999 44444444 55555555 aaaaaaaa`，`xxd -s 0x1e0` = `d00dfeed`

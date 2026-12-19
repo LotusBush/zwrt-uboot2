@@ -223,6 +223,36 @@ void rtl9617c_gpio_group_release(struct rtl9617c_gpio_group *group)
 	(void)group;
 }
 
+/*
+ * Save/restore a pad's pinmux word so failsafe LED blinking can hand the line
+ * back to its original owner (PHY/LED function) when the window is over.
+ * Returns the register offset and the saved word; restore writes it verbatim.
+ */
+u32 zx_pinmux_save(unsigned int gpio, u8 *offset)
+{
+	void __iomem *base;
+	u8 shift, width;
+	int pin = zx_gpio_to_pinctrl_pin(gpio);
+
+	*offset = 0xff;
+	if (pin < 0 || pin >= ZX_NUM_PINS)
+		return 0;
+	if (zx_pinctrl_pin_data(pin, offset, &shift, &width))
+		return 0;
+	base = (void __iomem *)(ZX_PINCTRL_BASE + *offset);
+	return readl(base);
+}
+
+void zx_pinmux_restore(u8 offset, u32 word)
+{
+	void __iomem *base;
+
+	if (offset == 0xff)
+		return;
+	base = (void __iomem *)(ZX_PINCTRL_BASE + offset);
+	writel(word, base);
+}
+
 void rtl9617c_gpio_input(unsigned int pin)
 {
 	void __iomem *b = zx_gpio_bank(pin);
@@ -230,6 +260,19 @@ void rtl9617c_gpio_input(unsigned int pin)
 	if (!b)
 		return;
 	zx_gpio_pinctrl(pin);
+	writew(readw(b + ZX_GPIO_DIR) & ~zx_gpio_bit(pin), b + ZX_GPIO_DIR);
+}
+
+/*
+ * Release a pad to input without touching its pinmux. Used after restoring the
+ * original pinmux, so the pad is neither driven nor re-muxed back to GPIO.
+ */
+void zx_gpio_release_input(unsigned int pin)
+{
+	void __iomem *b = zx_gpio_bank(pin);
+
+	if (!b)
+		return;
 	writew(readw(b + ZX_GPIO_DIR) & ~zx_gpio_bit(pin), b + ZX_GPIO_DIR);
 }
 

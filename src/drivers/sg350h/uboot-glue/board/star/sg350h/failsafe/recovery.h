@@ -14,20 +14,11 @@
 #include <rtk_board.h>
 #include "storage_job.h"
 
-/* Boot area: the platform firmware, in two identical FIP copies. */
-#define RTK_BOOT_SIZE		0x200000U
-#define RTK_FIP_SIZE		0xc0000U
-#define RTK_FIP0_OFFSET		0x40000U
-#define RTK_FIP1_OFFSET		0x100000U
-
-struct rtk_payload {
-	const unsigned char *data;
-	size_t size;
-};
-
-struct rtk_fip {
-	struct rtk_payload bl2, bl31, bl33;
-};
+/* Maximum accepted ZTE slot image (kernel1 partition capacity: 32 MiB). */
+#define RTK_BOOT_CAP		0x2000000U
+/* Size of the loader slot: mt3 front 2 MiB, right before UBI at 0x400000. */
+#define RTK_LOADER_SIZE		0x200000U
+#define RTK_LOADER_HDR_SIZE	0x1e0U	/* zxboot vendor header */
 
 /* What a rebuild does to one UBI volume of the table. */
 enum rtk_volume_policy {
@@ -57,6 +48,7 @@ struct rtk_ubi_volume {
 struct rtk_recovery_layout {
 	/* Flash. */
 	const char *boot_mtd;		/* partition holding the firmware */
+	const char *loader_mtd;		/* mt3 front 2 MiB: our micro U-Boot */
 	const char *nand_dev;		/* whole device, used by a full restore */
 	const struct rtk_boot_layout *boot;
 	unsigned int ubi_mtd;		/* kernel mtd index of the UBI partition */
@@ -76,6 +68,8 @@ const struct rtk_recovery_layout *rtk_recovery_layout(void);
 int rtk_validate_loader(const void *image, size_t size);
 int rtk_install_boot(const void *image, size_t size,
 		     const struct storage_job *job);
+int rtk_install_loader(const void *image, size_t size,
+		       const struct storage_job *job);
 int rtk_rebuild_ubi(const struct storage_job *job);
 int sg350h_ubi_concat_init(void);
 int rtk_install_sysupgrade(const void *image, size_t size,

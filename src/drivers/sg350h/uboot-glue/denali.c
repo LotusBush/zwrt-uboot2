@@ -218,6 +218,11 @@ static void denali_read_buf(struct mtd_info *mtd, uint8_t *buf, int len)
 	u32 addr = DENALI_MAP11_DATA | DENALI_BANK(denali);
 	int i;
 
+	/* This ZTE controller uses INDEX_ADDR: each host_read() latches addr into
+	 * INDEXED_CTRL and returns one valid byte (replicated in the upper bits).
+	 * A 32-bit word read repeats that byte 4x and corrupts data, so byte reads
+	 * are mandatory here despite the wide DATA register.
+	 */
 	for (i = 0; i < len; i++)
 		buf[i] = denali->host_read(denali, addr);
 }
@@ -897,7 +902,6 @@ int denali_dbg_map11_read(struct mtd_info *mtd, int page, void *buf, int len)
 	iowrite32(0, denali->reg + ECC_ENABLE);
 	iowrite32(0, denali->reg + TRANSFER_SPARE_REG);
 	chip->cmdfunc(mtd, NAND_CMD_READ0, 0x00, page);
-	udelay(100);
 	chip->read_buf(mtd, buf, len);
 	return 0;
 }
@@ -948,7 +952,8 @@ static int denali_read_page(struct mtd_info *mtd, struct nand_chip *chip,
 	iowrite32(0, denali->reg + ECC_ENABLE);
 	iowrite32(0, denali->reg + TRANSFER_SPARE_REG);
 	chip->cmdfunc(mtd, NAND_CMD_READ0, 0x00, page);
-	udelay(100);
+	/* cmdfunc() already issues READSTART and waits for R/B# (nand_wait_ready).
+	 * The old fixed udelay(100) here cost ~100us per page (~0.4s per 7.5MB FIT). */
 	chip->read_buf(mtd, tmp, writesize + oobsize);
 	/* same re-arrangement as denali_read_page_raw: strip the ECC bytes
 	 * interleaved [ecc_size data][ecc_bytes ECC] and handle the tail that
@@ -1485,8 +1490,15 @@ int denali_init(struct denali_nand_info *denali)
 	denali_hw_init(denali);
 
 	denali_clear_irq_all(denali);
-
-	denali_reset_banks(denali);
+	/* Do NOT run denali_reset_banks(): it writes DEVICE_RESET for every
+	 * bank reported by FEATURES (4 here) while only bank 0 has a chip.
+	 * Resetting the non-existent banks leaves the controller's
+	 * auto-sequencer stuck, so every later MAP01 page read (used by Linux
+	 * denali_pio_read) never completes and the bus read stalls.
+	 * The OEM bootloader has already reset the chip and Linux resets it
+	 * again during nand_scan_ident; keep the max_banks=1 the old loop
+	 * converged to on this board. */
+	denali->max_banks = 1;
 	dev_info(denali->dev, "FEATURES=%08x REVISION=%08x max_banks=%u\n",
 		 features, denali->revision, denali->max_banks);
 
@@ -1671,4 +1683,57 @@ free_buf:
 	kfree(denali->buf);
 
 	return ret;
+}
+
+/* ZX: controller register snapshot/restore (see denali.h). */
+static const u32 denali_zx_snap_offs[] = {
+	0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80, 0x90, 0xa0, 0xb0, 0xc0,
+	0xd0, 0xe0, 0xf0,
+	0x100, 0x110, 0x120, 0x130, 0x140, 0x150, 0x160, 0x170, 0x180,
+	0x190, 0x1a0, 0x1b0, 0x1c0, 0x1d0, 0x1e0, 0x1f0, 0x200, 0x210,
+	0x220, 0x230, 0x240, 0x250, 0x260, 0x270, 0x280, 0x290,
+	0x400, 0x420, 0x470,
+	0x600, 0x6b0, 0x6c0, 0x6d0, 0x6e0, 0x700, 0x710, 0x730,
+};
+#define DENALI_ZX_SNAP_N ARRAY_SIZE(denali_zx_snap_offs)
+static u32 denali_zx_snap_val[DENALI_ZX_SNAP_N];
+static void __iomem *denali_zx_snap_reg;
+static bool denali_zx_snap_valid;
+
+void denali_zx_snapshot(struct denali_nand_info *denali)
+{
+	int i;
+
+	if (denali_zx_snap_valid)
+		return;
+	denali_zx_snap_reg = denali->reg;
+	for (i = 0; i < DENALI_ZX_SNAP_N; i++)
+		denali_zx_snap_val[i] =
+			ioread32(denali->reg + denali_zx_snap_offs[i]);
+	denali_zx_snap_valid = true;
+	printf("  [NAND] snapshot at %p\n", denali->reg);
+	for (i = 0; i < DENALI_ZX_SNAP_N; i++)
+		printf("    [+0x%03x]=%08x\n", denali_zx_snap_offs[i],
+		       denali_zx_snap_val[i]);
+}
+
+void denali_zx_restore(void)
+{
+	int i;
+	u32 v;
+
+	if (!denali_zx_snap_valid || !denali_zx_snap_reg)
+		return;
+	printf("  [NAND] restore controller state (cur -> snapshot)\n");
+	for (i = 0; i < DENALI_ZX_SNAP_N; i++) {
+		v = ioread32(denali_zx_snap_reg + denali_zx_snap_offs[i]);
+		if (v != denali_zx_snap_val[i])
+			printf("    [+0x%03x] %08x -> %08x\n",
+			       denali_zx_snap_offs[i], v,
+			       denali_zx_snap_val[i]);
+	}
+	for (i = 0; i < DENALI_ZX_SNAP_N; i++)
+		iowrite32(denali_zx_snap_val[i],
+			  denali_zx_snap_reg + denali_zx_snap_offs[i]);
+	dsb();
 }

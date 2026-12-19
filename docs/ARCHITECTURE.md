@@ -1,43 +1,49 @@
-# zwrt-uboot 架构设计（2026-12-17 定稿）
+# zwrt-uboot2 架构（2026-12-19 定稿）
 
 ## 定位
-用"极致精简的 ZWRT Linux"当底层系统，上面跑自建软件层，"模拟"标准第三方 u-boot 的
-引导+恢复能力（TTL 菜单 / tftp / web 刷机 / dhcp / 命令行），最终放在 SG350H 的 kernel0，
-由原厂 zxboot（加密不可动）引导；进去后由本系统全权接管：重建 UBI、刷自编译 ZWRT，最后 boot 到 UBI 系统起始地址。全程 BootImageNum=0，不切槽。
 
-## 两层架构
-```
-zx-uboot
-├── 软件层 (software/)         —— 删除 LuCI，自建：
-│   ├── 极致 TTL 菜单           （串口启动菜单：进系统/web刷机/命令行）
-│   ├── tftp 服务               （u-boot 必备：接收/发送镜像）
-│   ├── dhcp 服务               （给对端分配地址）
-│   ├── web 刷机页              （仿标准 u-boot 风格，参考 sg350h-bootweb/web）
-│   └── 刷写/分区管理 CLI        （mtd/nandwrite/重建 UBI）
-└── 底层系统 (system/)          —— ZWRT Linux 极致精简：
-    ├── 内核：只留 基本网络(内部 GE lan2/3/4) + NAND 写盘 + 串口 + tmpfs
-    │         去掉：PON/NPU offload/WiFi/VPN/USB海量存储/加密加速等
-    └── rootfs：busybox + 网络工具 + mtd/nandwrite/ubiformat + 自建软件层
-```
+原厂 U-Boot（mtd1 boot）加密封闭、不可改；本项目的 **zwrt-uboot2** 是设备上的第二个 U-Boot：
+裸机 U-Boot 2026.07 框架 + ZWRT 驱动源码移植，负责引导 ZWRT 与 Web 恢复/刷机。
 
-## 设计原则（严谨，避免重复踩坑）
-- **底层网络驱动直接用 ZWRT 现成的**（SG350H 已验证完美运行），不重写 U-Boot 底层。
-- **内核 / rootfs 极致精简**：目标把 kernel0 镜像压到最小，把 32MiB kernel0 槽的余量让给 UBI。
-- **zxboot 镜像契约**（必须逐字段对，否则不引导）：
-  - 480B(0x1e0) 厂商头 magic `99999999 44444444 55555555 aaaaaaaa` + 标准 FIT
-  - FIT: kernel-1(load/entry=0x80200000) + initrd-1 + fdt-1, config=`conf@00080002`
-  - 封装: `scripts/mkits.sh -a 0x80200000 -e 0x80200000 -c conf@00080002` → `mkimage -f`
-    → `zte-onu-mkfw.py --slot-size 0x2000000`（注意 -a/-e 必须带 0x 前缀）
-- **上一版失败教训**：在完整 OpenWrt 上删包（19.7→16.7MiB）不算精简，仍带整套 LuCI；
-  且删包误伤导致 `/init` error -2 panic。本版从零构建最小系统，不用删包法。
+## 底座与移植
 
-## 实现路线（待细化）
-1. system/: 基于 ZWRT 构建系统，做一个 minimal target（精简内核 config + 最小 rootfs）
-2. software/: 移植/重写 TTL 菜单 + web 刷机页 + tftp/dhcp 服务
-3. src/: 打包脚本（cpio → FIT → zxboot 头），产物 = kernel0 镜像
-4. 验证：tftp bootm（不写 NAND）→ TTL 菜单/web/网络 → 再谈写 kernel0
+- 上游 U-Boot 2026.07；`src/drivers/sg350h/uboot-glue/` 是要叠加的文件（板级、驱动、配置）。
+- 驱动层按 ZWRT 内核 patch 源码移植（不是从零反编译）：
 
-## 参考
-- `reference/sg350h-bootweb/`：web UI + 刷机后端（C），仿其页面风格
-- `reference/uboot-2025.01/`：标准 u-boot 命令/协议层参考
-- `../openwrt/ZWRT-mainline/`：底层系统基石（网络/闪存驱动源码）
+| 模块 | 来源 | 文件 |
+|---|---|---|
+| 串口 | patch 220 pl011 | drivers/serial/ |
+| GPIO | patch 120（5 bank，16 位） | drivers/gpio/gpio-zx279133.c |
+| pinctrl | patch 110（mux 表 + gpio-ranges） | board/star/sg350h/failsafe/zx_shim.c |
+| NAND | patch 262 Denali / PIO + 自动 ECC | drivers/mtd/nand/raw/denali*.c |
+| MDIO | patch 260 zx279051 PHY | drivers/net/zx279133/mdio.c |
+| 网络 | patch 330/340/350/360 等 NPPT 数据通路 | drivers/net/zx279133/*（ge/idm/nppt/route/smac/…） |
+| PSCI | ARMv8 PSCI | arch/arm/lib/psci-dt.c |
+
+## 软件层（board/star/sg350h/）
+
+- `boot_menu.c` — 启动菜单（5s 倒计时、RESET 检测、Boot system / Web recovery / Command line / Reboot）
+- `failsafe/` — Web 恢复与刷机：
+
+| 文件 | 职责 |
+|---|---|
+| `service.c` | httpd app 回调 + job + API |
+| `recovery.c` | 写 loader（`rtk_install_boot`）、UBI attach |
+| `sysupgrade.c` | 解析 ZWRT tar；校验前置；kernel→kernel1、root→ubi:rootfs |
+| `storage.c` / `session.c` | 上传会话、MTD 写入（逐擦除块） |
+| `backup.c` | 全量备份（跳过 boot/loader） |
+| `layout.c` | 分区/卷名布局 |
+| `page.html` | Web 页面 |
+| `led.c` / `desc.c` | 面板灯状态机、复位键 |
+| `zx_shim.c` | ZX 平台 GPIO/pinctrl/PINMUX 适配（单 pin 驱动，跨 bank） |
+
+- 网络栈：U-Boot lwIP（httpd + dhcp server）+ `net/lwip/httpd.c`
+
+## 关键设计点
+
+- 镜像 ≤ 2 MiB：裸机 u-boot，非 Linux。
+- 引导只认固定偏移：kernel1 = 原厂 mtd6（0x3200000），不依赖分区表。
+- sysupgrade 先完整校验再擦写；kernel/root 按擦除块补齐 0xff。
+- 写 loader 仅 mt3 前 2 MiB（0x200000..0x400000），UBI（0x400000 起）不碰。
+- 面板灯：9 个（power/pon/los/4×LAN/usb1/usb2），跨 4 个 GPIO bank；
+  复位进 Web 时全闪 5 秒，闪完恢复原 pinmux 并只清方向位（交还硬件）。

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0+
-obj-$(CONFIG_RTK_WEB_FAILSAFE) += failsafe.o led.o fip.o storage.o recovery.o sysupgrade.o
+obj-$(CONFIG_RTK_WEB_FAILSAFE) += failsafe.o led.o storage.o recovery.o sysupgrade.o
 obj-$(CONFIG_RTK_WEB_FAILSAFE) += service.o session.o backup.o desc.o layout.o zx_shim.o page.o
 
 quiet_cmd_pack_page = PACK    $@

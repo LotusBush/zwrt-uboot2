@@ -183,9 +183,7 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 <div class="nav-section-title">高级功能</div>
 <button class="nav-link" data-sec="ubi"><span class="dot"></span><span>UBI 管理</span></button>
 <button class="nav-link" data-sec="backup"><span class="dot"></span><span>分区备份</span></button>
-<button class="nav-link" data-sec="volumes"><span class="dot"></span><span>Factory</span></button>
 <button class="nav-link" data-sec="flash"><span class="dot"></span><span>闪存管理</span></button>
-<button class="nav-link" data-sec="env"><span class="dot"></span><span>环境变量</span></button>
 <button class="nav-link" data-sec="console"><span class="dot"></span><span>网页终端</span></button>
 </div>
 <div class="nav-section">
@@ -224,9 +222,9 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 </div>
 <div class="card-main">
 <div class="settings-page"><div class="settings-section">
-<h3 class="settings-heading">mtd0镜像</h3>
+<h3 class="settings-heading">精简系统镜像</h3>
 <div class="i w"><strong>提示</strong>
-<ul><li>镜像为完整 <span data-dev="boot"></span>（<span data-dev="boot_bytes"></span>，GPT + fip0 / fip1），镜像中的 GPT 与 BL2 / BL31 必须与本机一致</li><li>依次写入 fip1、fip0、GPT 与保留区，每块写入后回读校验</li></ul></div>
+<ul><li>镜像写入 <span data-dev="boot"></span>（<span data-dev="boot_bytes"></span>，mt3 前 2 MiB），为 zxboot 槽镜像（0x1e0 厂商头 + FIT，内含 micro U-Boot）</li><li>只擦写这 2 MiB：原厂 boot（mtd1）与 UBI（ubiconcat0 起点 0x400000）均不受影响</li></ul></div>
 <label class="file"><input id="ubootFile" type="file"><b>选择文件</b><span>未选择文件</span></label>
 </div></div>
 </div>
@@ -279,17 +277,6 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 <ul><li>备份以单个文件流式下载，设备边读边发</li><li>MTD 备份为物理主数据，坏块填充 FF，不包含 OOB</li><li>整片备份可用于「闪存管理」的整片恢复</li></ul></div></div>
 </section>
 
-<section id="sec-volumes" hidden>
-<div class="card-head">
-<div class="upload-hero"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg></div>
-<h1>板级数据</h1>
-</div>
-<div class="card-main">
-<div class="settings-page" id="boardDataList"><div class="sysinfo">正在读取…</div></div>
-</div>
-<div class="card-foot"><div class="i w"><strong>警告</strong>
-<ul><li>镜像必须与本机机型匹配，大小必须与定义完全一致</li><li>错误的 factory 镜像可能导致设备无法注册上网</li></ul></div></div>
-</section>
 
 <section id="sec-flash" hidden>
 <div class="card-head">
@@ -306,13 +293,8 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 </div>
 <div class="settings-section">
 <h3 class="settings-heading">整片恢复</h3>
-<p class="settings-help">从偏移 0 恢复完整nand数据，文件大小必须与 Flash 容量一致。</p>
+<p class="settings-help">从偏移 0x600000 恢复全量备份：跳过前 6 MiB（mtd1 boot 原厂 U-Boot + mtd2 参数标签，保留不动），其余按原偏移写回。文件大小必须与 Flash 容量一致（256 MiB）。</p>
 <label class="file"><input id="allFlashFile" type="file"><b>选择文件</b><span>未选择文件</span></label>
-</div>
-<div class="settings-section">
-<h3 class="settings-heading">清除坏块标记</h3>
-<p class="settings-help">擦除整片 NAND（包括出厂坏块标记），所有数据将丢失。</p>
-<div class="form-actions"><button id="scrubButton" class="button button-danger">清除坏块标记</button></div>
 </div>
 </div>
 </div>
@@ -320,30 +302,6 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 <ul><li>写入与恢复操作直接修改 Flash 内容，请确认目标</li><li>整片恢复文件必须来自本机的完整备份</li></ul></div></div>
 </section>
 
-<section id="sec-env" hidden>
-<div class="card-head">
-<div class="upload-hero"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg></div>
-<h1>环境变量</h1>
-</div>
-<div class="card-main">
-<div class="settings-page">
-<div class="settings-section">
-<h3 class="settings-heading">恢复服务与网络</h3>
-<div class="env-grid" id="envGrid"></div>
-</div>
-<div class="settings-section">
-<h3 class="settings-heading">高级</h3>
-<div class="form-row form-row-2">
-<div class="field"><label for="envName">变量名</label><input id="envName" class="field-control" type="text" placeholder="例如 serverip" autocomplete="off" spellcheck="false"></div>
-<div class="field"><label for="envValue">值</label><input id="envValue" class="field-control" type="text" placeholder="留空表示删除" autocomplete="off" spellcheck="false"></div>
-</div>
-<div class="form-actions"><button id="envDefault" class="button button-danger">恢复默认</button><button id="envButton" class="button">保存修改</button></div>
-</div>
-</div>
-</div>
-<div class="card-foot"><div class="i w"><strong>说明</strong>
-<ul><li>关闭 DHCP（httpd_dhcp=0）时，需先设置 httpd_ipaddr 才能访问本页面</li></ul></div></div>
-</section>
 
 <section id="sec-console" hidden>
 <div class="card-head">
@@ -378,14 +336,6 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 <h3 class="settings-heading">启动系统</h3>
 <p class="settings-help">从 UBI 的 <span data-dev="fit"></span> 卷读取固件并启动。</p>
 <div class="form-actions"><button data-action="boot" class="button">启动系统</button></div>
-</div>
-<div class="settings-section">
-<h3 class="settings-heading">启动切换</h3>
-<div class="sysinfo" id="bootState">正在读取启动状态…</div>
-<div class="i w"><strong>如何切换启动到原厂固件？</strong>
-<ul><li>转至闪存管理页面，写入 env、env2、<span data-dev="ubi_device"></span> 分区原厂备份，重启即可启动至原厂固件。</li></ul></div>
-<div class="i w"><strong>如何切换启动到自定义固件？</strong>
-<ul><li>环境变量页面，恢复默认env</li><li>UBI 管理页面，重建 UBI</li><li>Factory 页面，导入 Factory 镜像</li><li>固件升级页面，刷入自定义固件</li><li>重启即可启动至自定义固件</li></ul></div>
 </div>
 <div class="settings-section">
 <h3 class="settings-heading">内存启动</h3>
@@ -618,7 +568,7 @@ async function refreshInfo(){
  const bd=INFO.board||{};
  text('deviceInfo','机型：'+INFO.model+(bd.ports?'（'+bd.ports+'）':'')+' · SoC：ZX279133 · U-Boot：'+INFO.version+' · RAM / Flash：'+bytes(INFO.ram_bytes)+' / '+bytes(INFO.flash_bytes)+' · 分区 '+(INFO.mtd||[]).length+' 个 · 可用内存：'+bytes(limit('ram_max',0)));
  text('sideVersion',(bd.version||INFO.version||'—')+(INFO.version?' · '+INFO.version:''));
- applyDevice();boardData();targetsKey='';
+ applyDevice();targetsKey='';
 }
 function allTargets(){
  const list=(INFO.mtd||[]).map(v=>({kind:'mtd',name:v.name,size:v.size,whole:v.whole}));
@@ -712,7 +662,7 @@ function needRam(file){
 /* ── 各页面 ── */
 mountFlow(el('firmwareFile'),'刷入 ZWRT',{validate:needRam,go:file=>upload('sysupgrade','',file),after:refreshInfo});
 mountFlow(el('ubootFile'),'写入 U-Boot',{
- validate:file=>{const want=limit('boot_bytes',0);if(file.size!==want)throw new Error('请选择完整 '+name('boot','boot')+' 镜像（'+bytes(want)+'），当前 '+bytes(file.size))},
+ validate:file=>{const cap=limit('boot_bytes',0);if(file.size<64||file.size>cap)throw new Error('镜像大小须在 64 字节到 '+bytes(cap)+'（'+name('boot','boot')+' 容量）之间，当前 '+bytes(file.size))},
  go:file=>upload('uboot','',file)});
 mountFlow(el('partitionFile'),'写入目标分区',{
  validate:file=>{
@@ -727,24 +677,6 @@ mountFlow(el('allFlashFile'),'恢复整片 Flash',{
  go:file=>upload('nand','',file),after:refreshInfo});
 mountFlow(el('initramfsFile'),'从内存启动',{validate:needRam,
  go:file=>upload('ram','',file,{beforeCommit:()=>{rebooting=true},commit:{}})});
-function boardData(){
- const list=el('boardDataList');list.replaceChildren();
- for(const item of INFO.board_data||[]){
-  const section=document.createElement('div');section.className='settings-section';
-  const heading=document.createElement('h3');heading.className='settings-heading';heading.textContent=item.name+' 镜像';
-  const meta=document.createElement('p');meta.className='settings-help';
-  meta.textContent=(item.name===factory().name?'产线身份与校准数据 · ':'')+'UBI static 卷 · 大小 '+bytes(item.size);
-  const input=document.createElement('input');input.type='file';
-  section.append(heading,meta,fileField(input));list.append(section);
-  mountFlow(input,'写入 '+item.name,{
-   validate:file=>{
-    if(ubiAttached()&&!(STATUS.ubi.volumes||[]).some(v=>v.name===item.name))throw new Error('UBI 中没有 '+item.name+' 卷，请先在「UBI 管理」重建 UBI');
-    if(file.size!==item.size)throw new Error('镜像（'+bytes(file.size)+'）必须与 '+item.name+' 定义大小 '+bytes(item.size)+' 完全一致');
-   },
-   go:file=>upload('factory',item.name,file)});
- }
- if(!(INFO.board_data||[]).length)list.innerHTML='<div class="sysinfo">本机没有板级数据卷。</div>';
-}
 el('ubiRefresh').onclick=()=>run(async()=>{await refreshStatus();});
 el('rebuildButton').onclick=()=>run(async()=>{
  if(!await ask('重建将分离并整区擦除 '+name('ubi','ubi_device')+'，删除全部数据，确定继续？'))return;
@@ -761,50 +693,7 @@ el('backupButton').onclick=()=>run(async()=>{
  document.body.append(a);a.click();a.remove();
  logLine('备份开始下载：'+b.name+'（'+bytes(b.size)+'），请在浏览器下载列表查看进度','ok');
 });
-el('scrubButton').onclick=()=>run(async()=>{
- if(!await ask('此操作将清除所有坏块标记并擦除全部数据！确定继续？'))return;
- await job('nand-scrub');
-});
-/* ── 环境变量与终端 ── */
-let envSaved={};
-async function envGrid(){
- try{envSaved=await api('GET','/api/env')}catch(e){envSaved={}}
- updateBootState();
- const grid=el('envGrid');grid.replaceChildren();
- for(const k of Object.keys(envSaved)){
-  const row=document.createElement('div');row.className='env-row';
-  const label=document.createElement('code');label.textContent=k;
-  const input=document.createElement('input');input.className='field-control';input.type='text';
-  input.value=envSaved[k]||'';input.dataset.key=k;input.autocomplete='off';input.spellcheck=false;
-  row.append(label,input);grid.append(row);
- }
-}
-el('envButton').onclick=()=>run(async()=>{
- let changed=0;
- for(const input of el('envGrid').querySelectorAll('input')){
-  const k=input.dataset.key;
-  if((input.value||'')===(envSaved[k]||''))continue;
-  await job('env-set',{name:k,value:input.value});changed++;
- }
- const n=el('envName').value.trim();
- if(n){await job('env-set',{name:n,value:el('envValue').value});changed++;el('envName').value='';el('envValue').value=''}
- if(!changed)throw new Error('没有需要保存的修改');
- await envGrid();
-});
-el('envDefault').onclick=()=>run(async()=>{
- if(!await ask('这将会恢复全部env变量为默认，是否继续'))return;
- await job('env-default');await envGrid();
-});
-function updateBootState(){
- const cmd=(envSaved&&envSaved.bootcmd)||'';
- const dot=document.createElement('span');dot.className='state-dot';
- let desc;
- if(cmd==='bootmenu'){dot.style.color='#22c55e';desc='当前: 自定义固件'}
- else if(/sw_tryactive|boot_by_/.test(cmd)){dot.style.color='#f59e0b';desc='当前: 原厂固件'}
- else if(!cmd){dot.style.color='#ef4444';desc='当前: 未设置bootcmd(启动失败将进入 Web failsafe)'}
- else{dot.style.color='#94a3b8';desc='当前: 未知固件 '+cmd.slice(0,60)}
- el('bootState').replaceChildren(dot,document.createTextNode(desc));
-}
+
 function consoleLog(t){const log=el('consoleLog');log.textContent+=t;log.scrollTop=log.scrollHeight}
 el('commandButton').onclick=()=>run(async()=>{
  const cmd=el('command').value.trim();if(!cmd)throw new Error('请输入命令');
@@ -835,7 +724,7 @@ async function monitor(){
 }
 controls();
 (async()=>{
- try{await refreshInfo();await refreshStatus();await envGrid()}catch(e){logLine('✘ '+e.message,'err')}
+ try{await refreshInfo();await refreshStatus()}catch(e){logLine('✘ '+e.message,'err')}
  monitor();
 })();
 const sbBar=document.querySelector('.statusbar');

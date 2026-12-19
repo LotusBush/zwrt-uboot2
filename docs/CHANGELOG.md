@@ -1,0 +1,20 @@
+# Changelog
+
+## v1.0 — 2026-12-19
+
+首个公开版本（原厂 U-Boot → zwrt-uboot2 全链路打通）。
+
+- 裸机 U-Boot 2026.07 框架 + ZWRT 驱动源码移植（SG350H / ZX279133）
+- 启动菜单：Boot system / Web recovery / Command line / Reboot
+- Web recovery（HTTP+DHCP）：sysupgrade（zwrt）、U-Boot loader 上传、备份、UBI 重建
+- sysupgrade 先校验后擦写；kernel1（0x3200000）+ UBI root（rootfs/rootfs_data）
+- U-Boot 自身更新：只写 loader 分区（mt3 前 2 MiB）
+- 复位键 2 秒进入 Web recovery；9 个面板灯闪 5 秒提示，闪完交还硬件
+- 网络：lan2/lan3/lan4 内部 GE（NPPT）、lwIP httpd/DHCP/TFTP
+- 提供两种镜像：内存版（RAM 运行）、写入版（loader slot）
+
+已知限制：
+
+- 仅支持 SG350H（ZX279133）
+- lan1 外挂 2.5G PHY 不在 U-Boot 中使用（其 LED 亦不参与）
+- NAND indexed PIO 逐字节读，FIT 读回约 6-7 秒

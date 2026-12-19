@@ -29,6 +29,7 @@
 #include <linux/kernel.h>
 #include <linux/sizes.h>
 #include <net/httpd.h>
+#include <lwip/priv/tcp_priv.h>
 #include <net/httpd-json.h>
 #include "backup.h"
 #include "desc.h"
@@ -255,6 +256,7 @@ static void fs_service(void)
 {
 	httpd_service();
 	rtk_board_leds_poll();
+	zx_recovery_led_tick();
 }
 
 static void job_progress(void *priv, enum storage_phase phase, size_t done,
@@ -408,15 +410,6 @@ static int job_ubi_rebuild(void)
 	return rtk_rebuild_ubi(&ctx);
 }
 
-static int job_nand_scrub(void)
-{
-	struct storage_job ctx;
-
-	fs_job_context(&ctx);
-
-	return rtk_nand_scrub(&ctx);
-}
-
 static int job_env_set(void)
 {
 	if (env_set(args.name, args.value[0] ? args.value : NULL) ||
@@ -555,7 +548,6 @@ static const struct {
 	{ "env-set",	 job_env_set,		false,	check_env_set },
 	{ "env-default", job_env_default,	false,	NULL },
 	{ "command",	 job_command,		false,	check_command },
-	{ "nand-scrub",	 job_nand_scrub,	true,	NULL },
 	{ "boot",	 job_boot,		false,	NULL },
 	{ "reset",	 job_reset,		false,	NULL },
 	{ "exit",	 job_exit,		false,	NULL },
@@ -746,9 +738,9 @@ static int reply_info(struct httpd_reply *reply)
 	json_printf(&j, "},\"ram_bytes\":%llu,\"flash_bytes\":%zu,",
 		    (unsigned long long)gd->ram_size, l->flash_size);
 	json_printf(&j, "\"limits\":{\"chunk\":%u,\"ram_max\":%zu,\"boot_bytes\":%u},",
-		    FS_CHUNK, fs_mem_capacity(), RTK_BOOT_SIZE);
+		    FS_CHUNK, fs_mem_capacity(), RTK_LOADER_SIZE);
 	json_printf(&j, "\"names\":{\"boot\":");
-	json_string(&j, l->boot_mtd);
+	json_string(&j, l->loader_mtd);
 	json_printf(&j, ",\"nand\":");
 	json_string(&j, l->nand_dev);
 	json_printf(&j, ",\"ubi\":");
@@ -758,7 +750,15 @@ static int reply_info(struct httpd_reply *reply)
 	json_printf(&j, ",\"overlay\":");
 	json_string(&j, l->boot->overlay_volume);
 	json_printf(&j, "},\"mtd\":[");
-	mtd_probe_devices();
+	/*
+	 * Do NOT call mtd_probe_devices() here.  With CONFIG_MTD_PARTITIONS it
+	 * re-runs mtd_del_all_parts()/add_mtd_partitions_of(), which frees and
+	 * re-registers the ubiconcat0/1 partitions that the attached "ubi"
+	 * concat device holds as slave MTDs.  UBI then dereferences stale
+	 * slave pointers on the next NAND read and takes a Synchronous Abort.
+	 * The partition list is already complete from board init; read-only
+	 * enumeration needs no re-probe.
+	 */
 	mtd_for_each_device(mtd) {
 		if (!rtk_storage_name_valid(mtd->name))
 			continue;
@@ -915,7 +915,7 @@ static void fs_started(void)
 	log_register();
 	memset(&job, 0, sizeof(job));
 	log_reset();
-	rtk_board_leds(RTK_LEDS_IDLE);
+	/* The 5s flash already ran in zx_mode_web() before the service started. */
 }
 
 /*
@@ -953,6 +953,30 @@ static void ram_boot_poll(void)
 	fs_fail(-EIO, "booting the image from RAM failed");
 }
 
+extern unsigned int lwip_httpd_conn_count(void);
+extern void zx279133_ge_debug(void);
+
+static void fs_debug_poll(void)
+{
+	static ulong last;
+	struct tcp_pcb *p;
+	struct tcp_pcb_listen *lp;
+	unsigned int tw = 0, act = 0, lis = 0;
+
+	if (get_timer(last) < 2000)
+		return;
+	last = get_timer(0);
+	for (p = tcp_tw_pcbs; p; p = p->next)
+		tw++;
+	for (p = tcp_active_pcbs; p; p = p->next)
+		act++;
+	for (lp = tcp_listen_pcbs.listen_pcbs; lp; lp = lp->next)
+		lis++;
+	printf("[DBG] tw=%u act=%u lis=%u http=%u\n", tw, act, lis,
+	       lwip_httpd_conn_count());
+	zx279133_ge_debug();
+}
+
 static void fs_poll(void)
 {
 	job_run();
@@ -960,6 +984,8 @@ static void fs_poll(void)
 	fs_backup_poll();
 	ram_boot_poll();
 	rtk_board_leds_poll();
+	zx_recovery_led_tick();
+	fs_debug_poll();
 }
 
 static void fs_stopped(void)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* STAR SG350H internal GMII ports on the shared ZX279133 packet engine. */
 
+#include <asm/byteorder.h>
 #include <console.h>
 #include <dm.h>
 #include <linux/delay.h>
@@ -26,6 +27,8 @@ struct zx_ge_port {
 	struct phy_device *phy;
 	bool phy_configured;
 };
+
+static struct zx_ge_parent *zx_ge_dbg_parent;
 
 static int zx_ge_parent_probe(struct udevice *dev)
 {
@@ -98,6 +101,13 @@ static int zx_ge_phy_hw_init(struct phy_device *phy)
 	return phy_write(phy, MDIO_DEVAD_NONE, MII_BMCR, bmcr);
 }
 
+/*
+ * Optional recovery-mode LED tick. The failsafe code overrides this weak
+ * symbol so the front-panel lamps keep blinking while the (slow) PHY link
+ * wait below runs during web-recovery startup. No-op everywhere else.
+ */
+void __attribute__((weak)) zx_recovery_led_tick(void) { }
+
 /* BMSR link status is latched low. Use its second read for this open. */
 static int zx_ge_phy_wait_link(struct phy_device *phy)
 {
@@ -127,6 +137,7 @@ static int zx_ge_phy_wait_link(struct phy_device *phy)
 		if (ctrlc())
 			return -EINTR;
 		mdelay(50);
+		zx_recovery_led_tick();	/* keep recovery lamps blinking */
 	} while (get_timer(start) < CONFIG_PHY_ANEG_TIMEOUT);
 
 	return -ETIMEDOUT;
@@ -142,6 +153,7 @@ static int zx_ge_start(struct udevice *dev)
 
 	if (shared->owner)
 		return shared->owner == dev ? 0 : -EBUSY;
+	zx_ge_dbg_parent = shared;
 	if (!is_valid_ethaddr(pdata->enetaddr))
 		return -EINVAL;
 
@@ -273,6 +285,40 @@ static void zx_ge_stop(struct udevice *dev)
 	zx279133_idm_pause(&shared->ring);
 	phy_shutdown(port->phy);
 	shared->owner = NULL;
+}
+
+/* SG350H failsafe debug: one-line IDM ring snapshot. */
+void zx279133_ge_debug(void)
+{
+	struct zx_ge_parent *s = zx_ge_dbg_parent;
+	struct zx279133_idm_desc *rx;
+	unsigned int q, pend = 0;
+	char line[240];
+	int n = 0;
+
+	if (!s || !s->ring.regs)
+		return;
+	rx = (void *)((u8 *)s->ring.cpu + 0x020000U);
+	line[0] = '\0';
+	for (q = 0; q < ZX279133_IDM_CPU_RX_QUEUES; q++) {
+		struct zx279133_idm_desc *d;
+		u16 c = zx279133_idm_rx_count(s->ring.regs, q);
+		u32 addr;
+
+		if (!c)
+			continue;
+		pend += c;
+		d = rx + q * ZX279133_IDM_RX_RING_SIZE + s->ring.rx_cons[q];
+		addr = le32_to_cpu(READ_ONCE(d->address));
+		if (n < 8)
+			n += snprintf(line + n, sizeof(line) - n,
+				      " q%u=%u/cons%u/addr%08x", q, c,
+				      s->ring.rx_cons[q], addr);
+	}
+	printf("[GE] tx_done=%u tx_pend=%d paused=%d faulted=%d held=%d pollq=%u rx_pend=%u bp=%u |%s\n",
+	       s->ring.tx_done, s->ring.tx_pending, s->ring.paused,
+	       s->ring.faulted, s->ring.held != NULL, s->ring.poll_queue,
+	       pend, s->ring.bp_prod, line);
 }
 
 static const struct eth_ops zx_ge_ops = {

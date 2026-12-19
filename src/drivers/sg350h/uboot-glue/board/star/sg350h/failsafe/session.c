@@ -26,7 +26,6 @@
 #include <linux/err.h>
 #include <linux/kernel.h>
 #include <linux/libfdt.h>
-#include "fip.h"
 #include "led.h"
 #include "recovery.h"
 #include "service.h"
@@ -203,6 +202,23 @@ static int open_mtd(void)
 	if (w.op == W_MTD && !mtd_is_partition(mtd))
 		return fail(-EINVAL, "%s is the whole device; use the full NAND restore",
 			    mtd->name);
+	if (w.op == W_MTD) {
+		/* These partitions are either irreplaceable OEM data (boot),
+		 * the active boot slot (kernel1, written only by the validated
+		 * firmware/sysupgrade path), boot flags or calibration, or the
+		 * UBI device/slaves themselves.  A generic "write partition"
+		 * must never clobber them. */
+		static const char *const reserved[] = {
+			"boot", "loader", "kernel1", "others", "parameter tags",
+			"GN25L95_datas", "ubi", "ubiconcat0", "ubiconcat1",
+		};
+		unsigned int r;
+
+		for (r = 0; r < ARRAY_SIZE(reserved); r++)
+			if (!strcmp(mtd->name, reserved[r]))
+				return fail(-EPERM, "%s is reserved; refusing raw write",
+					    mtd->name);
+	}
 	if (w.op == W_NAND && mtd_is_partition(mtd))
 		return fail(-EINVAL, "%s is not a whole device", mtd->name);
 	if (w.size != mtd->size)
@@ -275,14 +291,15 @@ int fs_write_open(const char *op, const char *target, u64 size,
 		target = l->boot->firmware_volume;
 		break;
 	case W_UBOOT:
-		if (size != RTK_BOOT_SIZE) {
+		/* Micro U-Boot goes to the loader slot (mt3 front 2 MiB). */
+		if (size < RTK_LOADER_HDR_SIZE + 8 ||
+		    size > RTK_LOADER_SIZE) {
 			httpd_reply_error(reply, 400,
-					  "a U-Boot image is the whole %s: %u bytes, not %llu",
-					  l->boot_mtd, RTK_BOOT_SIZE,
-					  (unsigned long long)size);
+					  "a U-Boot image must fit the %u byte %s slot",
+					  RTK_LOADER_SIZE, l->loader_mtd);
 			return -EINVAL;
 		}
-		target = l->boot_mtd;
+		target = l->loader_mtd;
 		break;
 	case W_NAND:
 		if (size != l->flash_size) {
@@ -416,10 +433,35 @@ static int firmware_begin(const u8 *data, size_t len)
 	return ubi_begin(w.staging, data, len);
 }
 
+/* Full-backup restore preserves mtd1 boot (2M) + mtd2 parameter tags (4M). */
+#define RTK_RESTORE_SKIP	0x600000U
+
 static int nand_chunk(const u8 *data, size_t at, size_t len,
 		      const struct storage_job *ctx)
 {
 	int ret;
+
+	/*
+	 * Factory restore from a full 256 MiB backup.  The first 6 MiB are
+	 * mtd1 (boot / OEM U-Boot, encrypted, must never be rewritten) and
+	 * mtd2 (parameter tags) - both are preserved untouched.  Drop those
+	 * 6 MiB from the incoming image and write the remaining 250 MiB back
+	 * at the identical flash offset, starting at mtd3 (0x600000) and
+	 * ending exactly at the 256 MiB boundary.
+	 */
+	if (at < RTK_RESTORE_SKIP) {
+		size_t skip = RTK_RESTORE_SKIP - at;
+
+		if (skip > len)
+			skip = len;
+		printf("Full restore: skipping %zu bytes of preserved mtd1+mtd2\n",
+		       skip);
+		data += skip;
+		at += skip;
+		len -= skip;
+		if (!len)
+			return 0;
+	}
 
 	ret = rtk_mtd_write(w.mtd, at, data, len, ctx, at, w.size, true);
 	if (ret)
@@ -586,7 +628,7 @@ static int write_commit(void)
 		puts("Full NAND restore complete.\n");
 		break;
 	case W_UBOOT:
-		ret = rtk_install_boot(w.buf, w.size, &ctx);
+		ret = rtk_install_loader(w.buf, w.size, &ctx);
 		break;
 	case W_FACTORY:
 		ret = rtk_ubi_write(w.target, w.buf, w.size, &ctx);

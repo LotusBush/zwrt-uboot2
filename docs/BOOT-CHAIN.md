@@ -1,56 +1,56 @@
-# SG350H 启动链与刷机流程（用户确认版，2026-12-17）
+# 启动链与分区
 
-## 原厂分区布局（15 分区，mtd1 boot 绝对不动）
+## 启动链
+
 ```
-mtd1  boot         2M   原厂 U-Boot（加密，绝不写）
-mtd2  parameter    4M   参数标签
-mtd3  kernel0     32M   A 槽内核 —— 我们写极简恢复系统（第三方 u-boot 角色）
-mtd4  middleware   4M
-mtd5  usercfg      8M
-mtd6  kernel1     32M   B 槽内核，原厂兜底
-mtd7  others       6M   BootImageNum 启动标记（=0）
-mtd8..mtd14        ...  wlan/phoneapp/osgi/plugin/GN25L95
+原厂 zxboot (mtd1 boot / 0x0, 2 MiB, 加密, 永远不写)
+  └─ 读 kernel0 槽（0x200000 起 2 MiB 之类）→ 发现我们的 loader（ZTE slot 头 + FIT）
+        └─ zwrt-uboot2 (loader 分区, 0x200000, 2 MiB)
+              ├─ 5 秒倒计时（任意键停菜单）
+              ├─ 按住复位 2 秒 → Web recovery（HTTP）
+              ├─ Boot system → 读 kernel1 FIT（固定 0x3200000）→ bootm → ZWRT
+              ├─ Command line → U-Boot 命令行
+              └─ Reboot
 ```
 
-## 启动链（权威，不要再"切槽/kexec/bootcmd"臆想）
-```
-原厂 zxboot (mtd1, 加密, 不动)
-  └─ BootImageNum=0 → 先试 mtd3/kernel0
-        └─ 我们的极简恢复系统（Linux initramfs: 网络 + Web + 分区管理 + 刷写）
-              └─ boot 到 UBI 系统起始地址 → 真正的 ZWRT
-```
-- **BootImageNum 全程 =0，不动**。zxboot 默认先扫 kernel0 的 `0x99999999` FIT，
-  合法就引导它（我们的极简系统）。
-- **没有"切槽"**：不改 BootImageNum、不改 bootcmd、不 kexec 到 kernel1 FIT。
-- 极简系统最终 **boot 到 UBI 系统起始地址**（ZWRT rootfs 在重建后的 UBI 卷里）。
-  具体 boot 目标（UBI 卷/地址）按 ZWRT 布局接线，待实现。
+## 分区布局
 
-## 刷机流程（对齐原厂过渡固件流程）
-```
-原厂: 写过渡固件到 mtd3 → 中间固件重建 UBI(收集可用空间) → 刷正常 ZWRT
-我们: 写精简固件到 mtd3 → 重启进精简(第一次重建 UBI 收集空间) → 刷自编译 ZWRT
-```
-关键点：第一次进极简系统时要重建 UBI——把 kernel0 余量 + 其他分区拼成 UBI，
-和 ZWRT 官方布局一致。重建脚本参考 `05_zte_ubi_overlay_prepare` 及刷机教程里的过渡固件。
+| 分区 | 偏移 | 大小 | 用途 |
+|---|---|---|---|
+| boot | 0x0 | 2 MiB | 原厂 U-Boot（只读） |
+| loader | 0x200000 | 2 MiB | zwrt-uboot2（mt3 前 2 MiB） |
+| ubiconcat0 | 0x400000 | 30 MiB | UBI 第一段 |
+| kernel1 | 0x2200000 | 32 MiB | ZWRT FIT 内核槽（**实际读取偏移 0x3200000 = 原厂 mtd6**） |
+| others | 0x4200000 | 6 MiB | BootImageNum=0 |
+| parameter tags | 0x4800000 | 4 MiB | 参数标签 |
+| ubiconcat1 | 0x4c00000 | 0xb300000 | UBI 第二段 |
+| GN25L95_datas | 0xff00000 | 1 MiB | 光模块校准 |
+| ubi（concat） | 0xd100000 | 209 MiB | ubiconcat0 + ubiconcat1 |
 
-## ZWRT 当前分区布局（实机，8 分区 —— 重建 UBI 后）
-```
-mtd0 boot 2M        (原 mtd1, 加密不动)
-mtd2 kernel1 32M    (原 mtd6, 装 ZWRT FIT)
-mtd3 others 6M      (原 mtd7, BootImageNum=0)
-mtd1/mtd5 ubiconcat0/1 → 拼成 mtd7 ubi 211M (rootfs + rootfs_data)
-mtd6 GN25L95_datas
-```
-注意：重建 UBI 后 kernel0 空间被并入 UBI，但我们保留极简系统在 kernel0 前段，
-其余按 ZWRT 官方划分 UBI。
+> 原厂布局: mtd1 boot 2M / mtd2 parameter 4M / mtd3 kernel0 32M / mtd4 middleware 4M /
+> mtd5 usercfg 8M / **mtd6 kernel1 32M (@0x3200000)** / mtd7 others 6M / mtd8..mtd14 …
+> ZWRT 布局把 kernel0 余量等并成 ubiconcat0/ubiconcat1（UBI）。
+> Boot system 读 kernel1 用固定偏移 0x3200000（原厂 mtd6 起始，固定不变）。
 
-## 镜像契约（已验证部分）
-- 480B(0x1e0) 厂商头 magic `99999999 44444444 55555555 aaaaaaaa` + 标准 FIT
-- FIT: kernel-1(load/entry=0x80200000) + initrd-1 + fdt-1, config=`conf@00080002`
-- 封装: `zte-onu-mkfw.py --slot-size 0x2000000`
-- 上一版删包镜像 tftp bootm 已验证内核能起来（Linux 7.3.x 到 Run /init）
+## 启动流程细节
 
-## 待实现 / 待确认
-- 极简系统如何 boot 到 UBI 系统起始地址：具体 UBI 卷名 / kernel 加载地址 / bootm 参数。
-- 第一次进极简系统的 UBI 重建脚本（收集 kernel0 余量 + 其他分区）。
-- 这些按 ZWRT 官方过渡固件流程对齐，不臆造。
+1. **倒计时 5 秒**（`zx_boot_menu`）
+   - 任意键 → 停倒计时，进入菜单（上下键 + 回车 / 直接按数字）
+   - 无按键 → 自动 `Boot system`
+2. **复位键**
+   - gpio0.0，低有效；按住 ≥ 2 秒（`ZX_RESET_HOLD_MS`）→ 直接进入 Web recovery
+   - 进入 Web recovery 前：9 个面板灯全闪 5 秒（每 200ms 亮/灭交替）
+   - 5 秒后：非电源灯恢复原 pinmux 并清方向位（交还 PHY/硬件）；电源灯保持常亮
+3. **Boot system**（`zx_boot_system`）
+   - 读 kernel1 固定偏移 0x3200000 第一页
+   - 校验 ZTE slot 头 `99999999 44444444 55555555 aaaaaaaa` + FIT magic `d00dfeed` @0x1e0
+   - `fdt_totalsize` → 分块读 FIT 到 RAM → `bootm` → ZWRT
+4. **Web recovery**（`zx_mode_web` → `rtk_web_failsafe_start`）
+   - DHCP server：192.168.0.100–192.168.0.199，本机 192.168.0.1
+   - 页面功能：sysupgrade 上传、U-Boot loader 上传、备份、UBI 管理
+
+## 刷写安全
+
+- sysupgrade 必须全校验通过才擦写：`CONTROL` 里 `BOARD=star_sg350h`、kernel slot 头/FIT/CRC/DTB tag、root `hsqs`、容量
+- 写入按擦除块逐块写，kernel/root 补 0xff 对齐
+- 更新 U-Boot 只写 loader（0x200000..0x400000），不碰 kernel1 / UBI

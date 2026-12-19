@@ -68,6 +68,13 @@ int zx279133_idm_ring_prepare(void __iomem *nppt,
 		ALIGN((unsigned long)(cpu + BP_OFF) +
 		      ZX279133_IDM_RX_BUFFER_COUNT * sizeof(u32),
 		      ARCH_DMA_MINALIGN));
+	/* Same for the zeroed RX descriptor rings: a dirty zero line evicted
+	 * later would wipe descriptors the engine has written meanwhile.
+	 */
+	flush_dcache_range((unsigned long)(cpu + RX_OFF),
+		ALIGN((unsigned long)(cpu + RX_OFF) +
+		      ZX279133_IDM_RX_QUEUES * ZX279133_IDM_RX_RING_SIZE *
+		      sizeof(struct zx279133_idm_desc), ARCH_DMA_MINALIGN));
 	wmb();
 
 	control = readl(idm);
@@ -180,9 +187,10 @@ static void idm_return_rx(struct zx279133_idm_ring *ring,
 	ring->bp_prod = (ring->bp_prod + 1) & (ZX279133_IDM_BP_RING_SIZE - 1);
 	ring->rx_cons[queue] = (ring->rx_cons[queue] + 1) &
 			      (ZX279133_IDM_RX_RING_SIZE - 1);
-	WRITE_ONCE(desc->address, 0);
-	flush_dcache_range((unsigned long)desc,
-		ALIGN((unsigned long)desc + sizeof(*desc), ARCH_DMA_MINALIGN));
+	/* Do not write the RX descriptor back: four 32-byte descriptors share
+	 * one 64-byte cache line, and a write-back would overwrite the
+	 * neighbouring descriptors the hardware has already filled.
+	 */
 	wmb();
 	writel(1 | (queue << 12), ring->regs + ZX279133_IDM_RX_RELEASE);
 	writel(1, ring->regs + ZX279133_IDM_BP_REFILL);

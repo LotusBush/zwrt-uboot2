@@ -8,6 +8,7 @@
 enum rtk_led_state {
 	RTK_LEDS_OFF,		/* pins returned to their previous owner */
 	RTK_LEDS_HELD,		/* reset recognised: all on, safe to release */
+	RTK_LEDS_WEB,		/* web recovery entered: all lamps blink 5s */
 	RTK_LEDS_IDLE,		/* waiting for a client: runner along the panel */
 	RTK_LEDS_UPLOAD,	/* receiving into RAM: first lamp flickers */
 	RTK_LEDS_BUSY,		/* writing Flash: progress bar along the panel */
@@ -16,6 +17,8 @@ enum rtk_led_state {
 };
 
 void rtk_board_boot_beat(void);
+void rtk_board_leds_web_flash(void);
+void zx_recovery_led_tick(void);
 void rtk_board_leds(enum rtk_led_state state);
 void rtk_board_leds_busy(size_t done, size_t total);
 void rtk_board_leds_progress(size_t bytes);

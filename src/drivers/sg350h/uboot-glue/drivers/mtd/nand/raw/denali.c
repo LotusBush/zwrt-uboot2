@@ -218,6 +218,11 @@ static void denali_read_buf(struct mtd_info *mtd, uint8_t *buf, int len)
 	u32 addr = DENALI_MAP11_DATA | DENALI_BANK(denali);
 	int i;
 
+	/* This ZTE controller uses INDEX_ADDR: each host_read() latches addr into
+	 * INDEXED_CTRL and returns one valid byte (replicated in the upper bits).
+	 * A 32-bit word read repeats that byte 4x and corrupts data, so byte reads
+	 * are mandatory here despite the wide DATA register.
+	 */
 	for (i = 0; i < len; i++)
 		buf[i] = denali->host_read(denali, addr);
 }
@@ -897,7 +902,6 @@ int denali_dbg_map11_read(struct mtd_info *mtd, int page, void *buf, int len)
 	iowrite32(0, denali->reg + ECC_ENABLE);
 	iowrite32(0, denali->reg + TRANSFER_SPARE_REG);
 	chip->cmdfunc(mtd, NAND_CMD_READ0, 0x00, page);
-	udelay(100);
 	chip->read_buf(mtd, buf, len);
 	return 0;
 }
@@ -948,7 +952,8 @@ static int denali_read_page(struct mtd_info *mtd, struct nand_chip *chip,
 	iowrite32(0, denali->reg + ECC_ENABLE);
 	iowrite32(0, denali->reg + TRANSFER_SPARE_REG);
 	chip->cmdfunc(mtd, NAND_CMD_READ0, 0x00, page);
-	udelay(100);
+	/* cmdfunc() already issues READSTART and waits for R/B# (nand_wait_ready).
+	 * The old fixed udelay(100) here cost ~100us per page (~0.4s per 7.5MB FIT). */
 	chip->read_buf(mtd, tmp, writesize + oobsize);
 	/* same re-arrangement as denali_read_page_raw: strip the ECC bytes
 	 * interleaved [ecc_size data][ecc_bytes ECC] and handle the tail that

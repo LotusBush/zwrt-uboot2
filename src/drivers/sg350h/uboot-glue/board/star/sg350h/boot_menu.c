@@ -5,7 +5,6 @@
  *
  *   0. boot the system
  *   1. web recovery  (HTTP upload)
- *   2. tftp recovery (auto download)
  *   3. command line
  *   4. reboot
  *
@@ -34,6 +33,7 @@ extern void denali_set_dma(struct mtd_info *mtd, bool enable);
 #include <time.h>
 #include "boot_menu.h"
 #include "failsafe/failsafe.h"
+#include "failsafe/led.h"
 #include "failsafe/storage.h"
 
 #define ZX_MENU_TIMEOUT_SEC	5
@@ -42,7 +42,7 @@ extern void denali_set_dma(struct mtd_info *mtd, bool enable);
 #define ZX_SLOT_HEADER		0x1e0
 
 /* ZWRT sg350h layout (zx279133-star-sg350h.dts): kernel1 is fixed. */
-#define SG350H_KERNEL1_OFF	0x02200000
+#define SG350H_KERNEL1_OFF	0x03200000
 #define SG350H_KERNEL1_SIZE	0x02000000
 
 #define KEY_ESC			0x1b
@@ -73,7 +73,6 @@ static inline void zx_put_be32(u8 *p, u32 v)
 static const char *const zx_menu_items[] = {
 	"Boot system",
 	"Web recovery   (HTTP upload)",
-	"TFTP recovery  (auto download)",
 	"Command line   (U-Boot shell)",
 	"Reboot",
 };
@@ -96,7 +95,7 @@ static void zx_menu_draw(int sel, int remain)
 		printf("  Booting system in %d s  (press any key to stop)\n",
 		       remain);
 	else
-		printf("  UP/DOWN to move, ENTER to select (or press 0-4)\n");
+		printf("  UP/DOWN to move, ENTER to select (or press 0-3)\n");
 }
 
 /*
@@ -165,6 +164,44 @@ static int zx_nand_read(struct mtd_info *mtd, u64 off, void *buf, size_t len)
  * Probe a few fixed offsets.  Each probe reads one full page so it uses the
  * aligned buffer directly (the sub-page path bounces through chip buffers).
  */
+/*
+ * Scan every erase block for a ZTE slot FIT header.  When both the fixed
+ * kernel1 slot and the reclaimed slot are empty, locate where a valid
+ * 99999999.. + FIT actually lives on this particular chip.
+ */
+static void zx_scan_fit_slots(struct mtd_info *mtd, unsigned char *page)
+{
+	static const u8 slot_magic[16] = {
+		0x99, 0x99, 0x99, 0x99, 0x44, 0x44, 0x44, 0x44,
+		0x55, 0x55, 0x55, 0x55, 0xaa, 0xaa, 0xaa, 0xaa,
+	};
+	u64 off;
+	int found = 0, scanned = 0;
+
+	puts("  [BOOT] scanning flash for ZTE FIT slots...");
+	for (off = 0; off < mtd->size; off += mtd->erasesize) {
+		size_t rl = 0;
+		int r;
+
+		memset(page, 0, mtd->writesize);
+		r = mtd_read(mtd, off, mtd->writesize, &rl, page);
+		scanned++;
+		if (!(scanned % 256))
+			putc('.');
+		if (r == -EUCLEAN && rl == mtd->writesize)
+			r = 0;
+		if (r || rl != mtd->writesize)
+			continue;
+		if (!memcmp(page, slot_magic, sizeof(slot_magic))) {
+			printf("\n  [BOOT] FIT slot @ 0x%llx fit@0x1e0=%02x%02x%02x%02x\n",
+			       (unsigned long long)off,
+			       page[0x1e0], page[0x1e1], page[0x1e2], page[0x1e3]);
+			found++;
+		}
+	}
+	printf("\n  [BOOT] scan done: %d slot(s) in %d blocks\n", found, scanned);
+}
+
 static void zx_probe_slots(struct mtd_info *mtd, unsigned char *page)
 {
 	static const u32 offs[] = {
@@ -282,6 +319,7 @@ static int zx_boot_system(void)
 			       c->ecc.mode);
 		}
 		zx_probe_slots(mtd, buf);
+		zx_scan_fit_slots(mtd, buf);
 		return -EINVAL;
 	}
 	total = fdt_totalsize(buf + ZX_SLOT_HEADER);
@@ -492,21 +530,10 @@ static void zx_mode_web(void)
 
 	printf("\n  [WEB] Web recovery mode\n");
 	printf("  [WEB] Connect a LAN port, then open the management page\n");
+	rtk_board_leds_web_flash();	/* blink 5s, then off, before HTTP/UBI starts */
 	ret = rtk_web_failsafe_start();
 	if (ret)
 		printf("  [WEB] HTTP service failed (%d)\n", ret);
-}
-
-static void zx_mode_tftp(void)
-{
-	const char *script = env_get("tftpflash");
-
-	printf("\n  [TFTP] Auto recovery\n");
-	if (script && *script) {
-		run_command(script, 0);
-	} else {
-		printf("  [TFTP] no 'tftpflash' script; set one or use the command line\n");
-	}
 }
 
 static bool zx_exit_to_cli;
@@ -521,15 +548,12 @@ static void zx_mode_run(int sel)
 		zx_mode_web();
 		break;
 	case 2:
-		zx_mode_tftp();
-		break;
-	case 3:
 		printf("\n  [CMD] Command line\n");
 		/* Keep autoboot from taking the failure path (bootcmd empty). */
 		env_set("bootcmd", "true");
 		zx_exit_to_cli = true;
 		break;
-	case 4:
+	case 3:
 		printf("\n  [BOOT] Rebooting...\n");
 		do_reset(NULL, 0, 0, NULL);
 		break;
