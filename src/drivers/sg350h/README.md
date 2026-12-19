@@ -30,6 +30,6 @@
 - `gpio0/gpio1/gpio2`（patch 120）；pinctrl（patch 110）
 - RESET 键 = gpio0.0，低有效（DTS gpio-keys）
 
-## 软件层参考（提示词：an758x / rtl9617c 标准第三方 u-boot）
-- rtl9617c-uboot：`net/lwip/{httpd.c,httpd-dhcp.c,dhcp.c,tftp.c,dns.c,wget.c}` —— lwIP + raw httpd 的 web 界面
-- an758x uboot：`board/airoha/an7581/*`（env/rfb）、`drivers/net/airoha_eth.c`
+## 来源与参考
+- HTTP 框架与 Web 界面取自 https://github.com/lyq1996/rtl9617c-uboot ：`net/lwip/{httpd.c,httpd-dhcp.c,dhcp.c,tftp.c,dns.c,wget.c}` 及 failsafe 恢复页框架 / `page.html`，按 SG350H 适配改写。
+- 其他标准第三方 u-boot 参考：an758x uboot（`board/airoha/an7581/*`、`drivers/net/airoha_eth.c`）。

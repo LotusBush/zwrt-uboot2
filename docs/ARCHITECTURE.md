@@ -5,6 +5,14 @@
 原厂 U-Boot（mtd1 boot）加密封闭、不可改；本项目的 **zwrt-uboot2** 是设备上的第二个 U-Boot：
 裸机 U-Boot 2026.07 框架 + ZWRT 驱动源码移植，负责引导 ZWRT 与 Web 恢复/刷机。
 
+## 来源与致谢
+
+- **HTTP 框架与 Web 界面取自 https://github.com/lyq1996/rtl9617c-uboot**：
+  lwIP httpd / httpd-dhcp、Web failsafe（恢复页）框架、`page.html` 以及 session/recovery/storage 等 Web 恢复刷机结构均基于该项目，
+  本项目按 SG350H 的 SoC 驱动、分区布局与刷机语义做了适配与改写。
+- SG350H 硬件驱动（pl011 串口、GPIO/pinctrl、Denali NAND、MDIO、NPPT 网络）按 ZWRT 内核驱动源码（patches-7.3）移植。
+- 启动菜单、sysupgrade 校验/写入、UBI、布局等为本项目自写。
+
 ## 底座与移植
 
 - 上游 U-Boot 2026.07；`src/drivers/sg350h/uboot-glue/` 是要叠加的文件（板级、驱动、配置）。

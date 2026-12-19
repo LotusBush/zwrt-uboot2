@@ -13,6 +13,10 @@
 - 网络：lan2/lan3/lan4 内部 GE（NPPT）、lwIP httpd/DHCP/TFTP
 - 提供两种镜像：内存版（RAM 运行）、写入版（loader slot）
 
+## 来源与致谢
+
+- HTTP 框架与 Web 界面取自 https://github.com/lyq1996/rtl9617c-uboot （lwIP httpd / httpd-dhcp、failsafe 恢复页框架、`page.html`），按 SG350H 适配改写。
+
 已知限制：
 
 - 仅支持 SG350H（ZX279133）
