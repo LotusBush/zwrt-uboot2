@@ -47,3 +47,14 @@
 - 写 loader 仅 mt3 前 2 MiB（0x200000..0x400000），UBI（0x400000 起）不碰。
 - 面板灯：9 个（power/pon/los/4×LAN/usb1/usb2），跨 4 个 GPIO bank；
   复位进 Web 时全闪 5 秒，闪完恢复原 pinmux 并只清方向位（交还硬件）。
+
+## 设计沿革（为什么不是"精简 Linux 当 U-Boot"）
+
+最初设想（原架构图）：`zx-uboot = 软件层（删 luci、ttl 菜单、tftp/web/dhcp 等 u-boot 必备软件） + 底层系统（ZWRT Linux 极致精简）`。
+实际开发验证：**这套套用不了**——每个设备的分区架构不一样、web 逻辑也不一样，Linux 精简路线把一套
+板级/分区/Web 实现硬塞进另一个设备不可行。
+
+定稿改为：**U-Boot 2026.07 裸机框架 + 按 ZWRT 内核驱动源码逐模块移植**（串口/GPIO/pinctrl/NAND/MDIO/NPPT 网络/PSCI），
+软件层自己写（boot_menu / failsafe web / sysupgrade / recovery / layout / led）。
+每台设备都需要"底层到应用量身定制"：后续 G7615 等设备要全部重新适配（分区、Web 流程、驱动参数各写各的），
+不能直接复用 SG350H 的板级文件。
