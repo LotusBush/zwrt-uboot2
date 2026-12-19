@@ -16,17 +16,17 @@
 
 ## 步骤
 
-### 1. 下载工具到设备
+### 1. 把工具传到设备
 
-从 Release 下载静态二进制 `zx27913x-uboot-tools`（单文件，无依赖，aarch64 musl）：
+原厂固件设备通常没有外网，先在电脑上从 Release / Gitea 下载静态二进制 `zx27913x-uboot-tools`
+（单文件，无依赖，aarch64 musl），再用 **U 盘**或 **TFTP** 传进设备：
+
+- **U 盘**：文件拷到 U 盘 → 插到设备 → 挂载后拷到 `/tmp`（如 `cp /mnt/usb/zx27913x-uboot-tools /tmp/zx`，挂载点以实际为准）；
+- **TFTP**：电脑开 TFTP 服务（目录放该文件），设备上拉取（示例：`tftp -g -r zx27913x-uboot-tools -l /tmp/zx <电脑IP>`；设备若无 tftp 客户端则用 U 盘）。
 
 ```sh
-# 从 GitHub（也可从 Gitea jieme/zx27913x-uboot2-tools/releases 下载）
-wget -O /tmp/zx https://github.com/LotusBush/zx27913x-uboot2-tools/releases/download/v1.0.0/zx27913x-uboot-tools
 chmod +x /tmp/zx
 ```
-
-（若设备无 wget/curl，可在电脑下载后 `scp` 或 U 盘/HTTP 传到 `/tmp`。）
 
 ### 2. 自动识别 + 启动 Web
 

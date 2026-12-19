@@ -97,9 +97,11 @@ bootm 0x93000000
 不用 TTL、不拆机：在**原厂固件 Linux** 下运行配套工具 [zx27913x-uboot2-tools](https://github.com/LotusBush/zx27913x-uboot2-tools)，
 自动识别机型 → Web 备份 → 写入本仓库的 `sg350h_loader_slot.bin` 到物理 0x200000（原厂 kernel0 前 2 MiB）。
 
+1. 电脑从 [zx27913x-uboot2-tools Release](https://github.com/LotusBush/zx27913x-uboot2-tools/releases/tag/v1.0.0)
+   下载 `zx27913x-uboot-tools`（原厂设备通常无外网，用 **U 盘**或 **TFTP** 传到设备 `/tmp/zx`）；
+2. 原厂 Linux（root）执行：
+
 ```sh
-# 原厂 Linux（root）
-wget -O /tmp/zx https://github.com/LotusBush/zx27913x-uboot2-tools/releases/download/v1.0.0/zx27913x-uboot-tools
 chmod +x /tmp/zx && /tmp/zx          # 自动识别 SG350H + 打开 http://<设备IP>:3333/
 ```
 
