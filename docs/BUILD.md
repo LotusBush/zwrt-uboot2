@@ -46,7 +46,15 @@ ZTE slot（0x1e0 字节厂商头 + FIT）封装：
    - configurations default = conf@00080002
 2. `python3 <ZWRT>/target/linux/zte/mkfw/zte-onu-mkfw.py loader.fit sg350h_loader_slot.bin -v V1.0.0 -p "SG350H micro U-Boot"`
 
-## 5. 校验（发布前必做）
+## 5. ZWRT 固件（必须自编译）
+
+**官方 ZWRT 固件不兼容**：其 DTS `ubiconcat0` 从 `0x200000` 起 32 MiB，会把 loader 区当 UBI 擦写，覆盖 zwrt-uboot2。
+需按 `docs/BOOT-CHAIN.md` 的「ZWRT 固件兼容性」改 `zx279133-star-sg350h.dts`（新增 loader@0x200000 2 MiB read-only、
+ubiconcat0@0x400000 0x1e00000、ubi concat 0xd100000、spi 同步），然后在 ZWRT-mainline 按官方流程编译
+（`./scripts/feeds update -a && ./scripts/feeds install -a && make defconfig && make download -j16 && make -j50`），
+产出 `zwrt-sg350h-sysupgrade.bin`。
+
+## 6. 校验（发布前必做）
 
 - 编译 EXIT=0，且新代码在 `build_dir/.../linux-...` / `u-boot.bin` 中可见
 - `sg350h_micro_ram.uImage` 的 sha256 与上一版不同

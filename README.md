@@ -16,6 +16,24 @@
 | NAND | 256 MiB（TSOP48 并行，Denali，4-bit/512B ECC 自动匹配） |
 | 网口 | lan2/lan3/lan4 内部 GE（NPPT 数据通路）；lan1 外挂 2.5G PHY 不参与 |
 
+## ⚠️ 固件兼容性（必读）
+
+**ZWRT 官方编译版固件不兼容：刷入后会把我们的 U-Boot（loader）覆盖掉，必须使用修改 DTS 后自编译的 ZWRT 固件。**
+
+- 官方 ZWRT 的设备树把 `0x00200000` 起 32 MiB 整个划给 `ubiconcat0`（`linux,ubi`），
+  而我们的 loader 就在 `0x00200000..0x00400000`。刷官方固件后第一次启动，内核 UBI 会把该区当 UBI PEB 擦写，zwrt-uboot2 丢失。
+- **必须自编译（zwrt-mainline）并修改内核 DTS** `target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-star-sg350h.dts`
+  （parallel 与 spi 两套分区都要改）：
+
+| 改动 | 内容 |
+|---|---|
+| 新增 `loader` 分区 | `partition@200000 { label = "loader"; reg = <0x00200000 0x00200000>; read-only; };` |
+| `ubiconcat0` 前移 | `partition@400000`，`reg = <0x00400000 0x01e00000>`（30 MiB） |
+| `ubi` concat 分区缩小 | `<0x00000000 0x0d100000>`（原 `0x0d300000`；parallel 与 spi 的 `linux,ubi` 共两处） |
+| `spi_ubiconcat0` | 同步改为 `partition@400000` |
+
+改完自编译产出的 `zwrt-sg350h-sysupgrade.bin` 才能经 Web recovery 上传。
+
 ## 功能
 
 - **TTL 启动菜单**（5 秒倒计时）：`0 Boot system` / `1 Web recovery` / `2 Command line` / `3 Reboot`

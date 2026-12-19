@@ -24,7 +24,7 @@
 - reg: `denali_reg` 0x01000000 size 0x80000；`nand_data` 0x01080000 size 0x80000
 - 时钟: nand_wclk 25MHz、nand_xclk 100MHz、nand_ecc_clk 100MHz
 - 单 bank PIO（`DENALI_CAP_NO_DMA`），ECC 自动匹配 bootloader 4-bit/512B（`denali_zte_adapt_ecc`）
-- 分区（DTS fixed-partitions）：boot@0 2M(ro)、ubiconcat0@0x200000 32M、kernel1@0x2200000 32M、others@0x4200000 6M …
+- 分区（DTS fixed-partitions）：boot@0 2M(ro)、loader@0x200000 2M(read-only，zwrt-uboot2)、ubiconcat0@0x400000 30M、kernel1 …（ZWRT 内核 DTS 必须同步该布局，官方版会覆写 loader）
 
 ## GPIO / pinctrl
 - `gpio0/gpio1/gpio2`（patch 120）；pinctrl（patch 110）

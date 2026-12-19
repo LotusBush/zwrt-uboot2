@@ -49,6 +49,19 @@
    - DHCP server：192.168.0.100–192.168.0.199，本机 192.168.0.1
    - 页面功能：sysupgrade 上传、U-Boot loader 上传、备份、UBI 管理
 
+## ⚠️ ZWRT 固件兼容性
+
+**ZWRT 官方编译版不兼容，刷入后会覆写我们的 U-Boot（loader）。**
+官方 DTS 把 `0x200000` 起 32 MiB 视为 `ubiconcat0`（UBI），启动后内核 UBI 会擦写 `0x200000..0x400000` 的 loader。
+必须使用改过 DTS 的自编译固件：
+
+- 新增 `partition@200000 { label = "loader"; reg = <0x00200000 0x00200000>; read-only; };`
+- `ubiconcat0` 改 `partition@400000`、`reg = <0x00400000 0x01e00000>`（30 MiB）
+- `ubi` 的 `linux,ubi` reg 由 `<0x00000000 0x0d300000>` 改为 `<0x00000000 0x0d100000>`（parallel + spi 两处）
+- `spi_ubiconcat0` 同样改 `@400000`
+
+（DTS 路径：`target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-star-sg350h.dts`）
+
 ## 刷写安全
 
 - sysupgrade 必须全校验通过才擦写：`CONTROL` 里 `BOARD=star_sg350h`、kernel slot 头/FIT/CRC/DTB tag、root `hsqs`、容量

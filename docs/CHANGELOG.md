@@ -19,6 +19,8 @@
 
 已知限制：
 
+- **ZWRT 官方编译版固件不兼容**：其 DTS 把 `0x200000` 起 32 MiB 划给 `ubiconcat0`（UBI），刷入后启动会覆写 loader 区（我们的 U-Boot）；必须使用修改 DTS 后自编译的 ZWRT 固件（详见 README / docs/BOOT-CHAIN.md）
+
 - 仅支持 SG350H（ZX279133）
 - lan1 外挂 2.5G PHY 不在 U-Boot 中使用（其 LED 亦不参与）
 - NAND indexed PIO 逐字节读，FIT 读回约 6-7 秒
