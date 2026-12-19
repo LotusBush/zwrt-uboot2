@@ -14,6 +14,9 @@
 - Reboot/reset：U-Boot 自身运行在 EL3 无法用 PSCI sysreset，改为直接走 WDT0 硬件复位（使能 WDT0 时钟、topcrm_wdt bit4 复位输出、watchdog 计数）
 - Web「启动系统」：补上 `rtk_boot` 命令（调用 kernel1 FIT 引导），修复点击后报 `starting the system failed`
 - 提供两种镜像：内存版（RAM 运行）、写入版（loader slot）
+- 闪存管理「整片恢复」：只跳过前 2 MiB（mtd1 boot 原厂 U-Boot），其余 254 MiB 按真实物理偏移写回
+  （修复旧版跳过 6 MiB 导致 0x200000 处旧 loader 残留、恢复后仍是旧 U-Boot 的问题）
+- 新增免拆机刷入流程：原厂固件下使用配套工具 `zx27913x-uboot2-tools` v1.0.0（Web 备份 + 写入 `sg350h_loader_slot.bin`），见 docs/FIRST-FLASH.md
 
 ## 来源与致谢
 

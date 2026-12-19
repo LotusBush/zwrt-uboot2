@@ -92,6 +92,26 @@ bootm 0x93000000
 按住复位 2 秒进 Web recovery → 打开 `http://192.168.0.1/` → 更新 U-Boot → 上传 `sg350h_loader_slot.bin`。
 写入后回读校验。
 
+## 免拆机刷入（原厂固件 → zwrt-uboot2）
+
+不用 TTL、不拆机：在**原厂固件 Linux** 下运行配套工具 [zx27913x-uboot2-tools](https://github.com/LotusBush/zx27913x-uboot2-tools)，
+自动识别机型 → Web 备份 → 写入本仓库的 `sg350h_loader_slot.bin` 到物理 0x200000（原厂 kernel0 前 2 MiB）。
+
+```sh
+# 原厂 Linux（root）
+wget -O /tmp/zx https://github.com/LotusBush/zx27913x-uboot2-tools/releases/download/v1.0.0/zx27913x-uboot-tools
+chmod +x /tmp/zx && /tmp/zx          # 自动识别 SG350H + 打开 http://<设备IP>:3333/
+```
+
+浏览器打开 `http://<设备IP>:3333/`：
+1. **① 备份**：逐分区下载保存（建议全部）→ 下一步；
+2. **② 刷入 U-Boot**：上传 `sg350h_loader_slot.bin` → 输入 `FLASH` → 开始刷写；
+   工具会校验 ZTE slot+FIT、读取并按需原地改写 `BootImageNum=0`（无需上传 mt7）、按 128 KiB 块擦写并逐块读回；
+3. 重启：由原厂 U-Boot 加载 0x200000 的 zwrt-uboot2 → 菜单 / Web recovery。
+
+详细图文步骤、回滚方式见 [docs/FIRST-FLASH.md](docs/FIRST-FLASH.md)。
+工具仓库：<https://github.com/LotusBush/zx27913x-uboot2-tools>（GitHub / Gitea `jieme/zx27913x-uboot2-tools`，v1.0.0）。
+
 ## 构建
 
 见 [docs/BUILD.md](docs/BUILD.md)。
