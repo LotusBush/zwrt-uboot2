@@ -433,28 +433,26 @@ static int firmware_begin(const u8 *data, size_t len)
 	return ubi_begin(w.staging, data, len);
 }
 
-/* Full-backup restore preserves mtd1 boot (2M) + mtd2 parameter tags (4M). */
-#define RTK_RESTORE_SKIP	0x600000U
+/*
+ * Full-backup restore preserves ONLY mtd1 boot (0..2 MiB, the OEM U-Boot) -
+ * it must never be rewritten.  All other regions are written back verbatim
+ * from the 256 MiB image, including kernel0 at 0x200000 (which on a
+ * ZWRT/self-built layout is where our loader sits) and parameter tags at
+ * 0x4800000 (NOT at 0x200000: /proc/mtd order is not physical order).
+ */
+#define RTK_RESTORE_SKIP	0x200000U
 
 static int nand_chunk(const u8 *data, size_t at, size_t len,
 		      const struct storage_job *ctx)
 {
 	int ret;
 
-	/*
-	 * Factory restore from a full 256 MiB backup.  The first 6 MiB are
-	 * mtd1 (boot / OEM U-Boot, encrypted, must never be rewritten) and
-	 * mtd2 (parameter tags) - both are preserved untouched.  Drop those
-	 * 6 MiB from the incoming image and write the remaining 250 MiB back
-	 * at the identical flash offset, starting at mtd3 (0x600000) and
-	 * ending exactly at the 256 MiB boundary.
-	 */
 	if (at < RTK_RESTORE_SKIP) {
 		size_t skip = RTK_RESTORE_SKIP - at;
 
 		if (skip > len)
 			skip = len;
-		printf("Full restore: skipping %zu bytes of preserved mtd1+mtd2\n",
+		printf("Full restore: skipping %zu bytes of preserved mtd1 boot\n",
 		       skip);
 		data += skip;
 		at += skip;

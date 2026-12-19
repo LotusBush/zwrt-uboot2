@@ -293,7 +293,7 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 </div>
 <div class="settings-section">
 <h3 class="settings-heading">整片恢复</h3>
-<p class="settings-help">从偏移 0x600000 恢复全量备份：跳过前 6 MiB（mtd1 boot 原厂 U-Boot + mtd2 参数标签，保留不动），其余按原偏移写回。文件大小必须与 Flash 容量一致（256 MiB）。</p>
+<p class="settings-help">恢复全量备份：只跳过前 2 MiB（mtd1 boot 原厂 U-Boot，保留不动），其余 254 MiB 按原物理偏移写回（含 0x200000 的 kernel0、0x4200000 的 others、0x4800000 的 parameter tags 等）。文件大小必须与 Flash 容量一致（256 MiB）。</p>
 <label class="file"><input id="allFlashFile" type="file"><b>选择文件</b><span>未选择文件</span></label>
 </div>
 </div>
