@@ -15,7 +15,7 @@
 
 ## 来源与致谢
 
-- HTTP 框架与 Web 界面取自 https://github.com/lyq1996/rtl9617c-uboot （lwIP httpd / httpd-dhcp、failsafe 恢复页框架、`page.html`），按 SG350H 适配改写。
+- HTTP 框架与 Web 界面取自 [lyq1996/rtl9617c-uboot](https://github.com/lyq1996/rtl9617c-uboot)（lwIP httpd / httpd-dhcp、failsafe 恢复页框架、`page.html`），按 SG350H 适配改写。
 
 已知限制：
 

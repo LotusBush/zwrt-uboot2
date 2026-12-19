@@ -15,6 +15,7 @@
 ## 来源与致谢
 
 - 底座：U-Boot 2026.07。
-- **HTTP 框架与 Web 界面**（lwIP httpd / httpd-dhcp、failsafe 服务的整体框架与 `page.html`、session/recovery/storage 等 Web 恢复刷机结构）**取自 https://github.com/lyq1996/rtl9617c-uboot**，
+- HTTP 框架与 Web 界面（lwIP httpd / httpd-dhcp、failsafe 服务的整体框架与 `page.html`、session/recovery/storage 等 Web 恢复刷机结构）
+  取自 [lyq1996/rtl9617c-uboot](https://github.com/lyq1996/rtl9617c-uboot)，
   在其基础上按 SG350H 的 SoC、分区布局与刷机流程做了适配与改写。
 - SG350H 驱动部分按 ZWRT 内核驱动源码（patches-7.3）移植；分区/刷机/sysupgrade 逻辑为本项目自写。

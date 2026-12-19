@@ -14,7 +14,7 @@
 
 ## 来源与致谢
 
-- **HTTP 框架与 Web 界面取自 https://github.com/lyq1996/rtl9617c-uboot**（lwIP httpd/httpd-dhcp、failsafe 恢复页与 session/recovery/storage 框架、page.html），
+- HTTP 框架与 Web 界面取自 [lyq1996/rtl9617c-uboot](https://github.com/lyq1996/rtl9617c-uboot)（lwIP httpd/httpd-dhcp、failsafe 恢复页与 session/recovery/storage 框架、page.html），
   按 SG350H 的 SoC、分区与刷机流程适配改写。
 - NAND/网口/串口/GPIO 驱动按 ZWRT 内核驱动源码（patches-7.3）移植。
 - U-Boot 2026.07 上游。

@@ -31,5 +31,5 @@
 - RESET 键 = gpio0.0，低有效（DTS gpio-keys）
 
 ## 来源与参考
-- HTTP 框架与 Web 界面取自 https://github.com/lyq1996/rtl9617c-uboot ：`net/lwip/{httpd.c,httpd-dhcp.c,dhcp.c,tftp.c,dns.c,wget.c}` 及 failsafe 恢复页框架 / `page.html`，按 SG350H 适配改写。
+- HTTP 框架与 Web 界面取自 [lyq1996/rtl9617c-uboot](https://github.com/lyq1996/rtl9617c-uboot)：`net/lwip/{httpd.c,httpd-dhcp.c,dhcp.c,tftp.c,dns.c,wget.c}` 及 failsafe 恢复页框架 / `page.html`，按 SG350H 适配改写。
 - 其他标准第三方 u-boot 参考：an758x uboot（`board/airoha/an7581/*`、`drivers/net/airoha_eth.c`）。

@@ -7,7 +7,7 @@
 
 ## 来源与致谢
 
-- **HTTP 框架与 Web 界面取自 https://github.com/lyq1996/rtl9617c-uboot**：
+- HTTP 框架与 Web 界面取自 [lyq1996/rtl9617c-uboot](https://github.com/lyq1996/rtl9617c-uboot)：
   lwIP httpd / httpd-dhcp、Web failsafe（恢复页）框架、`page.html` 以及 session/recovery/storage 等 Web 恢复刷机结构均基于该项目，
   本项目按 SG350H 的 SoC 驱动、分区布局与刷机语义做了适配与改写。
 - SG350H 硬件驱动（pl011 串口、GPIO/pinctrl、Denali NAND、MDIO、NPPT 网络）按 ZWRT 内核驱动源码（patches-7.3）移植。
