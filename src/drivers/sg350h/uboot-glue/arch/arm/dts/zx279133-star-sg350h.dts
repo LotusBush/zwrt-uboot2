@@ -9,6 +9,10 @@
 	#address-cells = <2>;
 	#size-cells = <2>;
 
+	zx-sysreset {
+		compatible = "zte,zx279133-sysreset";
+	};
+
 	psci {
 		compatible = "arm,psci-0.2";
 		method = "smc";

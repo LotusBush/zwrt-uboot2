@@ -107,9 +107,9 @@ __secure s32 psci_cpu_off(void)
 
 __secure void psci_system_reset(void)
 {
-	writel(ZX_WDT_KEY, (void *)ZX_WDT_BASE + ZX_WDT_LOCK);
-	writel(ZX_WDT_CONFIG_VALUE, (void *)ZX_WDT_BASE + ZX_WDT_CONFIG);
-	writel(ZX_WDT_KEY | ZX_WDT_1S, (void *)ZX_WDT_BASE + ZX_WDT_LOAD);
+	extern void zx279133_soc_reset(void);
+
+	zx279133_soc_reset();
 	while (1)
 		asm volatile("wfi");
 }

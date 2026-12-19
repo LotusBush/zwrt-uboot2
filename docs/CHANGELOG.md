@@ -11,6 +11,7 @@
 - U-Boot 自身更新：只写 loader 分区（mt3 前 2 MiB）
 - 复位键 2 秒进入 Web recovery；9 个面板灯闪 5 秒提示，闪完交还硬件
 - 网络：lan2/lan3/lan4 内部 GE（NPPT）、lwIP httpd/DHCP/TFTP
+- Reboot/reset：U-Boot 自身运行在 EL3 无法用 PSCI sysreset，改为直接走 WDT0 硬件复位（使能 WDT0 时钟、topcrm_wdt bit4 复位输出、watchdog 计数）
 - 提供两种镜像：内存版（RAM 运行）、写入版（loader slot）
 
 ## 来源与致谢
