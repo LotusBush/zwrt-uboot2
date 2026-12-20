@@ -341,14 +341,17 @@ int zx279132_lan_global_route(void __iomem *nppt, void __iomem *pps,
 	ret = smmu_transfer(pps, GLOBAL_ERAM_BASE, NULL, data);
 	if (ret)
 		return ret;
-	/* Match G7615 reference multi_active_wan_port(): has_pon_port=true
-	 * and no Ethernet WAN configured selects PON port 6. PON WAN uses the
-	 * default pon_sdt_wan_port (0) and down_port=0, not no-WAN flood 0x3f.
+	/* U-Boot intentionally exposes only lan2/lan3/lan4; it has no PON
+	 * netdev and cannot use the reference's default PON WAN service. Match
+	 * the reference no-WAN global routing branch so CPU broadcasts flood to
+	 * the UNI GE ports: sdt_wan=down_port=0x3f, LAN-UP disabled. The PON
+	 * physical table setup remains present for the SoC's shared PPU topology.
 	 */
-	data[0] &= ~(GENMASK(29, 20) | GENMASK(13, 8));
+	data[0] = (data[0] & ~(GENMASK(29, 20) | GENMASK(13, 8))) |
+		  (0x3fU << 8);
 	data[1] &= ~GENMASK(5, 0);
 	data[3] &= ~(BIT(18) | BIT(28));
-	clrsetbits_le32(nppt + 0x8000, GENMASK(11, 6) | BIT(27), 0);
+	clrsetbits_le32(nppt + 0x8000, GENMASK(11, 6) | BIT(27), 0x3fU << 6);
 	/* ZX279132 has no GLB OAM bits [19:14] in NPPT_GLB 0x10. */
 	clrbits_le32(nppt + 0x10, 0x10f);
 	ret = zx279132_uopc_apply_no_wan(nppt, state);
