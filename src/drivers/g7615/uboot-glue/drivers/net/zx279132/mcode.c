@@ -558,6 +558,41 @@ int zx279132_ppu_read_block(void __iomem *pps, u32 pc, u64 inst[4])
 	return ret;
 }
 
+/*
+ * ZWRT 406 patch zx279133_ppu_sqm_ext_prepare: for the unified mcode
+ * (crc 0xef1d7647), install the SQM D-07 hook at PC 10800..10807.  This
+ * hook selects the egress queue/port from SPR[28]/SPR[29]; without it
+ * CPU-injected broadcast frames take the wrong egress path and never
+ * reach the wire.  Mirrors ZWRT exactly (unconditional for this mcode).
+ */
+#define ZX279132_PPU_SQM_D07_PC		10800U
+#define ZX279132_PPU_PC2334_ORIG	0x050640e680008524ULL
+#define ZX279132_PPU_PC806_ORIG		0x029062e7c0036020ULL
+
+static int ppu_sqm_ext_prepare(void __iomem *pps, const u8 *image)
+{
+	static const u64 sqm_ext_prog[8] = {
+		0x050640e680008524ULL, /* 10800: D-07 copy SPR[25][4:0] <- SPR[28][30:26] */
+		0x029048e7c0040000ULL, /* 10801: cbr SPR[28][31]==0 -> PC 2336 */
+		0x05064aee80000525ULL, /* 10802: copy SPR[25][10:5] <- SPR[29][31:26] */
+		0x0000000000000000ULL, /* 10803: NOP (RAW guard) */
+		0x050656e7c0000520ULL, /* 10804: copy SPR[25][11] <- SPR[28][31] */
+		0x0108151b04908520ULL, /* 10805: branch -> PC 2337 */
+		0x0000000000000000ULL, /* 10806: pad */
+		0x0000000000000000ULL, /* 10807: pad */
+	};
+
+	/* ZWRT gate: PC2334 and PC806 must be the expected ORIG instructions. */
+	if (get_unaligned_be64(image + MCODE_HEADER + 2334 * 8) !=
+	    ZX279132_PPU_PC2334_ORIG)
+		return 0;
+	if (get_unaligned_be64(image + MCODE_HEADER + 806 * 8) !=
+	    ZX279132_PPU_PC806_ORIG)
+		return 0;
+
+	return ppu_write_verified(pps, ZX279132_PPU_SQM_D07_PC, sqm_ext_prog);
+}
+
 /* Caller owns the verified image and has blocked packet admission. */
 int zx279132_ppu_load_native(void __iomem *nppt, void __iomem *pps,
 			     const u8 *image, size_t size)
@@ -619,6 +654,9 @@ int zx279132_ppu_load_native(void __iomem *nppt, void __iomem *pps,
 		}
 	}
 	ret = ppu_multi_port_patch(pps, img);
+	if (ret)
+		goto restore;
+	ret = ppu_sqm_ext_prepare(pps, img);
 	if (ret)
 		goto restore;
 	ret = ppu_walk_tags(nppt, pps, img, size, true);
