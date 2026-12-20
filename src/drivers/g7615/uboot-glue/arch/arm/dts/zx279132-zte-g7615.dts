@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * ZTE ZXHN G7615 (ZX279132) — zwrt-uboot2 U-Boot device tree.
+ *
+ * Flash layout (our plan, mirrors SG350H's loader + concat-UBI scheme;
+ * G7615's stock U-Boot control is the plaintext env block at 0x280000):
+ *   0x00000000 3M   u-boot        stock U-Boot (RO; only 0x280000 env writable)
+ *   0x00300000 2M   others        status text (RO)
+ *   0x00500000 2M   parameter tags
+ *   0x00700000 2M   wlan          CT calibration @0x8c0208
+ *   0x00900000 8M   usercfg
+ *   0x01100000 6M   preplugin
+ *   0x01700000 2M   loader        zwrt-uboot2 (kernel1 front 2 MiB)
+ *   0x01900000 46M  ubiconcat0    UBI segment 0
+ *   0x04700000 48M  kernel2       ZWRT FIT (64-bit, conf@132SG)
+ *   0x07700000 136M ubiconcat1    UBI segment 1
+ *   0x0ff00000 1M   bbt_reserved
+ */
+/dts-v1/;
+
+#include <configs/g7615-nppt.h>
+
+/ {
+	model = "ZTE ZXHN G7615 (ZX279132)";
+	compatible = "zte,g7615", "zte,zx279132";
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	zx-sysreset {
+		compatible = "zte,zx279132-sysreset";
+	};
+
+	psci {
+		compatible = "arm,psci-0.2";
+		method = "smc";
+	};
+
+	aliases {
+		serial0 = &uart0;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0 0x80000000 0 0x20000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		ipsec_reserved: buffer@8f800000 {
+			reg = <0 G7615_IPSEC_BASE 0 G7615_IPSEC_SIZE>;
+			no-map;
+		};
+
+		seddr_reserved: buffer@91000000 {
+			reg = <0 G7615_SEDDR_BASE 0 G7615_SEDDR_SIZE>;
+			no-map;
+		};
+
+		woe_reserved: buffer@93000000 {
+			reg = <0 G7615_WOE_BASE 0 G7615_WOE_SIZE>;
+			no-map;
+		};
+
+		bmu_reserved: buffer@95000000 {
+			reg = <0 G7615_BMU_BASE 0 G7615_BMU_SIZE>;
+			no-map;
+		};
+
+		hash_reserved: buffer@96400000 {
+			reg = <0 G7615_HASH_BASE 0 G7615_HASH_SIZE>;
+			no-map;
+		};
+
+		idm_reserved: buffer@97400000 {
+			reg = <0 G7615_IDM_BASE 0 G7615_IDM_SIZE>;
+			no-map;
+		};
+
+		secmon_reserved: buffer@9ef80000 {
+			reg = <0 G7615_SECMON_BASE 0 G7615_SECMON_SIZE>;
+			no-map;
+		};
+	};
+
+	gpio0: gpio@10d10000 {
+		compatible = "zte,zx279132-gpio";
+		reg = <0 0x10d10000 0 0x40>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <16>;
+		bootph-all;
+	};
+
+	gpio1: gpio@10d10040 {
+		compatible = "zte,zx279132-gpio";
+		reg = <0 0x10d10040 0 0x40>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <16>;
+		bootph-all;
+	};
+
+	gpio2: gpio@10d10080 {
+		compatible = "zte,zx279132-gpio";
+		reg = <0 0x10d10080 0 0x40>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <16>;
+		bootph-all;
+	};
+
+	gpio3: gpio@10d100c0 {
+		compatible = "zte,zx279132-gpio";
+		reg = <0 0x10d100c0 0 0x40>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <16>;
+		bootph-all;
+	};
+
+	gpio4: gpio@10d10100 {
+		compatible = "zte,zx279132-gpio";
+		reg = <0 0x10d10100 0 0x40>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <8>;
+		bootph-all;
+	};
+
+	uart0: serial@10d0d000 {
+		compatible = "zte,zx279132-uart";
+		reg = <0 0x10d0d000 0 0x1000>;
+		bootph-all;
+	};
+
+	spifc: spi@10d0f000 {
+		compatible = "zte,zx279132-sfc";
+		reg = <0 0x10d0f000 0 0x1000>;
+		spi-max-frequency = <104000000>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+
+		flash@0 {
+			compatible = "spi-nand";
+			reg = <0>;
+			spi-max-frequency = <104000000>;
+			spi-tx-bus-width = <1>;
+			spi-rx-bus-width = <1>;
+
+			partitions {
+				compatible = "fixed-partitions";
+				#address-cells = <1>;
+				#size-cells = <1>;
+
+				partition@0 {
+					label = "u-boot";
+					reg = <0x00000000 0x00300000>;
+					read-only;
+				};
+
+				partition@300000 {
+					label = "others";
+					reg = <0x00300000 0x00200000>;
+					read-only;
+				};
+
+				partition@500000 {
+					label = "parameter tags";
+					reg = <0x00500000 0x00200000>;
+					read-only;
+				};
+
+				partition@700000 {
+					label = "wlan";
+					reg = <0x00700000 0x00200000>;
+					read-only;
+				};
+
+				partition@900000 {
+					label = "usercfg";
+					reg = <0x00900000 0x00800000>;
+					read-only;
+				};
+
+				partition@1100000 {
+					label = "preplugin";
+					reg = <0x01100000 0x00600000>;
+					read-only;
+				};
+
+				partition@1700000 {
+					label = "loader";
+					/* kernel1 front 2 MiB: our micro U-Boot */
+					reg = <0x01700000 0x00200000>;
+				};
+
+				partition@1900000 {
+					label = "ubiconcat0";
+					reg = <0x01900000 0x02e00000>;
+				};
+
+				partition@4700000 {
+					label = "kernel2";
+					/* ZWRT FIT (64-bit FIT, conf@132SG) */
+					reg = <0x04700000 0x03000000>;
+				};
+
+				partition@7700000 {
+					label = "ubiconcat1";
+					reg = <0x07700000 0x08800000>;
+				};
+
+				partition@ff00000 {
+					label = "bbt_reserved";
+					reg = <0x0ff00000 0x00100000>;
+					read-only;
+				};
+			};
+		};
+	};
+};

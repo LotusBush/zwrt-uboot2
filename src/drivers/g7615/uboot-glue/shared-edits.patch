@@ -1,0 +1,88 @@
+diff --git a/arch/arm/Kconfig b/arch/arm/Kconfig
+index 77047053..1842fd81 100644
+--- a/arch/arm/Kconfig
++++ b/arch/arm/Kconfig
+@@ -1334,6 +1334,12 @@ config ARCH_ZX279133
+ 	select DM
+ 	select OF_CONTROL
+ 
++config ARCH_ZX279132
++	bool "ZTE ZX279132"
++	select ARM64
++	select DM
++	select OF_CONTROL
++
+ config ARCH_ZYNQ
+ 	bool "Xilinx Zynq based platform"
+ 	select ARM_TWD_TIMER
+@@ -2487,3 +2493,4 @@ source "arch/arm/Kconfig.debug"
+ 
+ endmenu
+ source "arch/arm/mach-zx279133/Kconfig"
++source "arch/arm/mach-zx279132/Kconfig"
+diff --git a/arch/arm/Makefile b/arch/arm/Makefile
+index aed766aa..f39d2d23 100644
+--- a/arch/arm/Makefile
++++ b/arch/arm/Makefile
+@@ -100,6 +100,7 @@ machine-$(CONFIG_ARCH_ZYNQMP)		+= zynqmp
+ machine-$(CONFIG_ARCH_ZYNQMP_R5)	+= zynqmp-r5
+ machine-$(CONFIG_ARCH_REALTEK)		+= realtek
+ machine-$(CONFIG_ARCH_ZX279133)	+= zx279133
++machine-$(CONFIG_ARCH_ZX279132)	+= zx279132
+ 
+ machine-$(CONFIG_MACH_IMX)		+= imx
+ 
+diff --git a/arch/arm/dts/Makefile b/arch/arm/dts/Makefile
+index db206b55..10efc060 100644
+--- a/arch/arm/dts/Makefile
++++ b/arch/arm/dts/Makefile
+@@ -1201,3 +1201,4 @@ DTC_FLAGS += -a 0x8
+ DTC_FLAGS_imx8mp-dhcom-som-overlay-rev100 += -Wno-avoid_default_addr_size -Wno-reg_format
+ DTC_FLAGS_imx8mp-dhcom-pdk3-overlay-rev100 += -Wno-avoid_default_addr_size -Wno-reg_format
+ dtb-$(CONFIG_TARGET_SG350H) += zx279133-star-sg350h.dtb
++dtb-$(CONFIG_TARGET_G7615) += zx279132-zte-g7615.dtb
+diff --git a/drivers/gpio/Kconfig b/drivers/gpio/Kconfig
+index e898d359..87c8eb99 100644
+--- a/drivers/gpio/Kconfig
++++ b/drivers/gpio/Kconfig
+@@ -769,3 +769,9 @@ config GPIO_ZX279133
+ 	depends on DM_GPIO
+ 	help
+ 	  GPIO controller on the ZTE ZX279133 SoC (5 banks of 16-bit registers).
++
++config GPIO_ZX279132
++	bool "ZTE ZX279132 GPIO controller"
++	depends on DM_GPIO
++	help
++	  GPIO controller on the ZTE ZX279132 SoC (5 banks of 16-bit registers).
+diff --git a/drivers/gpio/Makefile b/drivers/gpio/Makefile
+index f65083de..04951cc0 100644
+--- a/drivers/gpio/Makefile
++++ b/drivers/gpio/Makefile
+@@ -83,3 +83,4 @@ obj-$(CONFIG_$(PHASE_)ADP5585_GPIO)	+= adp5585_gpio.o
+ obj-$(CONFIG_RZG2L_GPIO)	+= rzg2l-gpio.o
+ obj-$(CONFIG_MPFS_GPIO)	+= mpfs_gpio.o
+ obj-$(CONFIG_GPIO_ZX279133) += gpio-zx279133.o
++obj-$(CONFIG_GPIO_ZX279132) += gpio-zx279132.o
+diff --git a/drivers/serial/Kconfig b/drivers/serial/Kconfig
+index 8a1f0121..2094f29c 100644
+--- a/drivers/serial/Kconfig
++++ b/drivers/serial/Kconfig
+@@ -1207,4 +1207,8 @@ config ZX279133_SERIAL
+ 	bool "ZTE ZX279133 handoff UART"
+ 	depends on DM_SERIAL && OF_CONTROL && ARCH_ZX279133
+ 
++config ZX279132_SERIAL
++	bool "ZTE ZX279132 handoff UART"
++	depends on DM_SERIAL && OF_CONTROL && ARCH_ZX279132
++
+ endif
+diff --git a/drivers/serial/Makefile b/drivers/serial/Makefile
+index c63dbb12..2d3e1e6c 100644
+--- a/drivers/serial/Makefile
++++ b/drivers/serial/Makefile
+@@ -64,3 +64,4 @@ obj-$(CONFIG_S5P4418_PL011_SERIAL) += serial_s5p4418_pl011.o
+ obj-$(CONFIG_UART4_SERIAL) += serial_adi_uart4.o
+ obj-$(CONFIG_SERIAL_GOLDFISH) += serial_goldfish.o
+ obj-$(CONFIG_ZX279133_SERIAL) += serial_zx279133.o
++obj-$(CONFIG_ZX279132_SERIAL) += serial_zx279132.o

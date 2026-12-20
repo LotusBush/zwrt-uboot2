@@ -1,0 +1,15 @@
+if TARGET_G7615
+
+config SYS_BOARD
+	default "g7615"
+
+config SYS_VENDOR
+	default "zte"
+
+config SYS_SOC
+	default "zx279132"
+
+config SYS_CONFIG_NAME
+	default "g7615"
+
+endif
