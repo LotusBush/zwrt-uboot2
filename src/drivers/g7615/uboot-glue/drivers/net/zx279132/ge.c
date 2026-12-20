@@ -4,6 +4,7 @@
 
 #include <asm/byteorder.h>
 #include <command.h>
+#include <env.h>
 #include <console.h>
 #include <dm.h>
 #include <linux/delay.h>
@@ -161,6 +162,13 @@ static int zx_ge_start(struct udevice *dev)
 		return shared->owner == dev ? 0 : -EBUSY;
 	zx_ge_dbg_parent = shared;
 	dbg_smac_idx = port->profile->smac_idx;
+	{
+		const char *gmac = env_get("gmac");
+		if (gmac) {
+			string_to_enetaddr(gmac, pdata->enetaddr);
+			printf("%s: gmac override %pM\n", dev->name, pdata->enetaddr);
+		}
+	}
 	if (!is_valid_ethaddr(pdata->enetaddr))
 		return -EINVAL;
 
