@@ -36,6 +36,10 @@
 #define PPU_DUP_DATA		0x800d8
 #define PPU_TIMEOUT_US		1000
 
+static int g_php = 6;
+void zx279132_set_primary_hw_port(int v) { g_php = v; }
+int zx279132_get_primary_hw_port(void) { return g_php; }
+
 static int ppu_write_block(void __iomem *pps, u32 pc, const u8 *data)
 {
 	u32 status;
@@ -149,7 +153,7 @@ static int ppu_multi_port_patch(void __iomem *pps, const u8 *image)
 	u64 sg351_xmac0_ctrl_tramp[8] = {
 		0x0700c00018580523ULL, /* 6848: LD_META SPR[3] <- meta[0x1858] (PC 5) */
 		0x0000000000000000ULL, /* 6849: NOP (PC 6) */
-		0x0100f40000000525ULL | (5ULL << 25),
+		0x0100f40000000525ULL | ((u64)(g_php & 0x3f) << 25),
 				       /* 6850: MOVI SPR[3][31:26] <- primary_hw_port (5 or 6) */
 		0x0000000000000000ULL, /* 6851: NOP (PC 8) */
 		0x040000180000059bULL, /* 6852: ST_META meta[0x1858] <- SPR[3] (PC 9) */
