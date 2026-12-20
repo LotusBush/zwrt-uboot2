@@ -2,6 +2,7 @@
 /* ZTE G7615 (ZX279132) internal GMII ports on the shared packet engine. */
 
 #include <asm/byteorder.h>
+#include <command.h>
 #include <console.h>
 #include <dm.h>
 #include <linux/delay.h>
@@ -29,6 +30,7 @@ struct zx_ge_port {
 };
 
 static struct zx_ge_parent *zx_ge_dbg_parent;
+static unsigned long dbg_tx_try, dbg_tx_ok, dbg_rx_try, dbg_rx_ok;
 
 static int zx_ge_parent_probe(struct udevice *dev)
 {
@@ -246,7 +248,10 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 
 	if (shared->owner != dev)
 		return -ENETDOWN;
+	dbg_tx_try++;
 	ret = zx279132_idm_send(&shared->ring, packet, length, port->profile->hw_port);
+	if (!ret)
+		dbg_tx_ok++;
 	if (ret == -ETIMEDOUT)
 		printf("%s: IDM TX timeout on queue %u (last done %u)\n",
 		       dev->name, ZX279132_CPU_TX_QUEUE, shared->ring.tx_done);
@@ -261,7 +266,10 @@ static int zx_ge_recv(struct udevice *dev, int flags, uchar **packet)
 
 	if (shared->owner != dev)
 		return -EAGAIN;
+	dbg_rx_try++;
 	ret = zx279132_idm_recv(&shared->ring, port->profile->hw_port, packet);
+	if (!ret)
+		dbg_rx_ok++;
 	if (ret == -EIO)
 		printf("%s: IDM RX descriptor outside the buffer pool\n", dev->name);
 	return ret;
@@ -315,6 +323,8 @@ void zx279132_ge_debug(void)
 				      " q%u=%u/cons%u/addr%08x", q, c,
 				      s->ring.rx_cons[q], addr);
 	}
+	printf("[GE] tx_try=%lu tx_ok=%lu rx_try=%lu rx_ok=%lu\n",
+	       dbg_tx_try, dbg_tx_ok, dbg_rx_try, dbg_rx_ok);
 	printf("[GE] tx_done=%u tx_pend=%d paused=%d faulted=%d held=%d pollq=%u rx_pend=%u bp=%u |%s\n",
 	       s->ring.tx_done, s->ring.tx_pending, s->ring.paused,
 	       s->ring.faulted, s->ring.held != NULL, s->ring.poll_queue,
@@ -358,3 +368,16 @@ U_BOOT_DRIVER(zx279132_ge) = {
 	.plat_auto = sizeof(struct eth_pdata),
 	.ops = &zx_ge_ops,
 };
+
+static int do_zxgedbg(struct cmd_tbl *cmdtp, int flag, int argc,
+		      char *const argv[])
+{
+	zx279132_ge_debug();
+	return 0;
+}
+
+U_BOOT_CMD(
+	zxgedbg, 1, 1, do_zxgedbg,
+	"Dump ZX279132 GE/IDM ring state",
+	""
+);
