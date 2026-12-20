@@ -162,9 +162,13 @@ int zx279132_idm_send(struct zx279132_idm_ring *ring, const void *frame,
 	 * doorbell; otherwise the engine DMA-reads stale (zero) cachelines. */
 	flush_dcache_range((unsigned long)&tx[slot],
 		ALIGN((unsigned long)&tx[slot] + sizeof(*tx), ARCH_DMA_MINALIGN));
-	flush_dcache_range((unsigned long)((u8 *)ring->cpu + TX_BUF_OFF),
-		ALIGN((unsigned long)((u8 *)ring->cpu + TX_BUF_OFF) + len,
-		      ARCH_DMA_MINALIGN));
+	{
+		unsigned int headroom = zx279132_idm_get_f23() ? 128 : 0;
+		/* Flush the whole TX slot so headroom + payload are both visible. */
+		flush_dcache_range((unsigned long)((u8 *)ring->cpu + TX_BUF_OFF),
+			ALIGN((unsigned long)((u8 *)ring->cpu + TX_BUF_OFF) +
+			      headroom + len, ARCH_DMA_MINALIGN));
+	}
 	ring->tx_pending = true;
 	wmb();
 	writel(BIT(ZX279132_IDM_TX_DOORBELL_SHIFT),

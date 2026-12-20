@@ -41,13 +41,18 @@ int zx279132_idm_encode_tx(struct zx279132_idm_desc *desc, void *bounce,
 	if (wire_len - 1 > U32_MAX - dma)
 		return -ERANGE;
 
-	memcpy(bounce, frame, len);
-	memset((u8 *)bounce + len, 0, wire_len - len);
-	memset(desc, 0, sizeof(*desc));
-	desc->address = cpu_to_le32(dma);
-	desc->length_flags = cpu_to_le32((wire_len << 1) |
-					 (ZX279132_TX_SELECTOR << 24) |
-					 (g_tx_f23 ? BIT(23) : 0));
+	{
+		/* Vendor U-Boot: bit23 set => PPU fetches frame at address+0x80.
+		 * Keep payload and descriptor in sync. */
+		unsigned int headroom = g_tx_f23 ? 128 : 0;
+		memcpy((u8 *)bounce + headroom, frame, len);
+		memset((u8 *)bounce + headroom + len, 0, wire_len - len);
+		memset(desc, 0, sizeof(*desc));
+		desc->address = cpu_to_le32(dma);
+		desc->length_flags = cpu_to_le32((wire_len << 1) |
+						 (ZX279132_TX_SELECTOR << 24) |
+						 (g_tx_f23 ? BIT(23) : 0));
+	}
 	{
 		int outport = g_tx_outport > 0 ? g_tx_outport : (int)hw_port;
 		desc->metadata[0] = cpu_to_le32(ZX279132_IDM_TX_CONTROL |
