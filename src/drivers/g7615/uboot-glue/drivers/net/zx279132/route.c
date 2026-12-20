@@ -450,12 +450,16 @@ int zx279132_np_set_active_port(void __iomem *nppt, void __iomem *pps,
 	u32 data[4];
 	u32 reg;
 
-	if (hw_port < 1 || hw_port > 5)
-		return -EINVAL;
+	(void)hw_port;
+	/* G7615 has no PON/WAN port: ZWRT's get_active_wan_port() returns
+	 * WAN_PORT_NONE (0xff), so set_global_wan_port() takes the no_wan
+	 * path -- sdt_wan = down_port = 0x3f (flood to all UNI ports) and
+	 * lan_up_en off. Using a single hw_port here makes CPU-originated
+	 * broadcast ARP fail to egress (unicast still works). */
 	if (smmu_transfer(pps, GLOBAL_ERAM_BASE, NULL, data))
 		return -EIO;
 	data[0] &= ~(GENMASK(29, 20) | GENMASK(13, 8));
-	data[0] |= (hw_port & 0x3fU) << 8;
+	data[0] |= 0x3fU << 8;
 	data[1] &= ~GENMASK(5, 0);
 	/* Flat Q0: QoS / MAC-policer gates off. */
 	((u8 *)data)[14] &= ~0x04U;
@@ -465,11 +469,11 @@ int zx279132_np_set_active_port(void __iomem *nppt, void __iomem *pps,
 
 	reg = readl(nppt + 0x8000);
 	writel((reg & ~(GENMASK(11, 6) | BIT(27))) |
-	       ((hw_port & 0x3fU) << 6), nppt + 0x8000);
+	       (0x3fU << 6), nppt + 0x8000);
 
+	/* No active WAN: keep lan_up_en (BIT(3)) clear, as ZWRT no_wan. */
 	reg = readl(nppt + 0x10);
 	reg &= ~(0x107U | BIT(3));
-	reg |= 0x100U | ((hw_port - 1U) & 7U) | BIT(3);
 	writel(reg, nppt + 0x10);
 	return 0;
 }
