@@ -64,6 +64,29 @@ index f65083de..04951cc0 100644
  obj-$(CONFIG_MPFS_GPIO)	+= mpfs_gpio.o
  obj-$(CONFIG_GPIO_ZX279133) += gpio-zx279133.o
 +obj-$(CONFIG_GPIO_ZX279132) += gpio-zx279132.o
+diff --git a/drivers/mtd/nand/spi/Makefile b/drivers/mtd/nand/spi/Makefile
+index a7a0b2cb..8e91a0e6 100644
+--- a/drivers/mtd/nand/spi/Makefile
++++ b/drivers/mtd/nand/spi/Makefile
+@@ -2,5 +2,5 @@
+ 
+ spinand-objs := core.o otp.o
+ spinand-objs += alliancememory.o ato.o esmt.o fmsh.o foresee.o gigadevice.o macronix.o
+-spinand-objs += micron.o paragon.o skyhigh.o toshiba.o winbond.o xtx.o
++spinand-objs += micron.o paragon.o skyhigh.o toshiba.o unim.o winbond.o xtx.o
+ obj-$(CONFIG_MTD_SPI_NAND) += spinand.o
+diff --git a/drivers/mtd/nand/spi/core.c b/drivers/mtd/nand/spi/core.c
+index 14af4264..2beca5bf 100644
+--- a/drivers/mtd/nand/spi/core.c
++++ b/drivers/mtd/nand/spi/core.c
+@@ -1235,6 +1235,7 @@ static const struct spinand_manufacturer *spinand_manufacturers[] = {
+ 	&paragon_spinand_manufacturer,
+ 	&skyhigh_spinand_manufacturer,
+ 	&toshiba_spinand_manufacturer,
++	&unim_spinand_manufacturer,
+ 	&winbond_spinand_manufacturer,
+ 	&xtx_spinand_manufacturer,
+ };
 diff --git a/drivers/serial/Kconfig b/drivers/serial/Kconfig
 index 8a1f0121..2094f29c 100644
 --- a/drivers/serial/Kconfig
@@ -86,3 +109,38 @@ index c63dbb12..2d3e1e6c 100644
  obj-$(CONFIG_SERIAL_GOLDFISH) += serial_goldfish.o
  obj-$(CONFIG_ZX279133_SERIAL) += serial_zx279133.o
 +obj-$(CONFIG_ZX279132_SERIAL) += serial_zx279132.o
+diff --git a/drivers/spi/Kconfig b/drivers/spi/Kconfig
+index cfbedd64..fcfbde5d 100644
+--- a/drivers/spi/Kconfig
++++ b/drivers/spi/Kconfig
+@@ -718,3 +718,9 @@ config SYNQUACER_SPI
+ 	  embedding this HS-SPI IP core.
+ 
+ endif # menu "SPI Support"
++
++config SPI_ZX279132_SFC
++	bool "ZTE ZX279132 SPI flash controller"
++	depends on DM_SPI
++	help
++	  PIO SPI-MEM controller driver for the ZTE ZX279132 SFC.
+diff --git a/drivers/spi/Makefile b/drivers/spi/Makefile
+index 13d9c5dc..133d7d0d 100644
+--- a/drivers/spi/Makefile
++++ b/drivers/spi/Makefile
+@@ -89,3 +89,4 @@ obj-$(CONFIG_XILINX_SPI) += xilinx_spi.o
+ obj-$(CONFIG_ZYNQ_SPI) += zynq_spi.o
+ obj-$(CONFIG_ZYNQ_QSPI) += zynq_qspi.o
+ obj-$(CONFIG_ZYNQMP_GQSPI) += zynqmp_gqspi.o
++obj-$(CONFIG_SPI_ZX279132_SFC) += spi-zx279132-sfc.o
+diff --git a/include/linux/mtd/spinand.h b/include/linux/mtd/spinand.h
+index e9561c0a..41f741aa 100644
+--- a/include/linux/mtd/spinand.h
++++ b/include/linux/mtd/spinand.h
+@@ -369,6 +369,7 @@ extern const struct spinand_manufacturer micron_spinand_manufacturer;
+ extern const struct spinand_manufacturer paragon_spinand_manufacturer;
+ extern const struct spinand_manufacturer skyhigh_spinand_manufacturer;
+ extern const struct spinand_manufacturer toshiba_spinand_manufacturer;
++extern const struct spinand_manufacturer unim_spinand_manufacturer;
+ extern const struct spinand_manufacturer winbond_spinand_manufacturer;
+ extern const struct spinand_manufacturer xtx_spinand_manufacturer;
+ 
