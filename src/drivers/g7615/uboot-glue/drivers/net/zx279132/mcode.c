@@ -4,9 +4,12 @@
 #include <asm/io.h>
 #include <asm/unaligned.h>
 #include <linux/errno.h>
+#include <linux/kernel.h>
 #include <linux/iopoll.h>
 #include <u-boot/crc.h>
 #include <malloc.h>
+#include <env.h>
+#include <vsprintf.h>
 #include "zx279132.h"
 
 #define MCODE_SIZE		103456
@@ -243,6 +246,34 @@ static int ppu_multi_port_patch(void __iomem *pps, const u8 *image)
 	ret = ppu_write_verified(pps, 6824, sg351_pppoe_ret_tramp);
 	if (ret)
 		return ret;
+	{
+		/* ZWRT sg351_pppoe_prepare: has_pon_port => PKT_TYPE[256,257,384,385]
+		 * (0x00f7daac) points here; downstream PON OMCI RX handler. */
+		static const u64 sg351_omci_rx_tramp[12] = {
+			0x0701400018280523ULL, /* 6828: LD_META SPR[5]  <- meta[0x1828] */
+			0x0707800018100523ULL, /* 6829: LD_META SPR[30] <- meta[0x1810] */
+			0x0704000018580523ULL, /* 6830: LD_META SPR[16] <- meta[0x1858] */
+			0x010144001e000525ULL, /* 6831: MOVI SPR[5][2+:6]  <- 0x0f (CPU) */
+			0x01078e0334000528ULL, /* 6832: MOVI SPR[30][7+:9] <- 0x19a (Q7) */
+			0x0000000000000000ULL, /* 6833: NOP */
+			0x040000280000029bULL, /* 6834: ST_META meta[0x1828] <- SPR[5] */
+			0x040000f00000011bULL, /* 6835: ST_META meta[0x1810] <- SPR[30] */
+			0x0400008000000799ULL, /* 6836: ST_META meta[0x1878] <- SPR[16] */
+			0x0018000000000000ULL, /* 6837: COMMIT_EOP */
+			0x0000000000000000ULL, /* 6838: pad */
+			0x0000000000000000ULL, /* 6839: pad */
+		};
+
+		ret = ppu_write_verified(pps, 6828, &sg351_omci_rx_tramp[0]);
+		if (ret)
+			return ret;
+		ret = ppu_write_verified(pps, 6832, &sg351_omci_rx_tramp[4]);
+		if (ret)
+			return ret;
+		ret = ppu_write_verified(pps, 6836, &sg351_omci_rx_tramp[8]);
+		if (ret)
+			return ret;
+	}
 	ret = ppu_write_verified(pps, 6840, &sg351_v6_pppoe_tramp[0]);
 	if (ret)
 		return ret;
@@ -459,14 +490,15 @@ static int ppu_walk_tags(void __iomem *nppt, void __iomem *pps,
  */
 #define SE_TRAMP_SLOTS		4
 static int zx279132_ppu_translate_mcode(u8 *img, u32 first,
-					u64 tramp[ZX279132_PPU_SE_TRAMP_MAX][4])
+					u64 tramp[ZX279132_PPU_SE_TRAMP_MAX][4],
+					unsigned int mask)
 {
 	unsigned int pc, tramps = 0;
 
 	for (pc = 0; pc < first; pc++) {
 		u64 w = get_unaligned_be64(img + MCODE_HEADER + pc * 8);
 
-		if ((w >> 48) == 0x0018 && (w & 0xfffULL) == 0x533ULL) {
+		if ((mask & BIT(0)) && (w >> 48) == 0x0018 && (w & 0xfffULL) == 0x533ULL) {
 			u64 src = (w >> 35) & 0x1fULL;
 			u64 mid = (w >> 16) & 0xffffULL;
 			u64 sdt = (mid >> 5) & 0x7fULL;
@@ -505,26 +537,26 @@ static int zx279132_ppu_translate_mcode(u8 *img, u32 first,
 						   img + MCODE_HEADER + pc * 8);
 				tramps++;
 			}
-		} else if ((w >> 48) == 0x0018 && (w & 0xfffULL) == 0x002ULL &&
+		} else if ((mask & BIT(1)) && (w >> 48) == 0x0018 && (w & 0xfffULL) == 0x002ULL &&
 			   (w & BIT_ULL(25))) {
 			w &= ~BIT_ULL(25);
 			put_unaligned_be64(w, img + MCODE_HEADER + pc * 8);
-		} else if ((w >> 56) == 0x06 &&
+		} else if ((mask & BIT(2)) && (w >> 56) == 0x06 &&
 			   ((w >> 24) & 0xffULL) >= 0x30 &&
 			   ((w >> 24) & 0xffULL) <= 0x33) {
 			w -= 0x10ULL << 24;
 			put_unaligned_be64(w, img + MCODE_HEADER + pc * 8);
-		} else if ((w >> 48) == 0x0400 &&
+		} else if ((mask & BIT(3)) && (w >> 48) == 0x0400 &&
 			   ((w >> 32) & 0xfffULL) >= 0x180 &&
 			   ((w >> 32) & 0xfffULL) <= 0x19f) {
 			w -= 0x80ULL << 32;
 			put_unaligned_be64(w, img + MCODE_HEADER + pc * 8);
-		} else if ((w >> 52) == 0x050 &&
+		} else if ((mask & BIT(4)) && (w >> 52) == 0x050 &&
 			   ((w >> 35) & 0x3fULL) >= 0x30 &&
 			   ((w >> 35) & 0x3fULL) <= 0x33) {
 			w -= 0x10ULL << 35;
 			put_unaligned_be64(w, img + MCODE_HEADER + pc * 8);
-		} else if (((w >> 52) == 0x028 || (w >> 52) == 0x029) &&
+		} else if ((mask & BIT(5)) && ((w >> 52) == 0x028 || (w >> 52) == 0x029) &&
 			   ((w >> 35) & 0x3fULL) >= 0x30 &&
 			   ((w >> 35) & 0x3fULL) <= 0x33) {
 			w -= 0x10ULL << 35;
@@ -619,7 +651,13 @@ int zx279132_ppu_load_native(void __iomem *nppt, void __iomem *pps,
 	if (!img)
 		return -ENOMEM;
 	memcpy(img, image, MCODE_SIZE);
-	tramps = zx279132_ppu_translate_mcode(img, first, tramp);
+	{
+		const char *ms = env_get("xlatemask");
+		unsigned int mask = ms ? simple_strtoul(ms, NULL, 0) : 0x3fU;
+
+		printf("[XLATE] mask=%#x\n", mask);
+		tramps = zx279132_ppu_translate_mcode(img, first, tramp, mask);
+	}
 	if (tramps < 0) {
 		free(img);
 		return tramps;

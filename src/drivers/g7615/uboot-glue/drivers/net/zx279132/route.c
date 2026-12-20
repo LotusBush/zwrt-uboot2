@@ -223,6 +223,17 @@ int zx279132_direct_lan_route(void __iomem *nppt, void __iomem *pps,
 		if (ret)
 			return ret;
 	}
+	/* ZWRT spa_pkt_type_runtime() multi_port && has_pon_port:
+	 * PKT_TYPE[256,257,384,385] = 0x00f7daac (PC 6828 OMCI RX trampoline). */
+	{
+		static const u16 omci_types[] = { 256, 257, 384, 385 };
+
+		for (i = 0; i < ARRAY_SIZE(omci_types); i++) {
+			ret = spa_write(nppt, 0x40, omci_types[i], 0x00f7daac);
+			if (ret)
+				return ret;
+		}
+	}
 
 	return 0;
 }
@@ -237,12 +248,18 @@ int zx279132_lan_global_route(void __iomem *nppt, void __iomem *pps,
 	ret = smmu_transfer(pps, GLOBAL_ERAM_BASE, NULL, data);
 	if (ret)
 		return ret;
-	data[0] = (data[0] & ~(GENMASK(29, 20) | GENMASK(13, 8))) | (0x3f << 8);
+	/* ZWRT G7615 has a PON port (DTS pon node okay) => multi_active_wan_port()
+	 * returns the PON port; np_set_global_wan_port() then takes the is_pon_wan
+	 * path: sdt_wan = 0 (pon_sdt_wan_port default), down_port = 0. */
+	data[0] = (data[0] & ~(GENMASK(29, 20) | GENMASK(13, 8)));
 	data[1] &= ~GENMASK(5, 0);
 	data[3] &= ~(BIT(18) | BIT(28));
-	clrsetbits_le32(nppt + 0x8000, GENMASK(11, 6) | BIT(27), 0x3f << 6);
+	clrsetbits_le32(nppt + 0x8000, GENMASK(11, 6) | BIT(27), 0 << 6);
 	/* ZX279132 has no GLB OAM bits [19:14] in NPPT_GLB 0x10. */
 	clrbits_le32(nppt + 0x10, 0x10f);
+	/* ZWRT zx279133_route_set() multi_port ZX279132: has_pon_port =>
+	 * pon_glb + 0x80 (0x17000080 BIT(0)) = 1. */
+	writel(1, (void __iomem *)map_physmem(0x17000080, 4, MAP_NOCACHE));
 	ret = zx279132_uopc_apply_no_wan(nppt, state);
 	if (ret)
 		return ret;
@@ -445,7 +462,7 @@ int zx279132_np_set_active_port(void __iomem *nppt, void __iomem *pps,
 	if (smmu_transfer(pps, GLOBAL_ERAM_BASE, NULL, data))
 		return -EIO;
 	data[0] &= ~(GENMASK(29, 20) | GENMASK(13, 8));
-	data[0] |= 0x3fU << 8;
+	/* ZWRT pon_wan path: sdt_wan = 0 */
 	data[1] &= ~GENMASK(5, 0);
 	/* Flat Q0: QoS / MAC-policer gates off. */
 	((u8 *)data)[14] &= ~0x04U;
@@ -454,10 +471,10 @@ int zx279132_np_set_active_port(void __iomem *nppt, void __iomem *pps,
 		return -EIO;
 
 	reg = readl(nppt + 0x8000);
-	writel((reg & ~(GENMASK(11, 6) | BIT(27))) |
-	       (0x3fU << 6), nppt + 0x8000);
+	/* ZWRT pon_wan path: down_port = 0 */
+	writel(reg & ~(GENMASK(11, 6) | BIT(27)), nppt + 0x8000);
 
-	/* No active WAN: keep lan_up_en (BIT(3)) clear, as ZWRT no_wan. */
+	/* ZWRT: lan_up_en (BIT(3)) stays clear on PON WAN. */
 	reg = readl(nppt + 0x10);
 	reg &= ~(0x107U | BIT(3));
 	writel(reg, nppt + 0x10);

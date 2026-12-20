@@ -363,7 +363,8 @@ int zx279132_uopc_apply_no_wan(void __iomem *base,
 	if (ret)
 		return ret;
 
-	writel(eth->uopc_saved[14] & ~BIT(0),
+	/* ZWRT uopc_apply_wan_mode(pon_wan=true): GAP_MODE BIT(0) set. */
+	writel(eth->uopc_saved[14] | BIT(0),
 	       base + ZX279132_UOPC_GAP_MODE);
 
 	writel(0x06060606U, base + ZX279132_UOPC_BURST_NUM);
