@@ -51,17 +51,16 @@ static int zx_ge_parent_probe(struct udevice *dev)
 	cfg->cci = dev_remap_addr_index(dev, 3);
 	if (!cfg->base || !cfg->pps || !cfg->topcrm || !cfg->cci)
 		return -EINVAL;
-	/* ZWRT main.c: multi_port_mode is set by the DTS "zte,direct-multi-port"
-	 * property (or a "ge-ports" child); primary_hw_port comes from
-	 * "zte,primary-hw-port" (G7615 = 6, PON).  Multi-port LAN TX uses the
-	 * primary hw port as the descriptor outport. */
-	shared->multi_port_mode = dev_read_bool(dev, "zte,direct-multi-port");
-	if (dev_read_u32(dev, "zte,primary-hw-port", &v) == 0)
-		shared->primary_hw_port = v;
-	else
-		shared->primary_hw_port = shared->multi_port_mode ? 6 : 0;
-	if (!shared->multi_port_mode)
-		shared->primary_hw_port = 0;
+	/* This G7615 U-Boot exposes only the three internal GE netdevs.
+	 * The reference G7615 DTS is direct-multi-port with primary_hw_port=6;
+	 * ZWRT zx279133-netdev.c uses that primary port in LAN TX metadata[0].
+	 * Keep this board profile explicit so a missing/ineffective optional DT
+	 * boolean cannot silently select per-port outports (broadcast is lost).
+	 */
+	shared->multi_port_mode = true;
+	shared->primary_hw_port = 6;
+	printf("G7615 GE: direct multi-port, LAN TX outport=%u\n",
+	       shared->primary_hw_port);
 	return 0;
 }
 
