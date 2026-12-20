@@ -52,7 +52,12 @@ int zx279132_idm_encode_tx(struct zx279132_idm_desc *desc, void *bounce,
 		memset((u8 *)bounce + headroom + len, 0, wire_len - len);
 		memset(desc, 0, sizeof(*desc));
 		desc->address = cpu_to_le32(dma);
-		desc->length_flags = cpu_to_le32((wire_len << 1) |
+		/* Vendor U-Boot writes the ACTUAL frame length into ptk_len, not the
+		 * padded wire length (46-byte frame -> ptk_len=46, word1 0x0f80005c).
+		 * Padding it to ETH_ZLEN makes the PPU misparse short frames such
+		 * as the 42-byte broadcast ARP, so they never reach the egress port.
+		 * The bounce buffer still carries wire_len bytes for DMA. */
+		desc->length_flags = cpu_to_le32((len << 1) |
 						 (ZX279132_TX_SELECTOR << 24) |
 						 (g_tx_f23 ? BIT(23) : 0));
 	}
