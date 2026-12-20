@@ -341,19 +341,20 @@ int zx279132_lan_global_route(void __iomem *nppt, void __iomem *pps,
 	ret = smmu_transfer(pps, GLOBAL_ERAM_BASE, NULL, data);
 	if (ret)
 		return ret;
-	/* U-Boot intentionally exposes only lan2/lan3/lan4; it has no PON
-	 * netdev and cannot use the reference's default PON WAN service. Match
-	 * the reference no-WAN global routing branch so CPU broadcasts flood to
-	 * the UNI GE ports: sdt_wan=down_port=0x3f, LAN-UP disabled. The PON
-	 * physical table setup remains present for the SoC's shared PPU topology.
+	/* ZWRT G7615 DTS: primary_hw_port=6 is the XMAC1 LAN1 path;
+	 * PON is a separate WAN on hardware port 0. The reference initializes
+	 * multi_wan_ports with the PON bit set, so the initial global WAN is 0
+	 * even though this minimal U-Boot registers only the three other GE NICs.
+	 * PON WAN means sdt_wan=pon_sdt_wan_port(default 0), down_port=0, and
+	 * LAN-UP disabled. Keeping the no-WAN 0x3f flood here breaks CPU-originated
+	 * broadcasts while still allowing offloaded ingress traffic to arrive.
 	 */
-	data[0] = (data[0] & ~(GENMASK(29, 20) | GENMASK(13, 8))) |
-		  (0x3fU << 8);
+	data[0] &= ~(GENMASK(29, 20) | GENMASK(13, 8));
 	data[1] &= ~GENMASK(5, 0);
 	data[3] &= ~(BIT(18) | BIT(28));
-	clrsetbits_le32(nppt + 0x8000, GENMASK(11, 6) | BIT(27), 0x3fU << 6);
-	/* ZX279132 has no GLB OAM bits [19:14] in NPPT_GLB 0x10. */
-	clrbits_le32(nppt + 0x10, 0x10f);
+	clrbits_le32(nppt + 0x8000, GENMASK(11, 6) | BIT(27));
+	/* ZX279132: clear global LAN-UP selection; OAM bits are not present. */
+	clrbits_le32(nppt + 0x10, 0x107);
 	ret = zx279132_uopc_apply_no_wan(nppt, state);
 	if (ret)
 		return ret;
@@ -365,11 +366,14 @@ int zx279132_lan_global_route(void __iomem *nppt, void __iomem *pps,
 	 * an egress fault later in the PPU/NP path. Values are read from hardware.
 	 */
 	{
-		u32 global[4], mf2[4], mf3[4], mf4[4], mf6[4];
-		u32 pt2[4], pt3[4], pt4[4], pt6[4];
+		u32 global[4], mf0[4], mf2[4], mf3[4], mf4[4], mf6[4];
+		u32 pt0[4], pt2[4], pt3[4], pt4[4], pt6[4];
 		u32 cpu_spa, lan_spa, pon_spa, cpu_attr, lan_attr, pon_attr;
 
 		ret = smmu_transfer(pps, GLOBAL_ERAM_BASE, NULL, global);
+		if (ret)
+			return ret;
+		ret = smmu_transfer(pps, MF_ERAM_BASE + 0, NULL, mf0);
 		if (ret)
 			return ret;
 		ret = smmu_transfer(pps, MF_ERAM_BASE + 2, NULL, mf2);
@@ -382,6 +386,9 @@ int zx279132_lan_global_route(void __iomem *nppt, void __iomem *pps,
 		if (ret)
 			return ret;
 		ret = smmu_transfer(pps, MF_ERAM_BASE + 6, NULL, mf6);
+		if (ret)
+			return ret;
+		ret = smmu_transfer(pps, PORT_TYPE_ERAM_BASE + 0, NULL, pt0);
 		if (ret)
 			return ret;
 		ret = smmu_transfer(pps, PORT_TYPE_ERAM_BASE + 2, NULL, pt2);
@@ -416,13 +423,13 @@ int zx279132_lan_global_route(void __iomem *nppt, void __iomem *pps,
 			return ret;
 		printf("[ROUTE-RB] glb=%08x/%08x/%08x/%08x npglb=%08x down=%08x "
 		       "spa0=%08x/%08x spa3=%08x/%08x spa6=%08x/%08x "
-		       "mf2=%08x mf3=%08x mf4=%08x mf6=%08x "
-		       "pt2=%08x pt3=%08x pt4=%08x pt6=%08x\n",
+		       "mf0=%08x mf2=%08x mf3=%08x mf4=%08x mf6=%08x "
+		       "pt0=%08x pt2=%08x pt3=%08x pt4=%08x pt6=%08x\n",
 		       global[0], global[1], global[2], global[3],
 		       readl(nppt + 0x10), readl(nppt + 0x8000),
 		       cpu_spa, cpu_attr, lan_spa, lan_attr, pon_spa, pon_attr,
-		       mf2[3], mf3[3], mf4[3], mf6[3],
-		       pt2[3], pt3[3], pt4[3], pt6[3]);
+		       mf0[3], mf2[3], mf3[3], mf4[3], mf6[3],
+		       pt0[3], pt2[3], pt3[3], pt4[3], pt6[3]);
 	}
 	return 0;
 }

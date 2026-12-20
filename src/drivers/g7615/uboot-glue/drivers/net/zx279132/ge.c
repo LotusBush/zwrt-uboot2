@@ -51,13 +51,13 @@ static int zx_ge_parent_probe(struct udevice *dev)
 	cfg->cci = dev_remap_addr_index(dev, 3);
 	if (!cfg->base || !cfg->pps || !cfg->topcrm || !cfg->cci)
 		return -EINVAL;
-	/* G7615 is wired-multi-port, but U-Boot exposes each internal GE as an
-	 * independent eth_ops device. Unlike Linux's aggregated ndev, send() must
-	 * use that active physical GE's outport; primary port 6 is the optical WAN.
+	/* G7615 DTS maps PON WAN to hw_port 0 and the separate primary XMAC1
+	 * GE netdev to hw_port 6. U-Boot exposes lan2/lan3/lan4 independently,
+	 * so each send uses its own physical GE port while global PPU WAN stays 0.
 	 */
 	shared->multi_port_mode = true;
 	shared->primary_hw_port = 6;
-	printf("G7615 GE: per-interface TX outport; PON primary=%u\n",
+	printf("G7615 GE: per-interface TX outport; XMAC1=port %u PON=port 0\n",
 	       shared->primary_hw_port);
 	return 0;
 }
