@@ -1,3 +1,4 @@
+#include <asm/io.h>
 // SPDX-License-Identifier: GPL-2.0-only
 /* ZTE G7615 (ZX279132) internal GMII ports on the shared packet engine. */
 
@@ -8,6 +9,7 @@
 #include <linux/delay.h>
 #include <linux/errno.h>
 #include <linux/string.h>
+#include <asm/unaligned.h>
 #include <miiphy.h>
 #include <net.h>
 #include <phy.h>
@@ -31,6 +33,8 @@ struct zx_ge_port {
 
 static struct zx_ge_parent *zx_ge_dbg_parent;
 static unsigned long dbg_tx_try, dbg_tx_ok, dbg_rx_try, dbg_rx_ok;
+static u8 dbg_smac_idx;
+static bool dbg_frame_dumped;
 
 static int zx_ge_parent_probe(struct udevice *dev)
 {
@@ -156,6 +160,7 @@ static int zx_ge_start(struct udevice *dev)
 	if (shared->owner)
 		return shared->owner == dev ? 0 : -EBUSY;
 	zx_ge_dbg_parent = shared;
+	dbg_smac_idx = port->profile->smac_idx;
 	if (!is_valid_ethaddr(pdata->enetaddr))
 		return -EINVAL;
 
@@ -249,6 +254,12 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 	if (shared->owner != dev)
 		return -ENETDOWN;
 	dbg_tx_try++;
+	if (!dbg_frame_dumped && length >= ETH_HLEN) {
+		dbg_frame_dumped = true;
+		printf("[GE] first TX len=%d dst=%pM src=%pM type=%04x\n",
+		       length, (u8 *)packet, (u8 *)packet + 6,
+		       get_unaligned_be16((u8 *)packet + 12));
+	}
 	ret = zx279132_idm_send(&shared->ring, packet, length, port->profile->hw_port);
 	if (!ret)
 		dbg_tx_ok++;
@@ -325,6 +336,13 @@ void zx279132_ge_debug(void)
 	}
 	printf("[GE] tx_try=%lu tx_ok=%lu rx_try=%lu rx_ok=%lu\n",
 	       dbg_tx_try, dbg_tx_ok, dbg_rx_try, dbg_rx_ok);
+	{
+		void __iomem *smac = s->cfg.base + ZX279132_SMAC_BASE(dbg_smac_idx);
+
+		printf("[GE] SMAC%u stat tx_oct=%u tx_fr=%u rx_fr=%u rx_oct=%u\n",
+		       dbg_smac_idx, readl(smac + 0x0714), readl(smac + 0x0718),
+		       readl(smac + 0x0780), readl(smac + 0x0784));
+	}
 	printf("[GE] tx_done=%u tx_pend=%d paused=%d faulted=%d held=%d pollq=%u rx_pend=%u bp=%u |%s\n",
 	       s->ring.tx_done, s->ring.tx_pending, s->ring.paused,
 	       s->ring.faulted, s->ring.held != NULL, s->ring.poll_queue,
