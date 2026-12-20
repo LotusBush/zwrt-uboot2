@@ -413,6 +413,20 @@ static int do_zxgedbg(struct cmd_tbl *cmdtp, int flag, int argc,
 		printf("pc1=0x%08x ", readl(s->cfg.pps + 0x90d00));
 		udelay(100);
 		printf("pc2=0x%08x\n", readl(s->cfg.pps + 0x90d00));
+		{
+			static const u16 pt_idx[] = { 0, 1, 128, 129, 256, 384 };
+			unsigned int k;
+
+			printf("[PKT] ", s);
+			for (k = 0; k < ARRAY_SIZE(pt_idx); k++) {
+				u32 v = 0;
+				if (!zx279132_spa_access(s->cfg.base, 0x40, pt_idx[k], &v, true))
+					printf("%u=%08x ", pt_idx[k], v);
+				else
+					printf("%u=ERR ", pt_idx[k]);
+			}
+			printf("\n");
+		}
 		printf("[PPU] agclk=0x%08x pc=0x%08x rdy=0x%08x ikey=0x%08x smmu=0x%08x\n",
 		       readl(s->cfg.pps + 0x1c), readl(s->cfg.pps + 0x90d00),
 		       readl(s->cfg.pps + 0x90d04), readl(s->cfg.pps + 0x9043c),
