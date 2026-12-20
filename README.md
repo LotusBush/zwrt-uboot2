@@ -1,6 +1,6 @@
-# zwrt-uboot2 — SG350H (ZX279133) 第三方 U-Boot 微系统
+# zx27913x-uboot2 — SG350H (ZX279133) 第三方 U-Boot 微系统
 
-原厂 U-Boot（`mtd1 boot`，加密封闭，不可动）→ **zwrt-uboot2**（设备上的第二个 U-Boot）。
+原厂 U-Boot（`mtd1 boot`，加密封闭，不可动）→ **zx27913x-uboot2**（设备上的第二个 U-Boot）。
 
 基于 **U-Boot 2026.07** 裸机框架，驱动层按 **ZWRT 内核驱动源码**（patches-7.3）移植。
 提供 TTL 启动菜单、Web 恢复/刷机、TFTP/DHCP、NAND 读写、sysupgrade、UBI 重建、U-Boot 自身更新。
@@ -110,7 +110,7 @@ chmod +x /tmp/zx && /tmp/zx          # 自动识别 SG350H + 打开 http://<设�
 1. **① 备份**：逐分区下载保存（建议全部）→ 下一步；
 2. **② 刷入 U-Boot**：上传 `sg350h_loader_slot.bin` → 输入 `FLASH` → 开始刷写；
    工具会校验 ZTE slot+FIT、读取并按需原地改写 `BootImageNum=0`（无需上传 mt7）、按 128 KiB 块擦写并逐块读回；
-3. 重启：由原厂 U-Boot 加载 0x200000 的 zwrt-uboot2 → 菜单 / Web recovery。
+3. 重启：由原厂 U-Boot 加载 0x200000 的 zx27913x-uboot2 → 菜单 / Web recovery。
 
 详细图文步骤、回滚方式见 [docs/FIRST-FLASH.md](docs/FIRST-FLASH.md)。
 工具仓库：<https://github.com/LotusBush/zx27913x-uboot2-tools>（GitHub / Gitea `jieme/zx27913x-uboot2-tools`，v1.0.0）。
