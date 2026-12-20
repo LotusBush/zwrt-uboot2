@@ -37,6 +37,10 @@
 
 	aliases {
 		serial0 = &uart0;
+		mdio0 = &mdio0;
+		ethernet0 = &lan2;
+		ethernet1 = &lan3;
+		ethernet2 = &lan4;
 	};
 
 	chosen {
@@ -138,6 +142,64 @@
 		compatible = "zte,zx279132-uart";
 		reg = <0 0x10d0d000 0 0x1000>;
 		bootph-all;
+	};
+
+	nppt: ethernet-controller@19000000 {
+		compatible = "zte,zx279132-nppt";
+		reg = <0 0x19000000 0 0x1000000>, <0 0x18000000 0 0x1000000>,
+		      <0 0x10e10000 0 0x60>, <0 0x10e00078 0 0x8>;
+		reg-names = "nppt", "pps", "topcrm", "idm-cci";
+		memory-region = <&bmu_reserved>, <&hash_reserved>,
+				<&idm_reserved>, <&seddr_reserved>;
+		memory-region-names = "bmu", "se-hash", "idm", "se-ddr";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		lan2: ethernet@1 {
+			compatible = "zte,zx279132-internal-ge";
+			reg = <1>;
+			label = "lan2";
+			phy-mode = "gmii";
+			phy-handle = <&gephy1>;
+		};
+
+		lan3: ethernet@2 {
+			compatible = "zte,zx279132-internal-ge";
+			reg = <2>;
+			label = "lan3";
+			phy-mode = "gmii";
+			phy-handle = <&gephy2>;
+		};
+
+		lan4: ethernet@3 {
+			compatible = "zte,zx279132-internal-ge";
+			reg = <3>;
+			label = "lan4";
+			phy-mode = "gmii";
+			phy-handle = <&gephy3>;
+		};
+	};
+
+	mdio0: mdio@14f01000 {
+		compatible = "zte,zx279132-mdio";
+		reg = <0 0x14f01000 0 0x1000>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		gephy1: ethernet-phy@b {
+			compatible = "ethernet-phy-ieee802.3-c22";
+			reg = <11>;
+		};
+
+		gephy2: ethernet-phy@c {
+			compatible = "ethernet-phy-ieee802.3-c22";
+			reg = <12>;
+		};
+
+		gephy3: ethernet-phy@d {
+			compatible = "ethernet-phy-ieee802.3-c22";
+			reg = <13>;
+		};
 	};
 
 	spifc: spi@10d0f000 {

@@ -12,6 +12,7 @@ SG350H 的文件保持原样，本目录只含 G7615 自己的文件。
 - `arch/arm/dts/zx279132-zte-g7615.dts`
 - `drivers/serial/serial_zx279132.c`、`drivers/gpio/gpio-zx279132.c`
 - `configs/g7615_ram_defconfig`
+- `drivers/net/zx279132/`：G7615（ZX279132）直连 GE 网络驱动（nppt/route/se/tm-core/idm-ring/mcode/ge/smac/mdio；由 zx279133 复制后做 132 适配）
 - `include/configs/g7615.h`、`g7615-nppt.h`
 
 ## 共享文件注册行

@@ -113,3 +113,80 @@ int board_late_init(void)
 #endif
 	return 0;
 }
+
+#if CONFIG_IS_ENABLED(ZX279132_GE)
+#include <asm/io.h>
+#include <configs/g7615-nppt.h>
+#include <linux/errno.h>
+#include <lmb.h>
+#include <mapmem.h>
+#include <u-boot/crc.h>
+#include "../../../drivers/net/zx279132/zx279132.h"
+
+extern const u8 g7615_ppu_start[], g7615_ppu_end[];
+
+static void g7615_dma_publish(void *cpu, size_t size)
+{
+	/* The board MMU maps these windows as Normal Non-cacheable. */
+	wmb();
+}
+
+static struct zx279132_dma_window g7615_dma_window(phys_addr_t base,
+						   size_t size)
+{
+	return (struct zx279132_dma_window) {
+		.cpu = map_sysmem(base, size),
+		.phys = base,
+		.size = size,
+		.publish = g7615_dma_publish,
+	};
+}
+
+/* DT reservations may coalesce into a single LMB interval. */
+static bool g7615_dma_reserved(phys_addr_t base, phys_size_t size)
+{
+	const struct alist *used = &lmb_get()->used_mem;
+	const struct lmb_region *region;
+
+	alist_for_each(region, used) {
+		phys_size_t offset;
+
+		if (!(region->flags & LMB_NOMAP) || base < region->base)
+			continue;
+		offset = base - region->base;
+		if (offset < region->size && size <= region->size - offset)
+			return true;
+	}
+	return false;
+}
+
+int zx279132_ge_board_resources(struct zx279132_nppt_config *cfg,
+				struct zx279132_idm_ring *ring)
+{
+	size_t image_size = (uintptr_t)g7615_ppu_end - (uintptr_t)g7615_ppu_start;
+
+	if (!image_size)
+		return -ENOENT;
+	if (image_size != 103456 || crc32(0, g7615_ppu_start, image_size) != 0xef1d7647)
+		return -EINVAL;
+
+	if (!g7615_dma_reserved(G7615_BMU_BASE, G7615_BMU_SIZE) ||
+	    !g7615_dma_reserved(G7615_HASH_BASE, G7615_HASH_SIZE) ||
+	    !g7615_dma_reserved(G7615_IDM_BASE, G7615_IDM_SIZE) ||
+	    !g7615_dma_reserved(G7615_SEDDR_BASE, G7615_SEDDR_SIZE)) {
+		puts("G7615: NPPT DMA windows lack LMB reservations\n");
+		return -EPERM;
+	}
+
+	cfg->bmu = g7615_dma_window(G7615_BMU_BASE, G7615_BMU_SIZE);
+	cfg->hash = g7615_dma_window(G7615_HASH_BASE, G7615_HASH_SIZE);
+	cfg->seddr = g7615_dma_window(G7615_SEDDR_BASE, G7615_SEDDR_SIZE);
+	cfg->mcode = g7615_ppu_start;
+	cfg->mcode_size = image_size;
+	/* ZWRT uses ARM64 direct DMA with no NPPT bus translation. */
+	ring->cpu = map_sysmem(G7615_IDM_BASE, G7615_IDM_SIZE);
+	ring->dma = G7615_IDM_BASE;
+	ring->size = G7615_IDM_SIZE;
+	return 0;
+}
+#endif
