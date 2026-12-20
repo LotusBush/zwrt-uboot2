@@ -396,6 +396,7 @@ U_BOOT_DRIVER(zx279132_ge) = {
 static int do_zxgedbg(struct cmd_tbl *cmdtp, int flag, int argc,
 		      char *const argv[])
 {
+	printf("[TXOUT] current tx outport=%d\n", zx279132_idm_get_tx_outport());
 	struct zx_ge_parent *s = zx_ge_dbg_parent;
 
 	zx279132_ge_debug();
@@ -449,4 +450,29 @@ U_BOOT_CMD(
 	zxgedbg, 1, 1, do_zxgedbg,
 	"Dump ZX279132 GE/IDM ring state",
 	""
+);
+
+static int do_txout(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
+{
+	int v;
+
+	if (argc < 2) {
+		printf("[TXOUT] current=%d (usage: txout <3|4|5|6|0>)\n",
+		       zx279132_idm_get_tx_outport());
+		return 0;
+	}
+	v = (int)simple_strtoul(argv[1], NULL, 0);
+	if (v < 0 || v > 6) {
+		printf("[TXOUT] invalid %d\n", v);
+		return 1;
+	}
+	zx279132_idm_set_tx_outport(v);
+	printf("[TXOUT] set to %d\n", zx279132_idm_get_tx_outport());
+	return 0;
+}
+
+U_BOOT_CMD(
+	txout, 2, 1, do_txout,
+	"Set ZX279132 IDM TX output port encoding",
+	"[3|4|5|6] - set TX output port (0 = use hw_port)"
 );

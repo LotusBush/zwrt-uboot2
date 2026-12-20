@@ -9,6 +9,12 @@
 #include <linux/string.h>
 #include "zx279132.h"
 
+/* Runtime TX output-port override (0 = use hw_port). Vendor G7615 uses
+ * output_port=4 for SMAC2; default 3 keeps current behaviour. */
+static int g_tx_outport = 3;
+void zx279132_idm_set_tx_outport(int v) { g_tx_outport = v; }
+int zx279132_idm_get_tx_outport(void) { return g_tx_outport; }
+
 #define ZX_IDM_RX_LENGTH	GENMASK(13, 0)
 #define ZX_IDM_RX_BAD_FLAGS	(BIT(14) | BIT(15))
 #define ZX_IDM_RX_SOURCE_SHIFT	16
@@ -38,8 +44,11 @@ int zx279132_idm_encode_tx(struct zx279132_idm_desc *desc, void *bounce,
 	desc->address = cpu_to_le32(dma);
 	desc->length_flags = cpu_to_le32((wire_len << 1) |
 					 (ZX279132_TX_SELECTOR << 24));
-	desc->metadata[0] = cpu_to_le32(ZX279132_IDM_TX_CONTROL |
-				       (hw_port << 16));
+	{
+		int outport = g_tx_outport > 0 ? g_tx_outport : (int)hw_port;
+		desc->metadata[0] = cpu_to_le32(ZX279132_IDM_TX_CONTROL |
+					       ((u32)outport << 16));
+	}
 	/* Ordinary direct-GE traffic uses QID 0 with SQM disabled (406). */
 	desc->metadata[4] = cpu_to_le32(0x08000000);
 	return wire_len;

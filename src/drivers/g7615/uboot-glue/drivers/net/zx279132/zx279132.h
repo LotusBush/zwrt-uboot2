@@ -100,6 +100,8 @@ static inline ulong zx279132_idm_tx_done(unsigned int queue)
 	return queue ? 4UL * (queue + 42U) : 0x84UL;
 }
 
+void zx279132_idm_set_tx_outport(int v);
+int zx279132_idm_get_tx_outport(void);
 int zx279132_idm_encode_tx(struct zx279132_idm_desc *desc, void *bounce,
 			   const void *frame, unsigned int len, u32 dma,
 			   unsigned int hw_port);
