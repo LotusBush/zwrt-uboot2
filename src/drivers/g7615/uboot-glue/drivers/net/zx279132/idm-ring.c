@@ -112,11 +112,13 @@ int zx279132_idm_ring_prepare(void __iomem *nppt,
 	writel(ZX279132_IDM_RX_RING_SIZE - 1, idm + 0x0070);
 	writel(ring->dma_alias + RX_OFF, idm + 0x0008);
 	writel(0x04000000U, idm + 0x000c);
-	writel(0x01ffffff, idm + 0x0040);
-	writel(GENMASK(15, 0) & ~LOCAL_RX_MASK, idm + 0x0044);
-	writel(0x00ff0000, idm + 0x0048);
+	/* Native ZX279132: IDM_INT_ROUTE_CPU (0x44) = all queues to CPU;
+	 * no ZWRT-133 LOCAL_RX_MASK exclusion (native PPU CPU RX uses qid 0x193). */
+	writel(0xffffffffU, idm + 0x0040);
+	writel(0x00ffffffU, idm + 0x0044);
+	writel(0, idm + 0x0048);
 	writel(0, idm + 0x004c);
-	writel(LOCAL_RX_MASK, idm + 0x0050);
+	writel(0, idm + 0x0050);
 	/* 0x006c is ZX279133-only. */
 	writel(ring->dma_alias + TX_OFF, idm + ZX279132_IDM_TX_BASE);
 	ring->regs = idm;
