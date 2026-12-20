@@ -51,15 +51,13 @@ static int zx_ge_parent_probe(struct udevice *dev)
 	cfg->cci = dev_remap_addr_index(dev, 3);
 	if (!cfg->base || !cfg->pps || !cfg->topcrm || !cfg->cci)
 		return -EINVAL;
-	/* This G7615 U-Boot exposes only the three internal GE netdevs.
-	 * The reference G7615 DTS is direct-multi-port with primary_hw_port=6;
-	 * ZWRT zx279133-netdev.c uses that primary port in LAN TX metadata[0].
-	 * Keep this board profile explicit so a missing/ineffective optional DT
-	 * boolean cannot silently select per-port outports (broadcast is lost).
+	/* G7615 is wired-multi-port, but U-Boot exposes each internal GE as an
+	 * independent eth_ops device. Unlike Linux's aggregated ndev, send() must
+	 * use that active physical GE's outport; primary port 6 is the optical WAN.
 	 */
 	shared->multi_port_mode = true;
 	shared->primary_hw_port = 6;
-	printf("G7615 GE: direct multi-port, LAN TX outport=%u\n",
+	printf("G7615 GE: per-interface TX outport; PON primary=%u\n",
 	       shared->primary_hw_port);
 	return 0;
 }
@@ -284,7 +282,6 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 		       get_unaligned_be16((u8 *)packet + 12));
 	}
 	ret = zx279132_idm_send(&shared->ring, packet, length,
-				shared->multi_port_mode ? shared->primary_hw_port :
 				port->profile->hw_port);
 	if (!ret)
 		dbg_tx_ok++;
