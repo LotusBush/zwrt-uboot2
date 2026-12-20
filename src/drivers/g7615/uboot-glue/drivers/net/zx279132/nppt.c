@@ -146,6 +146,24 @@ int zx279132_nppt_prepare(const struct zx279132_nppt_config *cfg,
 	ret = zx279132_lan_global_route(cfg->base, cfg->pps, &state->lan_tm);
 	if (ret)
 		goto fail;
+	/*
+	 * ZWRT patch 723 (ZX279132 wired bring-up): ERAM SDT0 (blocks
+	 * 4096..8191) is not zeroed by hardware or the vendor U-Boot. Stale
+	 * VID 1..4095 rows make PVID admission fail on the internal LAN ports.
+	 */
+	stage = "SDT0 clear";
+	{
+		static const u32 zero_row[4] = { 0, 0, 0, 0 };
+		unsigned int vid;
+
+		for (vid = 1; vid < 4096; vid++) {
+			ret = zx279132_smmu0_write(cfg->pps,
+					(ZX279132_SMMU0_ERAM_START_BLOCK + vid) << 7,
+					zero_row, ARRAY_SIZE(zero_row), 0x8c000000);
+			if (ret)
+				goto fail;
+		}
+	}
 	stage = "SDT0 VID 0";
 	ret = zx279132_smmu0_write(cfg->pps, ZX279132_SMMU0_ERAM_START_BLOCK << 7, vid0,
 				   ARRAY_SIZE(vid0), 0x8c000000);
