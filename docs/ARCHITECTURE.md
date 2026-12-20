@@ -66,3 +66,7 @@
 软件层自己写（boot_menu / failsafe web / sysupgrade / recovery / layout / led）。
 每台设备都需要"底层到应用量身定制"：后续 G7615 等设备要全部重新适配（分区、Web 流程、驱动参数各写各的），
 不能直接复用 SG350H 的板级文件。
+
+## 多机型
+
+G7615 等后续机型的目录组织与隔离规则见 [MODELS.md](MODELS.md)；G7615 开发记录见 [G7615.md](G7615.md)。

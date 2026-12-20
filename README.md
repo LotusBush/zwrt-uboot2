@@ -122,8 +122,9 @@ chmod +x /tmp/zx && /tmp/zx          # 自动识别 SG350H + 打开 http://<设�
 ## 目录
 
 ```
-src/drivers/sg350h/uboot-glue/   叠加到上游 U-Boot 2026.07 的板级/驱动源码
-docs/                            架构 / 启动链 / 构建
+src/drivers/sg350h/uboot-glue/   叠加到上游 U-Boot 2026.07 的 SG350H 板级/驱动源码
+src/drivers/g7615/uboot-glue/    G7615 板级/驱动源码（开发中）
+docs/                            架构 / 启动链 / 构建 / 多机型规则（MODELS.md）/ G7615（G7615.md）
 ```
 
 ## 来源与致谢
