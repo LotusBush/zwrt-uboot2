@@ -283,8 +283,23 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 	}
 	ret = zx279132_idm_send(&shared->ring, packet, length,
 				port->profile->hw_port);
-	if (!ret)
+	if (!ret) {
+		void __iomem *smac = shared->cfg.base + ZX279132_SMAC_BASE(port->profile->smac_idx);
+		u32 tx_frames = readl(smac + 0x0718);
+		u32 tx_octets = readl(smac + 0x0714);
+		u32 sopc_en = readl(shared->cfg.base +
+				    ZX279132_SMAC_SOPC_SEND_ENABLE(port->profile->smac_idx));
+		u32 sopc_ready = readl(shared->cfg.base +
+				       ZX279132_SMAC_SOPC_READY(port->profile->smac_idx));
+
 		dbg_tx_ok++;
+		if (dbg_tx_ok <= 8 || !(dbg_tx_ok & 0x3f))
+			printf("[SMAC-TX] iface=%s smac=%u hwport=%u done=%u "
+			       "frames=%u octets=%u send_en=%08x ready=%08x\n",
+			       dev->name, port->profile->smac_idx,
+			       port->profile->hw_port, shared->ring.tx_done,
+			       tx_frames, tx_octets, sopc_en, sopc_ready);
+	}
 	if (ret == -ETIMEDOUT)
 		printf("%s: IDM TX timeout on queue %u (last done %u)\n",
 		       dev->name, ZX279132_CPU_TX_QUEUE, shared->ring.tx_done);
