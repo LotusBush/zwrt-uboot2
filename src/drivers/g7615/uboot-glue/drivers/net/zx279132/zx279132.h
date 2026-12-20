@@ -128,6 +128,8 @@ void zx279132_nppt_clocks_enable(void __iomem *topcrm, void __iomem *cci,
 void zx279132_nppt_clocks_restore(void __iomem *topcrm, void __iomem *cci,
 				 const struct zx279132_nppt_clocks *saved);
 
+int zx279132_direct_wan_route(void __iomem *nppt, void __iomem *pps,
+			      unsigned int port);
 int zx279132_direct_lan_route(void __iomem *nppt, void __iomem *pps,
 			     unsigned int port);
 

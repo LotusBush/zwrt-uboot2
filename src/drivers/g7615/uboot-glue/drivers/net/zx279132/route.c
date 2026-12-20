@@ -44,6 +44,7 @@
 #define PORT_TYPE_ERAM_BASE	zx279132_eram_post_qmg_block(23026U)
 #define ERAM_BLOCK_SHIFT	7
 #define LAN_ATTR		0x148c0000
+#define WAN_ATTR		0x148e0000
 
 int zx279132_spa_access(void __iomem *nppt, u32 mem, u32 word, u32 *value,
                       bool read)
@@ -148,6 +149,26 @@ static const u32 lan_protocol[16][4] = {
 	{ 0x58185818, 0x58185818, 0x58185818, 0x58185818 },
 };
 
+/* ZWRT zx279133_wan_proto_table (PON ingress port 0 / PON WAN port 6). */
+static const u32 wan_protocol[16][4] = {
+	{ 0x7c3c7c3c, 0x30307c3c, 0x70303030, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x70307030, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x70307030, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x70307030, 0x70307434 },
+	{ 0x74347030, 0x70307030, 0x70307030, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x70303030, 0x30303030 },
+	{ 0x30307030, 0x70307030, 0x70307030, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x78387838, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x70307030, 0x30307030 },
+	{ 0x2c2c7030, 0x2c2c6022, 0x70302c2c, 0x6c2c6c2c },
+	{ 0x70307030, 0x70307030, 0x70306030, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x70307030, 0x70307030 },
+	{ 0x6c2c6c2c, 0x70307030, 0x70307030, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x70307030, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x70307030, 0x70307030 },
+	{ 0x70307030, 0x70307030, 0x70307030, 0x70307030 },
+};
+
 /* Called after shared NP/PPU table setup and before admitting LAN packets. */
 int zx279132_direct_lan_route(void __iomem *nppt, void __iomem *pps,
 			     unsigned int port)
@@ -236,6 +257,78 @@ int zx279132_direct_lan_route(void __iomem *nppt, void __iomem *pps,
 	}
 
 	return 0;
+}
+
+/*
+ * ZWRT zx279133_direct_port_bringup(0/6) + direct_port_mode_write(wan=true).
+ * G7615 has_pon_port=true: port 0 is the PON ingress and port 6 is the PON
+ * WAN.  The PPU consults their protocol tables, MF extension and SDT6 port
+ * type when deciding CPU-originated broadcast/unknown-DA egress.  Leaving
+ * them at the reset defaults sends broadcast frames down the wrong path.
+ */
+int zx279132_direct_wan_route(void __iomem *nppt, void __iomem *pps,
+			      unsigned int port)
+{
+	static const u32 mf[4] = { 0, 0x0e014400, 0x000001f1, WAN_ATTR };
+	static const u32 port_type[4] = { 0x00000040, 0, 0, 0 };
+	u32 cpu, dst, block, entry[4];
+	unsigned int i;
+	int ret;
+
+	if (port != 0 && port != 6)
+		return -EINVAL;
+
+	/* mf_port_startpc_copy(hw_port, 0): propagate CPU start PC 0x463. */
+	ret = zx279132_spa_access(nppt, 0, 0, &cpu, true);
+	if (ret)
+		return ret;
+	ret = zx279132_spa_access(nppt, port, 0, &dst, true);
+	if (ret)
+		return ret;
+	ret = spa_write(nppt, port, 0, (dst & ~GENMASK(23, 0)) |
+			(cpu & GENMASK(23, 0)));
+	if (ret)
+		return ret;
+
+	/* direct_port_bringup SPA attributes. */
+	ret = spa_write(nppt, port, 1, 0x0000088f);
+	if (ret)
+		return ret;
+	ret = spa_write(nppt, port, 10, 0x01f4000c);
+	if (ret)
+		return ret;
+	ret = spa_write(nppt, port, 13, 0x00008008);
+	if (ret)
+		return ret;
+	ret = spa_write(nppt, port, 17, 0x0e014400);
+	if (ret)
+		return ret;
+	ret = spa_write(nppt, port, 18, 0x000001f1);
+	if (ret)
+		return ret;
+
+	/* direct_port_mode_write(wan=true): WAN proto table + iswanport attr. */
+	block = PROTOCOL_ERAM_BASE + port * ARRAY_SIZE(wan_protocol);
+	for (i = 0; i < ARRAY_SIZE(wan_protocol); i++) {
+		memcpy(entry, wan_protocol[i], sizeof(entry));
+		ret = smmu_transfer(pps, block + i, entry, NULL);
+		if (ret)
+			return ret;
+	}
+	ret = spa_write(nppt, port, 19, WAN_ATTR);
+	if (ret)
+		return ret;
+	/* port 0 mirrors iswanport into SPA memory 14 (PON ingress companion). */
+	if (port == 0) {
+		ret = spa_write(nppt, 14, 19, WAN_ATTR);
+		if (ret)
+			return ret;
+	}
+	/* MF extension: WAN word 3 has no PORT_TYPE_LAN bit. */
+	ret = smmu_transfer(pps, MF_ERAM_BASE + port, mf, NULL);
+	if (ret)
+		return ret;
+	return smmu_transfer(pps, PORT_TYPE_ERAM_BASE + port, port_type, NULL);
 }
 
 /* SDT 1 and downstream SPA defaults after all internal LAN routes. */
