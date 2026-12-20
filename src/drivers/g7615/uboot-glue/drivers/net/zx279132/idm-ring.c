@@ -21,8 +21,8 @@
 #define FREE1_OFF	0x1e8000U
 #define FREE2_OFF	0x228000U
 #define RX_BUF_OFF	0x268000U
-#define RX_HEADROOM	0x100U
-#define RX_BUF_SLOT	0x1000U
+#define RX_HEADROOM	0x40U
+#define RX_BUF_SLOT	0x1000U  /* 4K page, matches page_pool */
 #define TX_BUF_OFF	(RX_BUF_OFF + ZX279132_IDM_RX_BUFFER_COUNT * RX_BUF_SLOT)
 #define USED_SIZE	(TX_BUF_OFF + RX_BUF_SLOT)
 #define TX_TIMEOUT_US	100000
@@ -69,9 +69,12 @@ int zx279132_idm_ring_prepare(void __iomem *nppt,
 	if (env_get("idmalias") && simple_strtoul(env_get("idmalias"), NULL, 0))
 		ring->dma_alias = ring->dma + ZX279132_IDM_ALIAS_OFFSET;
 	memset(cpu, 0, RX_BUF_OFF);
+	/* immortalwrt-wen: BP ring holds the PAGE START physical address;
+	 * the IDM_RX_HEADROOM register tells HW to place the frame at +0x40.
+	 * Descriptor buf_pa therefore equals the page start, not page+headroom. */
 	for (i = 0; i < ZX279132_IDM_RX_BUFFER_COUNT; i++)
-		put_unaligned_be32(ring->dma_alias + RX_BUF_OFF + i * RX_BUF_SLOT +
-				   RX_HEADROOM, cpu + BP_OFF + i * sizeof(u32));
+		put_unaligned_be32(ring->dma_alias + RX_BUF_OFF + i * RX_BUF_SLOT,
+				   cpu + BP_OFF + i * sizeof(u32));
 	/* The hardware reads the buffer pool from DDR; push our writes out. */
 	flush_dcache_range((unsigned long)(cpu + BP_OFF),
 		ALIGN((unsigned long)(cpu + BP_OFF) +
@@ -99,16 +102,18 @@ int zx279132_idm_ring_prepare(void __iomem *nppt,
 	writel(20, idm + 0x0090);
 	writel(1, idm + 0x0094);
 	writel(0x00000f49, idm + 0x03fc);
+	writel(0, idm + 0x00bc);
+	writel((readl(idm + 0x02c8) & 0xc0ffffffU) | 0x12000000U, idm + 0x02c8);
 	writel(0x00000210, idm + 0x0074);
 	for (i = 0x14; i <= 0x34; i += 4)
 		writel(0x00800080, idm + i);
-	writel(50000, idm + 0x0038);
-	writel(128, idm + 0x0010);
+	writel(0x0000c350, idm + 0x0038);
+	writel(0x00000080, idm + 0x0010);
 
-	/* Pool depth must be programmed before the base addresses latch. */
-	writel(0, idm + 0x0124);
-	writel(0x00003d00, idm + 0x010c);
-	writel(0x00003d00, idm + 0x0110);
+	/* immortalwrt-wen idm_init(): headroom 0x40, 0x10c/0x110 = 0x100. */
+	writel(RX_HEADROOM, idm + 0x0124);
+	writel(0x00000100, idm + 0x010c);
+	writel(0x00000100, idm + 0x0110);
 	writel(ring->dma_alias + BP_OFF, idm + 0x0104);
 	writel(ring->dma_alias + BP_JUMBO_OFF, idm + 0x0108);
 	writel(ring->dma_alias + FREE0_OFF, idm + 0x0118);
@@ -118,7 +123,7 @@ int zx279132_idm_ring_prepare(void __iomem *nppt,
 	/* Native driver keeps IDM_CTRL bit28 clear and latches rings via
 	 * IDM_RING_CFG = 0x04000000 (not ZWRT's CTRL bit28). */
 	writel(readl(idm) & 0x8fffffffU, idm);
-	writel(ZX279132_IDM_RX_RING_SIZE - 1, idm + 0x0070);
+	writel(0x000003e8, idm + 0x0070);
 	writel(ring->dma_alias + RX_OFF, idm + 0x0008);
 	writel(0x04000000U, idm + 0x000c);
 	/* Native ZX279132: IDM_INT_ROUTE_CPU (0x44) = all queues to CPU;
@@ -139,7 +144,16 @@ int zx279132_idm_ring_prepare(void __iomem *nppt,
 	ring->paused = true;
 	ring->tx_pending = false;
 	ring->tx_done = readl(idm + zx279132_idm_tx_done(ZX279132_CPU_TX_QUEUE));
-	writel(ZX279132_IDM_RX_BUFFER_COUNT, idm + ZX279132_IDM_BP_REFILL);
+	/* immortalwrt-wen idm_init(): BP_ADD (0x100) is filled in chunks of
+	 * 0x3ff; normal pages added, jumbo count 0 (no jumbo pool in U-Boot). */
+	{
+		u32 rem = ZX279132_IDM_RX_BUFFER_COUNT;
+		while (rem) {
+			u32 nc = rem > 0x3ffU ? 0x3ffU : rem;
+			writel(nc, idm + ZX279132_IDM_BP_REFILL);
+			rem -= nc;
+		}
+	}
 	ring->active = true;
 	return 0;
 }
@@ -222,7 +236,6 @@ static int idm_poll_rx(struct zx279132_idm_ring *ring, unsigned int hw_port,
 		       u8 **packet)
 {
 	struct zx279132_idm_desc *rx = (void *)((u8 *)ring->cpu + RX_OFF);
-	const u32 first = ring->dma_alias + RX_BUF_OFF + RX_HEADROOM;
 	unsigned int tries;
 
 	if (!ring->active || ring->faulted)
@@ -247,8 +260,8 @@ static int idm_poll_rx(struct zx279132_idm_ring *ring, unsigned int hw_port,
 		if (!dma)
 			continue;
 		rmb();
-		offset = dma - first;
-		if (dma < first || offset % RX_BUF_SLOT ||
+		offset = dma - (ring->dma_alias + RX_BUF_OFF);
+		if (dma < ring->dma_alias + RX_BUF_OFF || offset % RX_BUF_SLOT ||
 		    offset / RX_BUF_SLOT >= ZX279132_IDM_RX_BUFFER_COUNT) {
 			/* Do not dereference or repost an address outside this pool. */
 			ring->faulted = true;
@@ -264,7 +277,7 @@ static int idm_poll_rx(struct zx279132_idm_ring *ring, unsigned int hw_port,
 		ring->held_dma = dma;
 		ring->held_queue = queue;
 		ring->held_len = len;
-		*packet = (u8 *)ring->cpu + (dma - ring->dma_alias);
+		*packet = (u8 *)ring->cpu + (dma - ring->dma_alias) + RX_HEADROOM;
 		invalidate_dcache_range((unsigned long)*packet,
 			ALIGN((unsigned long)*packet + len, ARCH_DMA_MINALIGN));
 		return len;
@@ -284,7 +297,7 @@ int zx279132_idm_free_pkt(struct zx279132_idm_ring *ring, const u8 *packet,
 			  unsigned int len)
 {
 	if (!ring->active || !ring->held || len != ring->held_len ||
-	    packet != (u8 *)ring->cpu + (ring->held_dma - ring->dma_alias))
+	    packet != (u8 *)ring->cpu + (ring->held_dma - ring->dma_alias) + RX_HEADROOM)
 		return -EINVAL;
 
 	idm_return_rx(ring, ring->held, ring->held_queue, ring->held_dma);
