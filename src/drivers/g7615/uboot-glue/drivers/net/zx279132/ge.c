@@ -399,7 +399,28 @@ U_BOOT_DRIVER(zx279132_ge) = {
 static int do_zxgedbg(struct cmd_tbl *cmdtp, int flag, int argc,
 		      char *const argv[])
 {
+	struct zx_ge_parent *s = zx_ge_dbg_parent;
+
 	zx279132_ge_debug();
+	if (s && s->cfg.pps) {
+		static const u32 pcs[] = { 0, 561, 668, 807, 6864, 16304 };
+		unsigned int i;
+
+		printf("[PPU] agclk=0x%08x pc=0x%08x rdy=0x%08x ikey=0x%08x smmu=0x%08x\n",
+		       readl(s->cfg.pps + 0x1c), readl(s->cfg.pps + 0x90d00),
+		       readl(s->cfg.pps + 0x90d04), readl(s->cfg.pps + 0x9043c),
+		       readl(s->cfg.pps + 0x4801c));
+		for (i = 0; i < ARRAY_SIZE(pcs); i++) {
+			u64 inst[4];
+
+			if (!zx279132_ppu_read_block(s->cfg.pps, pcs[i], inst))
+				printf("[PPU] PC%u: %016llx %016llx %016llx %016llx\n",
+				       pcs[i], (unsigned long long)inst[0],
+				       (unsigned long long)inst[1],
+				       (unsigned long long)inst[2],
+				       (unsigned long long)inst[3]);
+		}
+	}
 	return 0;
 }
 

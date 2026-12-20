@@ -530,6 +530,30 @@ static int zx279132_ppu_translate_mcode(u8 *img, u32 first,
 	return tramps;
 }
 
+
+/* Read back a 4-instruction PPU block using the calibrated read window. */
+int zx279132_ppu_read_block(void __iomem *pps, u32 pc, u64 inst[4])
+{
+	u32 gate = readl(pps + PPU_AGCLK);
+	u32 status;
+	unsigned int i;
+	int ret;
+
+	if (gate & PPU_CORE_AGCLK)
+		writel(gate & ~PPU_CORE_AGCLK, pps + PPU_AGCLK);
+	clrsetbits_le32(pps + PPU_CLUSTER_PC, GENMASK(12, 0), BIT(12) | (pc >> 2));
+	ret = readl_poll_sleep_timeout(pps + PPU_CLUSTER_PC, status,
+				       status & BIT(0), 1, PPU_TIMEOUT_US);
+	if (!ret) {
+		for (i = 0; i < 4; i++)
+			inst[i] = (u64)(readl(pps + 0x90d5c + 8 * i) &
+					GENMASK(26, 0)) << 32 |
+				  readl(pps + 0x90d58 + 8 * i);
+	}
+	writel(gate, pps + PPU_AGCLK);
+	return ret;
+}
+
 /* Caller owns the verified image and has blocked packet admission. */
 int zx279132_ppu_load_native(void __iomem *nppt, void __iomem *pps,
 			     const u8 *image, size_t size)

@@ -129,6 +129,7 @@ int zx279132_spa_access(void __iomem *nppt, u32 mem, u32 word, u32 *value,
 			bool read);
 int zx279132_ppu_load_native(void __iomem *nppt, void __iomem *pps,
 			     const u8 *image, size_t size);
+int zx279132_ppu_read_block(void __iomem *pps, u32 pc, u64 inst[4]);
 
 struct zx279132_lan_tm {
 	u32 usch_saved[7];
