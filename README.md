@@ -21,7 +21,7 @@
 **ZWRT 官方编译版固件不兼容：刷入后会把我们的 U-Boot（loader）覆盖掉，必须使用修改 DTS 后自编译的 ZWRT 固件。**
 
 - 官方 ZWRT 的设备树把 `0x00200000` 起 32 MiB 整个划给 `ubiconcat0`（`linux,ubi`），
-  而我们的 loader 就在 `0x00200000..0x00400000`。刷官方固件后第一次启动，内核 UBI 会把该区当 UBI PEB 擦写，zwrt-uboot2 丢失。
+  而我们的 loader 就在 `0x00200000..0x00400000`。刷官方固件后第一次启动，内核 UBI 会把该区当 UBI PEB 擦写，zx27913x-uboot2 丢失。
 - **必须自编译（zwrt-mainline）并修改内核 DTS** `target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-star-sg350h.dts`
   （parallel 与 spi 两套分区都要改）：
 
@@ -43,14 +43,14 @@
 - **sysupgrade**：先完整校验（机型 `BOARD=star_sg350h`、ZTE slot 头、FIT magic/CRC、DTB tag、root `hsqs`、容量），校验通过才擦写
 - **U-Boot 自身更新**：只写 loader 分区（mt3 前 2 MiB），不碰 kernel1 与 UBI
 - **UBI concat**：`ubiconcat0` + `ubiconcat1` 拼接为 209 MiB 的 `ubi`
-- **启动失败自动进 Web recovery**：倒计时自动 Boot system（含首次在原厂固件刷入 zwrt-uboot2、还没刷 ZWRT 系统时）若失败，直接启动 Web recovery（`http://192.168.0.1/`），不再停在菜单等按键
+- **启动失败自动进 Web recovery**：倒计时自动 Boot system（含首次在原厂固件刷入 zx27913x-uboot2、还没刷 ZWRT 系统时）若失败，直接启动 Web recovery（`http://192.168.0.1/`），不再停在菜单等按键
 
 ## 分区布局
 
 | 分区 | 偏移 | 大小 | 用途 |
 |---|---|---|---|
 | boot | 0x0 | 2 MiB | 原厂 U-Boot（只读，不写） |
-| loader | 0x200000 | 2 MiB | **zwrt-uboot2**（原 mt3 前 2 MiB） |
+| loader | 0x200000 | 2 MiB | **zx27913x-uboot2**（原 mt3 前 2 MiB） |
 | ubiconcat0 | 0x400000 | 30 MiB | UBI 第一段 |
 | kernel1 | 0x2200000 | 32 MiB | ZWRT FIT 内核槽（Boot system 读固定偏移 0x2200000，与 DTS 一致） |
 | others | 0x4200000 | 6 MiB | BootImageNum=0 |
@@ -63,7 +63,7 @@
 
 ```
 原厂 zxboot (boot, 加密, 不动)
-  └─ loader (mt3 前 2 MiB) = zwrt-uboot2
+  └─ loader (mt3 前 2 MiB) = zx27913x-uboot2
         ├─ 5 秒倒计时 → Boot system → 读 kernel1 FIT → bootm → ZWRT
         ├─ 任意键 → 菜单 / 命令行
         └─ 按住复位 2 秒 → Web recovery
