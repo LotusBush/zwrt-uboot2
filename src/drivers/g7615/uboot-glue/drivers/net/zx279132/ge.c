@@ -417,7 +417,10 @@ static int do_zxgedbg(struct cmd_tbl *cmdtp, int flag, int argc,
 			static const u16 pt_idx[] = { 0, 1, 128, 129, 256, 384 };
 			unsigned int k;
 
-			printf("[PKT] ", s);
+			printf("[GLB8000] 0x%08x (down_port bits11:6=%u)\n",
+		       readl(s->cfg.base + 0x8000),
+		       (readl(s->cfg.base + 0x8000) >> 6) & 0x3f);
+		printf("[PKT] ", s);
 			for (k = 0; k < ARRAY_SIZE(pt_idx); k++) {
 				u32 v = 0;
 				if (!zx279132_spa_access(s->cfg.base, 0x40, pt_idx[k], &v, true))
