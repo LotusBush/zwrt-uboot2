@@ -28,6 +28,13 @@
 #define RST_CTRL		0x2c0004UL
 #define GREG_INIT_STAT		0x0080UL
 
+#define TM_RED_CMD		0x20014UL
+#define TM_RED_STAT		0x20018UL
+#define TM_RED_D0		0x2001cUL
+#define TM_RED_D1		0x20020UL
+#define TM_RED_D2		0x20024UL
+#define TM_RED_D3		0x20028UL
+
 #define IDM_BASE		0x280000UL
 #define IDM_INT_MASK		0x040UL
 
@@ -222,6 +229,112 @@ int zx279132_native_ppu_init(void __iomem *nppt, void __iomem *pps)
 	return 0;
 }
 
+/* TM/RED table entry write (commit is the D0 write). */
+static int tm_red_write(void __iomem *nppt, u32 cmd,
+			u32 d1c, u32 d20, u32 d24, u32 d28)
+{
+	u32 stat;
+	int ret;
+
+	ret = readl_poll_sleep_timeout(nppt + TM_RED_STAT, stat, stat & 1U,
+					1, 5000);
+	if (ret)
+		return ret;
+	writel(cmd, nppt + TM_RED_CMD);
+	writel(d28, nppt + TM_RED_D3);
+	writel(d24, nppt + TM_RED_D2);
+	writel(d20, nppt + TM_RED_D1);
+	writel(d1c, nppt + TM_RED_D0);
+	return 0;
+}
+
+/* TM/RED output-buffer queue tables + USCH/UOPC, from real ZX279132 driver.
+ * The native PPU needs these queue tables to find an egress queue; without
+ * them a forwarded frame is accepted by IDM but dropped with no queue. */
+static int native_tm_queues_init(void __iomem *nppt)
+{
+	u32 q;
+	int ret;
+
+	writel(4U, nppt + 0x20004);
+	writel(0x4eff4effU, nppt + 0x20084);
+	writel(0x4effU, nppt + 0x20088);
+	/* Table 0: clear output buffer queue RED table. */
+	for (q = 0; q <= 0x190U; q++) {
+		ret = tm_red_write(nppt, q, 0, 0, 0, 0);
+		if (ret)
+			return ret;
+	}
+	/* Table 2: in_buffer_queue_cfg. */
+	for (q = 0; q < 0x190U; q++) {
+		u32 cfg = (q >= 0x140U) ? 0x040000b0U : 0x04000020U;
+
+		ret = tm_red_write(nppt, q | 0x00800000U, cfg, 0, 0, 0);
+		if (ret)
+			return ret;
+	}
+	ret = tm_red_write(nppt, 0x190U | 0x00800000U, 0x010000b0U, 0, 0, 0);
+	if (ret)
+		return ret;
+	/* Table 4: buffer_queue_cfg. */
+	for (q = 0; q <= 0x190U; q++) {
+		ret = tm_red_write(nppt, q | 0x01000000U,
+				   0xff803fffU, 0x0100ff80U,
+				   0x00100200U, 0x00000020U);
+		if (ret)
+			return ret;
+	}
+	writel(0x1fffU, nppt + 0x20040);
+	writel(0x1fffU, nppt + 0x20050);
+	writel(0x1fffU, nppt + 0x20060);
+	writel(0x1fffU, nppt + 0x20064);
+	writel(0x1fffU, nppt + 0x20068);
+	clrsetbits_le32(nppt + 0x2c000, 0x3000U, BIT(0));
+	writel(0, nppt + 0x343c4);
+
+	/* USCH/UOPC cold init. */
+	clrsetbits_le32(nppt + 0x28000, 0x0cU, 0x73U);
+	writel(0x0ee6b280U, nppt + 0x28004);
+	writel(0x14U, nppt + 0x28024);
+	writel(0x400U, nppt + 0x28028);
+	for (q = 0; q < 40; q++)
+		writel(0x000000ffU, nppt + 0x28340 + q * 4U);
+	{
+		u32 v;
+		v = readl(nppt + 0x30010);
+		if (((v >> 16) & 0x3U) != 0x3U) {
+			clrbits_le32(nppt + 0x30010, 0x3U);
+			readl_poll_sleep_timeout(nppt + 0x30010, v,
+				((v >> 16) & 0x3U) == 0x3U, 1, 5000);
+		}
+		readl_poll_sleep_timeout(nppt + 0x30000, v, !(v & BIT(3)), 1, 5000);
+		clrsetbits_le32(nppt + 0x30000, BIT(3), 0x38U);
+		readl_poll_sleep_timeout(nppt + 0x30000, v, !(v & BIT(3)), 1, 5000);
+	}
+	writel((readl(nppt + 0x30200) & 0xff000000U) | 0x00090a08U,
+	       nppt + 0x30200);
+	writel(0x0001ffffU, nppt + 0x30204);
+	setbits_le32(nppt + 0x30208, 0xffU);
+	writel(0xaaa95554U, nppt + 0x3020c);
+	clrsetbits_le32(nppt + 0x30210, 0x2U, 0x3U);
+	writel(0x1c120800U, nppt + 0x30218);
+	writel(0x443a3026U, nppt + 0x3021c);
+	writel(0x6a61584eU, nppt + 0x30220);
+	writel(0x8e857c73U, nppt + 0x30224);
+	clrsetbits_le32(nppt + 0x30228, 0x97U, 0xffU);
+	clrsetbits_le32(nppt + 0x30254, 0x00100010U, 0x0fff0fffU);
+	clrsetbits_le32(nppt + 0x30258, 0x00000010U, 0x00000fffU);
+	writel((readl(nppt + 0x3004c) & 0xff000000U) | 0x00060606U,
+	       nppt + 0x3004c);
+	{
+		u32 v;
+		clrbits_le32(nppt + 0x30000, BIT(3));
+		readl_poll_sleep_timeout(nppt + 0x30000, v, !(v & BIT(3)), 1, 5000);
+		setbits_le32(nppt + 0x30004, BIT(0));
+	}
+	return 0;
+}
+
 /* Minimal native NP core reset/init before the PPU program. */
 int zx279132_native_np_init(void __iomem *nppt, void __iomem *pps)
 {
@@ -280,5 +393,6 @@ int zx279132_native_np_init(void __iomem *nppt, void __iomem *pps)
 				       (v & 0xfU) == 0xfU, 10, 10000);
 	if (ret)
 		return ret;
-	return 0;
+	/* TM/RED egress queue tables + USCH/UOPC: required for PPU forwarding. */
+	return native_tm_queues_init(nppt);
 }
