@@ -293,6 +293,9 @@ struct zx279132_nppt_state {
 	bool port_clocks_set;
 };
 
+int zx279132_native_np_init(void __iomem *nppt, void __iomem *pps);
+int zx279132_native_ppu_init(void __iomem *nppt, void __iomem *pps);
+
 int zx279132_nppt_prepare(const struct zx279132_nppt_config *cfg,
 			 struct zx279132_nppt_state *state, const u8 *mac,
 			 const char **failed_stage);

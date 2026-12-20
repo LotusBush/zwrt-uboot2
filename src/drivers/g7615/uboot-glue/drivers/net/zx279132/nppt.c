@@ -102,6 +102,28 @@ int zx279132_nppt_prepare(const struct zx279132_nppt_config *cfg,
 	state->clocked = true;
 	nppt_close_macs(cfg->base);
 
+	/*
+	 * Native ZX279132 path from immortalwrt-wen: 62-instruction direct-
+	 * forward PPU program, no ZWRT-133 mcode/L2 lookup.  The native PPU
+	 * does not consume the SE frontend/hash/SDT0/SPA/ZWRT route tables,
+	 * so skip all of them.  Only the NP core reset + PPU/SPA config are
+	 * required; IDM rings are set up separately by idm_ring_prepare().
+	 */
+	stage = "native NP core";
+	ret = zx279132_native_np_init(cfg->base, cfg->pps);
+	if (ret)
+		goto fail;
+	stage = "native PPU/SPA";
+	ret = zx279132_native_ppu_init(cfg->base, cfg->pps);
+	if (ret)
+		goto fail;
+	/* G7615 internal GE uses LAN ports 2/3/4; set the 25MHz GEPHY refclk. */
+	state->route_clock = readl(cfg->base + NPPT_ROUTE_CLK);
+	state->phy_refclk = readl(cfg->base + NPPT_GEPHY_REFCLK);
+	setbits_le32(cfg->base + NPPT_GEPHY_REFCLK, NPPT_GEPHY_REFCLK_25M);
+	state->port_clocks_set = true;
+	return 0;
+
 	stage = "TM core";
 	ret = zx279132_tm_core_prepare(cfg->base, &state->tm, &cfg->bmu);
 	if (ret)

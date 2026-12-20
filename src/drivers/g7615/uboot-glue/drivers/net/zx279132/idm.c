@@ -44,30 +44,21 @@ int zx279132_idm_encode_tx(struct zx279132_idm_desc *desc, void *bounce,
 	if (wire_len - 1 > U32_MAX - dma)
 		return -ERANGE;
 
-	{
-		/* Vendor U-Boot: bit23 set => PPU fetches frame at address+0x80.
-		 * Keep payload and descriptor in sync. */
-		unsigned int headroom = g_tx_f23 ? 128 : 0;
-		memcpy((u8 *)bounce + headroom, frame, len);
-		memset((u8 *)bounce + headroom + len, 0, wire_len - len);
-		memset(desc, 0, sizeof(*desc));
-		desc->address = cpu_to_le32(dma);
-		/* Vendor U-Boot writes the ACTUAL frame length into ptk_len, not the
-		 * padded wire length (46-byte frame -> ptk_len=46, word1 0x0f80005c).
-		 * Padding it to ETH_ZLEN makes the PPU misparse short frames such
-		 * as the 42-byte broadcast ARP, so they never reach the egress port.
-		 * The bounce buffer still carries wire_len bytes for DMA. */
-		desc->length_flags = cpu_to_le32((len << 1) |
-						 (ZX279132_TX_SELECTOR << 24) |
-						 (g_tx_f23 ? BIT(23) : 0));
-	}
-	{
-		int outport = g_tx_outport > 0 ? g_tx_outport : (int)hw_port;
-		desc->metadata[0] = cpu_to_le32(ZX279132_IDM_TX_CONTROL |
-					       ((u32)outport << 16));
-	}
-	/* Ordinary direct-GE traffic uses QID 0 with SQM disabled (406). */
-	desc->metadata[4] = cpu_to_le32(g_tx_m4 < 0 ? 0x08000000U : (u32)g_tx_m4);
+	/* Run-time descriptor tweaks removed: SG350H (verified working with
+	 * tftp/dhcp/web) uses the plain fixed values below.  Keep G7615 byte-
+	 * identical to that baseline for the descriptor; only the ZX279132
+	 * chip-specific init (mcode translation / ERAM offsets) differs. */
+	memcpy(bounce, frame, len);
+	memset((u8 *)bounce + len, 0, wire_len - len);
+	memset(desc, 0, sizeof(*desc));
+	desc->address = cpu_to_le32(dma);
+	desc->length_flags = cpu_to_le32((wire_len << 1) |
+					 (ZX279132_TX_SELECTOR << 24));
+	desc->metadata[0] = cpu_to_le32(ZX279132_IDM_TX_CONTROL |
+				       (hw_port << 16));
+	/* Native ZX279132 PPU: LAN TX leaves PON gem/tcont fields at 0
+	 * (immortalwrt-wen zx279132_start_xmit sets no metadata[4]). */
+	desc->metadata[4] = 0;
 	return wire_len;
 }
 
