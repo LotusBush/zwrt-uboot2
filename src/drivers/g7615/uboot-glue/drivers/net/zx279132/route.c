@@ -223,6 +223,21 @@ int zx279132_direct_lan_route(void __iomem *nppt, void __iomem *pps,
 		if (ret)
 			return ret;
 	}
+
+	/*
+	 * ZWRT spa_pkt_type_runtime() in multi-port mode: activate the extra
+	 * CPU/OMCI packet-type slots so IDM TX frames (metadata[0]=0x0040xxxx)
+	 * enter PPU PC 1 instead of being dropped.
+	 */
+	{
+		static const u16 cpu_extra[] = { 256, 257, 384, 385 };
+
+		for (i = 0; i < ARRAY_SIZE(cpu_extra); i++) {
+			ret = spa_write(nppt, 0x40, cpu_extra[i], 0x00f7c001);
+			if (ret)
+				return ret;
+		}
+	}
 	return 0;
 }
 
