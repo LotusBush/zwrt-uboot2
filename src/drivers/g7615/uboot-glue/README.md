@@ -24,7 +24,7 @@ arch/arm/dts/Makefile、drivers/serial/{Kconfig,Makefile}、drivers/gpio/{Kconfi
 ## 构建
 
 ```
-sh /home/work/zx21973x/temp/micro-build-g7615.sh   # O=/home/work/zx21973x/temp/micro-build-g7615
+sh /home/work/zx21973x/Project/uboot/zx27913x-uboot2/scripts/build-g7615.sh   # 同步 G7615 overlay 后构建；O=/home/work/zx21973x/temp/micro-build-g7615
 ```
 
 骨架阶段（仅 UART/GPIO/WDT/PSCI）已验证 `EXIT=0`；SG350H 回归编译 `EXIT=0`。
