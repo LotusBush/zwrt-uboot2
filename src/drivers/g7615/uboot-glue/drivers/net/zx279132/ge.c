@@ -287,6 +287,10 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 	struct zx_ge_port *port = dev_get_priv(dev);
 	u64 ppu_in_before[ZX_GE_PPU_ME_COUNT], ppu_out_before[ZX_GE_PPU_ME_COUNT];
 	u64 ppu_in_after[ZX_GE_PPU_ME_COUNT], ppu_out_after[ZX_GE_PPU_ME_COUNT];
+	u32 boundary_before[6], boundary_after[6];
+	static const u32 boundary_regs[6] = {
+		0x2c054, 0x340bc, 0x34108, 0x34134, 0xc0f0, 0x00fc,
+	};
 	int ret;
 
 	if (shared->owner != dev)
@@ -299,9 +303,21 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 		       get_unaligned_be16((u8 *)packet + 12));
 	}
 	zx_ge_ppu_me_snapshot(shared->cfg.pps, ppu_in_before, ppu_out_before);
+	{
+		unsigned int i;
+
+		for (i = 0; i < ARRAY_SIZE(boundary_regs); i++)
+			boundary_before[i] = readl(shared->cfg.base + boundary_regs[i]);
+	}
 	ret = zx279132_idm_send(&shared->ring, packet, length,
 				port->profile->hw_port);
 	zx_ge_ppu_me_snapshot(shared->cfg.pps, ppu_in_after, ppu_out_after);
+	{
+		unsigned int i;
+
+		for (i = 0; i < ARRAY_SIZE(boundary_regs); i++)
+			boundary_after[i] = readl(shared->cfg.base + boundary_regs[i]);
+	}
 	if (dbg_tx_try <= 12) {
 		unsigned int me;
 		bool changed = false;
@@ -321,7 +337,12 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 		}
 		if (!changed)
 			printf(" no-me-delta");
-		printf("\n");
+		printf(" | gate=%08x/%08x/%08x/%08x/%08x/%08x",
+		       boundary_before[0], boundary_before[1], boundary_before[2],
+		       boundary_before[3], boundary_before[4], boundary_before[5]);
+		printf("->%08x/%08x/%08x/%08x/%08x/%08x\n",
+		       boundary_after[0], boundary_after[1], boundary_after[2],
+		       boundary_after[3], boundary_after[4], boundary_after[5]);
 	}
 	if (!ret) {
 		void __iomem *smac = shared->cfg.base + ZX279132_SMAC_BASE(port->profile->smac_idx);
