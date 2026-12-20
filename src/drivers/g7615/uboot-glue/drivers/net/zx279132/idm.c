@@ -12,8 +12,11 @@
 /* Runtime TX output-port override (0 = use hw_port). Vendor G7615 uses
  * output_port=4 for SMAC2; default 3 keeps current behaviour. */
 static int g_tx_outport = 3;
+static int g_tx_f23 = 0;
 void zx279132_idm_set_tx_outport(int v) { g_tx_outport = v; }
 int zx279132_idm_get_tx_outport(void) { return g_tx_outport; }
+void zx279132_idm_set_f23(int v) { g_tx_f23 = v; }
+int zx279132_idm_get_f23(void) { return g_tx_f23; }
 
 #define ZX_IDM_RX_LENGTH	GENMASK(13, 0)
 #define ZX_IDM_RX_BAD_FLAGS	(BIT(14) | BIT(15))
@@ -43,7 +46,8 @@ int zx279132_idm_encode_tx(struct zx279132_idm_desc *desc, void *bounce,
 	memset(desc, 0, sizeof(*desc));
 	desc->address = cpu_to_le32(dma);
 	desc->length_flags = cpu_to_le32((wire_len << 1) |
-					 (ZX279132_TX_SELECTOR << 24));
+					 (ZX279132_TX_SELECTOR << 24) |
+					 (g_tx_f23 ? BIT(23) : 0));
 	{
 		int outport = g_tx_outport > 0 ? g_tx_outport : (int)hw_port;
 		desc->metadata[0] = cpu_to_le32(ZX279132_IDM_TX_CONTROL |

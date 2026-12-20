@@ -484,3 +484,24 @@ U_BOOT_CMD(
 	"Set ZX279132 IDM TX output port encoding",
 	"[3|4|5|6] - set TX output port (0 = use hw_port)"
 );
+
+static int do_txf23(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
+{
+	int v;
+
+	if (argc < 2) {
+		printf("[TXF23] current=%d (usage: txf23 <0|1>)\n",
+		       zx279132_idm_get_f23());
+		return 0;
+	}
+	v = (int)simple_strtoul(argv[1], NULL, 0);
+	zx279132_idm_set_f23(!!v);
+	printf("[TXF23] set to %d\n", zx279132_idm_get_f23());
+	return 0;
+}
+
+U_BOOT_CMD(
+	txf23, 2, 1, do_txf23,
+	"Set ZX279132 IDM TX length_flags bit23",
+	"<0|1> - bit23 (vendor U-Boot uses 1, data offset 128)"
+);
