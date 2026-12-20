@@ -341,18 +341,16 @@ int zx279132_lan_global_route(void __iomem *nppt, void __iomem *pps,
 	ret = smmu_transfer(pps, GLOBAL_ERAM_BASE, NULL, data);
 	if (ret)
 		return ret;
-	/* ZWRT G7615 has a PON port (DTS pon node okay) => multi_active_wan_port()
-	 * returns the PON port; np_set_global_wan_port() then takes the is_pon_wan
-	 * path: sdt_wan = 0 (pon_sdt_wan_port default), down_port = 0. */
-	data[0] = (data[0] & ~(GENMASK(29, 20) | GENMASK(13, 8)));
+	/* U-Boot exposes no PON netdev/WAN. Match patch 406's no_wan branch:
+	 * sdt_wan=0x3f and down_port=0x3f flood CPU broadcast to all UNI ports.
+	 */
+	data[0] = (data[0] & ~(GENMASK(29, 20) | GENMASK(13, 8))) |
+		  (0x3fU << 8);
 	data[1] &= ~GENMASK(5, 0);
 	data[3] &= ~(BIT(18) | BIT(28));
-	clrsetbits_le32(nppt + 0x8000, GENMASK(11, 6) | BIT(27), 0 << 6);
+	clrsetbits_le32(nppt + 0x8000, GENMASK(11, 6) | BIT(27), 0x3fU << 6);
 	/* ZX279132 has no GLB OAM bits [19:14] in NPPT_GLB 0x10. */
 	clrbits_le32(nppt + 0x10, 0x10f);
-	/* ZWRT zx279133_route_set() multi_port ZX279132: has_pon_port =>
-	 * pon_glb + 0x80 (0x17000080 BIT(0)) = 1. */
-	writel(1, (void __iomem *)map_physmem(0x17000080, 4, MAP_NOCACHE));
 	ret = zx279132_uopc_apply_no_wan(nppt, state);
 	if (ret)
 		return ret;

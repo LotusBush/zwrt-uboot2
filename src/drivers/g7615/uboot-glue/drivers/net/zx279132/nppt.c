@@ -155,14 +155,9 @@ int zx279132_nppt_prepare(const struct zx279132_nppt_config *cfg,
 		if (ret)
 			goto fail;
 	}
-	/* ZWRT sg351_ports_bringup(): PON ingress (0) + PON WAN (6) WAN mode. */
-	stage = "PON WAN route";
-	ret = zx279132_direct_wan_route(cfg->base, cfg->pps, 0);
-	if (ret)
-		goto fail;
-	ret = zx279132_direct_wan_route(cfg->base, cfg->pps, 6);
-	if (ret)
-		goto fail;
+	/* U-Boot exposes only SoC GE ports 2/3/4. Do not initialize optical
+	 * PON ingress/WAN ports; the global route below uses no-WAN defaults.
+	 */
 	stage = "global LAN route";
 	ret = zx279132_lan_global_route(cfg->base, cfg->pps, &state->lan_tm);
 	if (ret)
