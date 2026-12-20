@@ -66,7 +66,9 @@ static inline u32 zx279132_smmu0_eram_alloc(u32 *cursor, u32 depth)
 #define ZX279132_IDM_TX_DOORBELL_SHIFT  17
 #define ZX279132_IDM_TX_CONTROL         0x00400000U
 #define ZX279132_TX_SELECTOR            0x0fU
-#define ZX279132_CPU_TX_QUEUE           1U
+/* Native ZX279132 PPU CPU TX entry is doorbell 0x80 (queue 0), matching
+ * immortalwrt-wen IDM_CPU_TX_DOORBELL/IDM_CPU_TX_DONE. ZWRT-133 used Q1. */
+#define ZX279132_CPU_TX_QUEUE           0U
 #define ZX279132_TX_FRAME_MIN           60U
 #define ZX279132_TX_FRAME_MAX           1518U
 #define ZX279132_SMAC_BASE(i)           (0x40000UL * ((i) + 1U))
