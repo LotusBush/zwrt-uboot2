@@ -59,7 +59,9 @@ static inline u32 zx279132_smmu0_eram_alloc(u32 *cursor, u32 depth)
 #define ZX279132_IDM_CPU_TX_FIRST       1U
 #define ZX279132_IDM_RX_QUEUES          24U
 #define ZX279132_IDM_RX_RING_SIZE       2048U
-#define ZX279132_IDM_CPU_RX_QUEUES     16U
+/* Native ZX279132 driver polls all 24 RX queues (CPU RX qid 0x193 can
+ * land in queues 16..23); ZWRT-133 only polled 16. */
+#define ZX279132_IDM_CPU_RX_QUEUES     24U
 #define ZX279132_IDM_BP_RING_SIZE       4096U
 #define ZX279132_IDM_RX_BUFFER_COUNT    2048U
 #define ZX279132_IDM_RX_BUFFER_STRIDE   0x940U

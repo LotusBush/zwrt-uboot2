@@ -157,6 +157,9 @@ static int ppu_load_program(void __iomem *pps)
 		if (ret)
 			return ret;
 	}
+	printf("G7615 native PPU loaded: PC0=hi%08x/lo%08x grp_rdy=%08x ikey=%08x\n",
+	       readl(pps + 0x090d10), readl(pps + 0x090d0c),
+	       readl(pps + 0x090d04), readl(pps + 0x09043c));
 	return 0;
 }
 

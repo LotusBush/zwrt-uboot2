@@ -9,6 +9,8 @@
 #include <linux/errno.h>
 #include <linux/iopoll.h>
 #include <linux/string.h>
+#include <env.h>
+#include <vsprintf.h>
 #include "zx279132.h"
 
 #define TX_OFF		0
@@ -58,7 +60,14 @@ int zx279132_idm_ring_prepare(void __iomem *nppt,
 		return -EIO;
 
 	cpu = ring->cpu;
-	ring->dma_alias = ring->dma + ZX279132_IDM_ALIAS_OFFSET;
+	/* Real ZX279132 driver (immortalwrt-wen) has no dma-ranges on the
+	 * ethernet node: IDM/DMA addresses are plain physical.  ZWRT-133 mcode
+	 * needed the +0x20000000 alias.  Default plain physical for native PPU;
+	 * env idmalias=1 restores the legacy alias.
+	 */
+	ring->dma_alias = ring->dma;
+	if (env_get("idmalias") && simple_strtoul(env_get("idmalias"), NULL, 0))
+		ring->dma_alias = ring->dma + ZX279132_IDM_ALIAS_OFFSET;
 	memset(cpu, 0, RX_BUF_OFF);
 	for (i = 0; i < ZX279132_IDM_RX_BUFFER_COUNT; i++)
 		put_unaligned_be32(ring->dma_alias + RX_BUF_OFF + i * RX_BUF_SLOT +

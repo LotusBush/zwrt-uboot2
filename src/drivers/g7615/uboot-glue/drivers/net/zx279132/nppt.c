@@ -122,6 +122,13 @@ int zx279132_nppt_prepare(const struct zx279132_nppt_config *cfg,
 	state->phy_refclk = readl(cfg->base + NPPT_GEPHY_REFCLK);
 	setbits_le32(cfg->base + NPPT_GEPHY_REFCLK, NPPT_GEPHY_REFCLK_25M);
 	state->port_clocks_set = true;
+	/* immortalwrt-wen probe(): after all NP/PPU/SPA/IDM init completes,
+	 * enable SIPC global TX+RX (0x3).  native_np_init() deliberately wrote
+	 * 0x2 (RX only) during reset to avoid TX during BIST.  Without this the
+	 * SIPC TX gate stays closed: frames reach IDM/SMAC counters but never
+	 * leave the chip (txdone == SMAC tx_fr, PC sees nothing).
+	 */
+	writel(0x3U, cfg->base + 0x04000);
 	return 0;
 
 	stage = "TM core";
