@@ -102,6 +102,8 @@ static inline ulong zx279132_idm_tx_done(unsigned int queue)
 
 void zx279132_idm_set_tx_outport(int v);
 void zx279132_idm_set_f23(int v);
+void zx279132_idm_set_m4(int v);
+int zx279132_idm_get_m4(void);
 int zx279132_idm_get_f23(void);
 int zx279132_idm_get_tx_outport(void);
 int zx279132_idm_encode_tx(struct zx279132_idm_desc *desc, void *bounce,

@@ -505,3 +505,17 @@ U_BOOT_CMD(
 	"Set ZX279132 IDM TX length_flags bit23",
 	"<0|1> - bit23 (vendor U-Boot uses 1, data offset 128)"
 );
+
+static int do_txm4(struct cmd_tbl *cmdtp, int flag, int argc, char *const argv[])
+{
+	int v;
+	if (argc < 2) {
+		printf("[TXM4] current=%d (0=vendor, default=-1)\n", zx279132_idm_get_m4());
+		return 0;
+	}
+	v = (int)simple_strtoul(argv[1], NULL, 0);
+	zx279132_idm_set_m4(v);
+	printf("[TXM4] set to %d\n", zx279132_idm_get_m4());
+	return 0;
+}
+U_BOOT_CMD(txm4, 2, 1, do_txm4, "Set ZX279132 TX metadata[4]", "<val> - 0=vendor");

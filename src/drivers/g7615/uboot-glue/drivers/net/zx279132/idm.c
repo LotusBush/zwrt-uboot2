@@ -13,10 +13,13 @@
  * output_port=4 for SMAC2; default 3 keeps current behaviour. */
 static int g_tx_outport = 3;
 static int g_tx_f23 = 0;
+static int g_tx_m4 = -1;  /* -1 = default 0x08000000; 0 = vendor value */
 void zx279132_idm_set_tx_outport(int v) { g_tx_outport = v; }
 int zx279132_idm_get_tx_outport(void) { return g_tx_outport; }
 void zx279132_idm_set_f23(int v) { g_tx_f23 = v; }
 int zx279132_idm_get_f23(void) { return g_tx_f23; }
+void zx279132_idm_set_m4(int v) { g_tx_m4 = v; }
+int zx279132_idm_get_m4(void) { return g_tx_m4; }
 
 #define ZX_IDM_RX_LENGTH	GENMASK(13, 0)
 #define ZX_IDM_RX_BAD_FLAGS	(BIT(14) | BIT(15))
@@ -59,7 +62,7 @@ int zx279132_idm_encode_tx(struct zx279132_idm_desc *desc, void *bounce,
 					       ((u32)outport << 16));
 	}
 	/* Ordinary direct-GE traffic uses QID 0 with SQM disabled (406). */
-	desc->metadata[4] = cpu_to_le32(0x08000000);
+	desc->metadata[4] = cpu_to_le32(g_tx_m4 < 0 ? 0x08000000U : (u32)g_tx_m4);
 	return wire_len;
 }
 
