@@ -345,6 +345,9 @@ void zx279132_ge_debug(void)
 		void __iomem *smac = s->cfg.base + ZX279132_SMAC_BASE(dbg_smac_idx);
 
 		printf("[GE] NPPT_GLB=0x%08x\n", readl(s->cfg.base + 0x10));
+	printf("[GE] TOPCRM mux=0x%08x gate44=0x%08x gate48=0x%08x\n",
+	       readl(s->cfg.topcrm + 0x0c), readl(s->cfg.topcrm + 0x44),
+	       readl(s->cfg.topcrm + 0x48));
 	printf("[GE] SMAC%u stat tx_oct=%u tx_fr=%u rx_fr=%u rx_oct=%u\n",
 		       dbg_smac_idx, readl(smac + 0x0714), readl(smac + 0x0718),
 		       readl(smac + 0x0780), readl(smac + 0x0784));

@@ -10,16 +10,27 @@
 #define TOPCRM_NPPT_PARENT	GENMASK(26, 24)
 #define TOPCRM_NPPT_416MHZ	6
 #define TOPCRM_PON_GATE		0x48
+#define TOPCRM_UNI_SERDES_GATE	0x44
 #define TOPCRM_NPPT_GATES	(BIT(0) | BIT(1) | BIT(2) | BIT(7) | \
 				 BIT(10) | BIT(12))
 #define IDM_CCI_CONFIG		0x00200020
+
+/*
+ * ZWRT patch 100/723: on ZX279132 the pon_core_wclk (0x48 BIT(4)),
+ * pon_woe0_wclk (0x48 BIT(9)) and gephy_pclk (0x44 BIT(4)) must stay
+ * enabled, and the NPPT clock mux is read-only (firmware-selected).
+ */
+#define TOPCRM_132_EXTRA_GATES	(BIT(4) | BIT(9))
+#define TOPCRM_GEPHY_PCLK	BIT(4)
 
 /* The caller serializes access to the shared engine. */
 void zx279132_nppt_clocks_enable(void __iomem *topcrm, void __iomem *cci,
 				struct zx279132_nppt_clocks *saved)
 {
 	saved->mux = readl(topcrm + TOPCRM_NPPT_MUX) & TOPCRM_NPPT_PARENT;
-	saved->gates = readl(topcrm + TOPCRM_PON_GATE) & TOPCRM_NPPT_GATES;
+	saved->gates = readl(topcrm + TOPCRM_PON_GATE) &
+		(TOPCRM_NPPT_GATES | TOPCRM_132_EXTRA_GATES);
+	saved->uni_serdes_gate = readl(topcrm + TOPCRM_UNI_SERDES_GATE);
 	/*
 	 * ZX279132 has no IDM CCI syscon (0x10e00078/0x10e0007c); the vendor
 	 * plat_132.ko never touches it.
@@ -27,9 +38,10 @@ void zx279132_nppt_clocks_enable(void __iomem *topcrm, void __iomem *cci,
 	saved->cci[0] = 0;
 	saved->cci[1] = 0;
 
-	clrsetbits_le32(topcrm + TOPCRM_NPPT_MUX, TOPCRM_NPPT_PARENT,
-			FIELD_PREP(TOPCRM_NPPT_PARENT, TOPCRM_NPPT_416MHZ));
-	setbits_le32(topcrm + TOPCRM_PON_GATE, TOPCRM_NPPT_GATES);
+	/* ZX279132: NPPT mux is read-only -- leave the firmware value alone. */
+	setbits_le32(topcrm + TOPCRM_UNI_SERDES_GATE, TOPCRM_GEPHY_PCLK);
+	setbits_le32(topcrm + TOPCRM_PON_GATE,
+		     TOPCRM_NPPT_GATES | TOPCRM_132_EXTRA_GATES);
 	readl(topcrm + TOPCRM_PON_GATE);
 }
 
@@ -37,10 +49,11 @@ void zx279132_nppt_clocks_enable(void __iomem *topcrm, void __iomem *cci,
 void zx279132_nppt_clocks_restore(void __iomem *topcrm, void __iomem *cci,
 				 const struct zx279132_nppt_clocks *saved)
 {
-	clrsetbits_le32(topcrm + TOPCRM_PON_GATE, TOPCRM_NPPT_GATES,
+	clrsetbits_le32(topcrm + TOPCRM_PON_GATE,
+			TOPCRM_NPPT_GATES | TOPCRM_132_EXTRA_GATES,
 			saved->gates);
-	clrsetbits_le32(topcrm + TOPCRM_NPPT_MUX, TOPCRM_NPPT_PARENT,
-			saved->mux);
+	clrsetbits_le32(topcrm + TOPCRM_UNI_SERDES_GATE, TOPCRM_GEPHY_PCLK,
+			saved->uni_serdes_gate & TOPCRM_GEPHY_PCLK);
 }
 
 #define NPPT_ROUTE_CLK		0x019c

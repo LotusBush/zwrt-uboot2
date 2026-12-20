@@ -113,6 +113,7 @@ void zx279132_smac_link_down(void __iomem *nppt, unsigned int index);
 struct zx279132_nppt_clocks {
 	u32 mux;
 	u32 gates;
+	u32 uni_serdes_gate;
 	u32 cci[2];
 };
 
