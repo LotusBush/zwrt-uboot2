@@ -43,6 +43,7 @@
 - **sysupgrade**：先完整校验（机型 `BOARD=star_sg350h`、ZTE slot 头、FIT magic/CRC、DTB tag、root `hsqs`、容量），校验通过才擦写
 - **U-Boot 自身更新**：只写 loader 分区（mt3 前 2 MiB），不碰 kernel1 与 UBI
 - **UBI concat**：`ubiconcat0` + `ubiconcat1` 拼接为 209 MiB 的 `ubi`
+- **启动失败自动进 Web recovery**：倒计时自动 Boot system（含首次在原厂固件刷入 zwrt-uboot2、还没刷 ZWRT 系统时）若失败，直接启动 Web recovery（`http://192.168.0.1/`），不再停在菜单等按键
 
 ## 分区布局
 

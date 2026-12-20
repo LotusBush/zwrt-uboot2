@@ -508,6 +508,8 @@ static int zx_boot_system(void)
 	return ret ? ret : -EIO;
 }
 
+static void zx_mode_web(void);
+
 static void zx_mode_boot(void)
 {
 	int ret;
@@ -517,11 +519,14 @@ static void zx_mode_boot(void)
 	ret = zx_boot_system();
 	if (!ret)
 		return;
-	/* Keep the failure reason on screen; a redraw would wipe it. */
-	printf("\n  [BOOT] Boot failed (%d); press any key to return to the menu\n",
-	       ret);
-	while (zx_key_get(1000, NULL) < 0)
-		;
+	/*
+	 * Boot failed (no system flashed yet, or first boot after installing
+	 * zwrt-uboot2 over the stock firmware before a ZWRT image exists):
+	 * fall straight into Web recovery instead of parking on the menu, so
+	 * the board is reachable at http://192.168.0.1/ to upload a system.
+	 */
+	printf("\n  [BOOT] Boot failed (%d); entering web recovery\n", ret);
+	zx_mode_web();
 }
 
 static void zx_mode_web(void)
