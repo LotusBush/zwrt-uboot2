@@ -230,6 +230,11 @@ static int zx_ge_start(struct udevice *dev)
 				    port->phy->speed, port->phy->duplex);
 	if (ret)
 		goto shutdown;
+	stage = "active port route";
+	ret = zx279132_np_set_active_port(shared->cfg.base, shared->cfg.pps,
+					  port->profile->hw_port);
+	if (ret)
+		goto shutdown;
 	shared->owner = dev;
 	printf("%s: PHY%u SMAC%u port %u, %d Mb/s %s duplex\n",
 	       dev->name, port->profile->phy_addr, port->profile->smac_idx,
@@ -339,7 +344,8 @@ void zx279132_ge_debug(void)
 	{
 		void __iomem *smac = s->cfg.base + ZX279132_SMAC_BASE(dbg_smac_idx);
 
-		printf("[GE] SMAC%u stat tx_oct=%u tx_fr=%u rx_fr=%u rx_oct=%u\n",
+		printf("[GE] NPPT_GLB=0x%08x\n", readl(s->cfg.base + 0x10));
+	printf("[GE] SMAC%u stat tx_oct=%u tx_fr=%u rx_fr=%u rx_oct=%u\n",
 		       dbg_smac_idx, readl(smac + 0x0714), readl(smac + 0x0718),
 		       readl(smac + 0x0780), readl(smac + 0x0784));
 	}

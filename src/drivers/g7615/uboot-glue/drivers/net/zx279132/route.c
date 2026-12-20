@@ -240,7 +240,8 @@ int zx279132_lan_global_route(void __iomem *nppt, void __iomem *pps,
 	data[1] &= ~GENMASK(5, 0);
 	data[3] &= ~(BIT(18) | BIT(28));
 	clrsetbits_le32(nppt + 0x8000, GENMASK(11, 6) | BIT(27), 0x3f << 6);
-	clrsetbits_le32(nppt + 0x10, GENMASK(19, 14) | 0x10f, 0xf8000);
+	/* ZX279132 has no GLB OAM bits [19:14] in NPPT_GLB 0x10. */
+	clrbits_le32(nppt + 0x10, 0x10f);
 	ret = zx279132_uopc_apply_no_wan(nppt, state);
 	if (ret)
 		return ret;
@@ -421,6 +422,41 @@ static void spa_set_addr(void __iomem *slot, const u8 *addr)
 	writel(addr ? get_unaligned_be32(addr + 2) : U32_MAX, slot);
 	clrsetbits_le32(slot + 4, GENMASK(15, 0),
 			addr ? get_unaligned_be16(addr) : 0x7fff);
+}
+
+/*
+ * ZWRT zx279133_np_set_global_wan_port() with the chosen GE port as the
+ * management WAN: SDT1 m_wanport0/down_port + NPPT_GLB LAN-UP bits.
+ * Required on ZX279132 multi-port silicon before packets can egress.
+ */
+int zx279132_np_set_active_port(void __iomem *nppt, void __iomem *pps,
+				unsigned int hw_port)
+{
+	u32 data[4];
+	u32 reg;
+
+	if (hw_port < 1 || hw_port > 5)
+		return -EINVAL;
+	if (smmu_transfer(pps, GLOBAL_ERAM_BASE, NULL, data))
+		return -EIO;
+	data[0] &= ~(GENMASK(29, 20) | GENMASK(13, 8));
+	data[0] |= (hw_port & 0x3fU) << 8;
+	data[1] &= ~GENMASK(5, 0);
+	/* Flat Q0: QoS / MAC-policer gates off. */
+	((u8 *)data)[14] &= ~0x04U;
+	((u8 *)data)[15] &= ~0x10U;
+	if (smmu_transfer(pps, GLOBAL_ERAM_BASE, data, NULL))
+		return -EIO;
+
+	reg = readl(nppt + 0x8000);
+	writel((reg & ~(GENMASK(11, 6) | BIT(27))) |
+	       ((hw_port & 0x3fU) << 6), nppt + 0x8000);
+
+	reg = readl(nppt + 0x10);
+	reg &= ~(0x107U | BIT(3));
+	reg |= 0x100U | ((hw_port - 1U) & 7U) | BIT(3);
+	writel(reg, nppt + 0x10);
+	return 0;
 }
 
 int zx279132_lan_set_cpu_mac(void __iomem *nppt, void __iomem *pps, const u8 *mac)

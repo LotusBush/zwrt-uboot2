@@ -331,5 +331,7 @@ int zx279132_idm_resume(struct zx279132_idm_ring *ring);
 int zx279132_ge_board_resources(struct zx279132_nppt_config *cfg,
 				      struct zx279132_idm_ring *ring);
 int zx279132_lan_set_cpu_mac(void __iomem *nppt, void __iomem *pps, const u8 *mac);
+int zx279132_np_set_active_port(void __iomem *nppt, void __iomem *pps,
+				unsigned int hw_port);
 
 #endif
