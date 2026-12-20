@@ -102,35 +102,6 @@ int zx279132_nppt_prepare(const struct zx279132_nppt_config *cfg,
 	state->clocked = true;
 	nppt_close_macs(cfg->base);
 
-	/*
-	 * Native ZX279132 path from immortalwrt-wen: 62-instruction direct-
-	 * forward PPU program, no ZWRT-133 mcode/L2 lookup.  The native PPU
-	 * does not consume the SE frontend/hash/SDT0/SPA/ZWRT route tables,
-	 * so skip all of them.  Only the NP core reset + PPU/SPA config are
-	 * required; IDM rings are set up separately by idm_ring_prepare().
-	 */
-	stage = "native NP core";
-	ret = zx279132_native_np_init(cfg->base, cfg->pps);
-	if (ret)
-		goto fail;
-	stage = "native PPU/SPA";
-	ret = zx279132_native_ppu_init(cfg->base, cfg->pps);
-	if (ret)
-		goto fail;
-	/* G7615 internal GE uses LAN ports 2/3/4; set the 25MHz GEPHY refclk. */
-	state->route_clock = readl(cfg->base + NPPT_ROUTE_CLK);
-	state->phy_refclk = readl(cfg->base + NPPT_GEPHY_REFCLK);
-	setbits_le32(cfg->base + NPPT_GEPHY_REFCLK, NPPT_GEPHY_REFCLK_25M);
-	state->port_clocks_set = true;
-	/* immortalwrt-wen probe(): after all NP/PPU/SPA/IDM init completes,
-	 * enable SIPC global TX+RX (0x3).  native_np_init() deliberately wrote
-	 * 0x2 (RX only) during reset to avoid TX during BIST.  Without this the
-	 * SIPC TX gate stays closed: frames reach IDM/SMAC counters but never
-	 * leave the chip (txdone == SMAC tx_fr, PC sees nothing).
-	 */
-	writel(0x3U, cfg->base + 0x04000);
-	return 0;
-
 	stage = "TM core";
 	ret = zx279132_tm_core_prepare(cfg->base, &state->tm, &cfg->bmu);
 	if (ret)

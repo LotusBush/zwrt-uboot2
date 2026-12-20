@@ -59,18 +59,14 @@ static inline u32 zx279132_smmu0_eram_alloc(u32 *cursor, u32 depth)
 #define ZX279132_IDM_CPU_TX_FIRST       1U
 #define ZX279132_IDM_RX_QUEUES          24U
 #define ZX279132_IDM_RX_RING_SIZE       2048U
-/* Native ZX279132 driver polls all 24 RX queues (CPU RX qid 0x193 can
- * land in queues 16..23); ZWRT-133 only polled 16. */
-#define ZX279132_IDM_CPU_RX_QUEUES     24U
+#define ZX279132_IDM_CPU_RX_QUEUES     16U
 #define ZX279132_IDM_BP_RING_SIZE       4096U
 #define ZX279132_IDM_RX_BUFFER_COUNT    2048U
 #define ZX279132_IDM_RX_BUFFER_STRIDE   0x940U
 #define ZX279132_IDM_TX_DOORBELL_SHIFT  17
 #define ZX279132_IDM_TX_CONTROL         0x00400000U
 #define ZX279132_TX_SELECTOR            0x0fU
-/* Native ZX279132 PPU CPU TX entry is doorbell 0x80 (queue 0), matching
- * immortalwrt-wen IDM_CPU_TX_DOORBELL/IDM_CPU_TX_DONE. ZWRT-133 used Q1. */
-#define ZX279132_CPU_TX_QUEUE           0U
+#define ZX279132_CPU_TX_QUEUE           1U
 #define ZX279132_TX_FRAME_MIN           60U
 #define ZX279132_TX_FRAME_MAX           1518U
 #define ZX279132_SMAC_BASE(i)           (0x40000UL * ((i) + 1U))
@@ -296,9 +292,6 @@ struct zx279132_nppt_state {
 	bool clocked;
 	bool port_clocks_set;
 };
-
-int zx279132_native_np_init(void __iomem *nppt, void __iomem *pps);
-int zx279132_native_ppu_init(void __iomem *nppt, void __iomem *pps);
 
 int zx279132_nppt_prepare(const struct zx279132_nppt_config *cfg,
 			 struct zx279132_nppt_state *state, const u8 *mac,

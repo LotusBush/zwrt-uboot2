@@ -269,15 +269,6 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 		printf("[GE] first TX len=%d dst=%pM src=%pM type=%04x\n",
 		       length, (u8 *)packet, (u8 *)packet + 6,
 		       get_unaligned_be16((u8 *)packet + 12));
-		{
-			void __iomem *idm = shared->cfg.base + 0x280000;
-			void __iomem *smac = shared->cfg.base + 0x40000 * (port->profile->smac_idx + 1);
-			printf("[DIAG] PPU pc0=hi%08x/lo%08x rdy=%08x ikey=%08x | IDM ctrl=%08x cfg=%08x txdone=%08x | SMAC tx_fr=%08x\n",
-			       readl(shared->cfg.pps + 0x90d10), readl(shared->cfg.pps + 0x90d0c),
-			       readl(shared->cfg.pps + 0x90d04), readl(shared->cfg.pps + 0x9043c),
-			       readl(idm + 0x000), readl(idm + 0x00c), readl(idm + 0x084),
-			       readl(smac + 0x718));
-		}
 	}
 	ret = zx279132_idm_send(&shared->ring, packet, length, port->profile->hw_port);
 	if (!ret)

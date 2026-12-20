@@ -56,9 +56,8 @@ int zx279132_idm_encode_tx(struct zx279132_idm_desc *desc, void *bounce,
 					 (ZX279132_TX_SELECTOR << 24));
 	desc->metadata[0] = cpu_to_le32(ZX279132_IDM_TX_CONTROL |
 				       (hw_port << 16));
-	/* Native ZX279132 PPU: LAN TX leaves PON gem/tcont fields at 0
-	 * (immortalwrt-wen zx279132_start_xmit sets no metadata[4]). */
-	desc->metadata[4] = 0;
+	/* Ordinary direct-GE traffic uses QID 0 with SQM disabled (406). */
+	desc->metadata[4] = cpu_to_le32(0x08000000);
 	return wire_len;
 }
 
