@@ -78,7 +78,9 @@ int zx279132_idm_ring_prepare(void __iomem *nppt,
 	wmb();
 
 	control = readl(idm);
-	control = ((control | 0x000f0000) & 0xf00fffff) | 0x00f03000;
+	/* Native ZX279132 (immortalwrt-wen): IDM_CTRL selects descriptor->KEY
+	 * extraction; the native PPU reads outport from KEY[0x028]. */
+	control = (control & 0x800fffffU) | 0x01ff0007U;
 	writel(control, idm);
 	writel(0x06060606, idm + 0x0054);
 	writel(0x00060606, idm + 0x0058);
@@ -104,10 +106,12 @@ int zx279132_idm_ring_prepare(void __iomem *nppt,
 	writel(ring->dma_alias + FREE1_OFF, idm + 0x011c);
 	/* NORMAL_FREE_RING4 (0x0408) is ZX279133-only. */
 	writel(0, idm + 0x00c0);
-	writel((control & 0x8fffffff) | BIT(28), idm);
+	/* Native driver keeps IDM_CTRL bit28 clear and latches rings via
+	 * IDM_RING_CFG = 0x04000000 (not ZWRT's CTRL bit28). */
+	writel(readl(idm) & 0x8fffffffU, idm);
 	writel(ZX279132_IDM_RX_RING_SIZE - 1, idm + 0x0070);
 	writel(ring->dma_alias + RX_OFF, idm + 0x0008);
-	writel(0, idm + 0x000c);
+	writel(0x04000000U, idm + 0x000c);
 	writel(0x01ffffff, idm + 0x0040);
 	writel(GENMASK(15, 0) & ~LOCAL_RX_MASK, idm + 0x0044);
 	writel(0x00ff0000, idm + 0x0048);
@@ -162,13 +166,9 @@ int zx279132_idm_send(struct zx279132_idm_ring *ring, const void *frame,
 	 * doorbell; otherwise the engine DMA-reads stale (zero) cachelines. */
 	flush_dcache_range((unsigned long)&tx[slot],
 		ALIGN((unsigned long)&tx[slot] + sizeof(*tx), ARCH_DMA_MINALIGN));
-	{
-		unsigned int headroom = zx279132_idm_get_f23() ? 128 : 0;
-		/* Flush the whole TX slot so headroom + payload are both visible. */
-		flush_dcache_range((unsigned long)((u8 *)ring->cpu + TX_BUF_OFF),
-			ALIGN((unsigned long)((u8 *)ring->cpu + TX_BUF_OFF) +
-			      headroom + len, ARCH_DMA_MINALIGN));
-	}
+	flush_dcache_range((unsigned long)((u8 *)ring->cpu + TX_BUF_OFF),
+		ALIGN((unsigned long)((u8 *)ring->cpu + TX_BUF_OFF) + len,
+		      ARCH_DMA_MINALIGN));
 	ring->tx_pending = true;
 	wmb();
 	writel(BIT(ZX279132_IDM_TX_DOORBELL_SHIFT),
