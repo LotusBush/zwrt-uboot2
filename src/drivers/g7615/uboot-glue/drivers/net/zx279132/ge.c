@@ -406,6 +406,13 @@ static int do_zxgedbg(struct cmd_tbl *cmdtp, int flag, int argc,
 		static const u32 pcs[] = { 0, 561, 668, 807, 6864, 16304 };
 		unsigned int i;
 
+		/* Read-only liveness: PC must advance if the PPU is executing. */
+		printf("[PPU] clk=0x%08x run_pc0=0x%08x ",
+		       readl(s->cfg.pps + 0x1c), readl(s->cfg.pps + 0x90d00));
+		udelay(100);
+		printf("pc1=0x%08x ", readl(s->cfg.pps + 0x90d00));
+		udelay(100);
+		printf("pc2=0x%08x\n", readl(s->cfg.pps + 0x90d00));
 		printf("[PPU] agclk=0x%08x pc=0x%08x rdy=0x%08x ikey=0x%08x smmu=0x%08x\n",
 		       readl(s->cfg.pps + 0x1c), readl(s->cfg.pps + 0x90d00),
 		       readl(s->cfg.pps + 0x90d04), readl(s->cfg.pps + 0x9043c),
