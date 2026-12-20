@@ -230,11 +230,8 @@ static int zx_ge_start(struct udevice *dev)
 				    port->phy->speed, port->phy->duplex);
 	if (ret)
 		goto shutdown;
-	stage = "active port route";
-	ret = zx279132_np_set_active_port(shared->cfg.base, shared->cfg.pps,
-					  port->profile->hw_port);
-	if (ret)
-		goto shutdown;
+	/* SG350H (verified working) configures down_port/global route once in
+	 * lan_global_route() at init; no per-eth_start set_active_port step. */
 	shared->owner = dev;
 	printf("%s: PHY%u SMAC%u port %u, %d Mb/s %s duplex\n",
 	       dev->name, port->profile->phy_addr, port->profile->smac_idx,
