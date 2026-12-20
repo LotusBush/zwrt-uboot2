@@ -266,10 +266,27 @@ pause:
 	return ret;
 }
 
+#define ZX_GE_PPU_ME_COUNT 16
+
+static void zx_ge_ppu_me_snapshot(void __iomem *pps, u64 in[ZX_GE_PPU_ME_COUNT],
+				  u64 out[ZX_GE_PPU_ME_COUNT])
+{
+	unsigned int me;
+
+	for (me = 0; me < ZX_GE_PPU_ME_COUNT; me++) {
+		u32 base = 0x922e0 + me * 8;
+		in[me] = (u64)readl(pps + base + 4) << 32 | readl(pps + base);
+		base += 0xc0;
+		out[me] = (u64)readl(pps + base + 4) << 32 | readl(pps + base);
+	}
+}
+
 static int zx_ge_send(struct udevice *dev, void *packet, int length)
 {
 	struct zx_ge_parent *shared = dev_get_priv(dev_get_parent(dev));
 	struct zx_ge_port *port = dev_get_priv(dev);
+	u64 ppu_in_before[ZX_GE_PPU_ME_COUNT], ppu_out_before[ZX_GE_PPU_ME_COUNT];
+	u64 ppu_in_after[ZX_GE_PPU_ME_COUNT], ppu_out_after[ZX_GE_PPU_ME_COUNT];
 	int ret;
 
 	if (shared->owner != dev)
@@ -281,8 +298,31 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 		       length, (u8 *)packet, (u8 *)packet + 6,
 		       get_unaligned_be16((u8 *)packet + 12));
 	}
+	zx_ge_ppu_me_snapshot(shared->cfg.pps, ppu_in_before, ppu_out_before);
 	ret = zx279132_idm_send(&shared->ring, packet, length,
 				port->profile->hw_port);
+	zx_ge_ppu_me_snapshot(shared->cfg.pps, ppu_in_after, ppu_out_after);
+	if (dbg_tx_try <= 12) {
+		unsigned int me;
+		bool changed = false;
+
+		printf("[PPU-TX] iface=%s ret=%d done=%u",
+		       dev->name, ret, shared->ring.tx_done);
+		for (me = 0; me < ZX_GE_PPU_ME_COUNT; me++) {
+			u64 din = ppu_in_after[me] - ppu_in_before[me];
+			u64 dout = ppu_out_after[me] - ppu_out_before[me];
+
+			if (din || dout) {
+				printf(" me%u=%llu/%llu", me,
+				       (unsigned long long)din,
+				       (unsigned long long)dout);
+				changed = true;
+			}
+		}
+		if (!changed)
+			printf(" no-me-delta");
+		printf("\n");
+	}
 	if (!ret) {
 		void __iomem *smac = shared->cfg.base + ZX279132_SMAC_BASE(port->profile->smac_idx);
 		u32 tx_frames = readl(smac + 0x0718);
