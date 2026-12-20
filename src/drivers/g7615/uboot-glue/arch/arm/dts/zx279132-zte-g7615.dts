@@ -152,6 +152,11 @@
 		memory-region = <&bmu_reserved>, <&hash_reserved>,
 				<&idm_reserved>, <&seddr_reserved>;
 		memory-region-names = "bmu", "se-hash", "idm", "se-ddr";
+		/* ZWRT zx279132-xgpon-onu.dtsi: G7615 is direct-multi-port with
+		 * primary hw port 6 (PON); LAN TX outport uses primary_hw_port. */
+		zte,direct-multi-port;
+		zte,primary-xmac = <1>;
+		zte,primary-hw-port = <6>;
 		#address-cells = <1>;
 		#size-cells = <0>;
 

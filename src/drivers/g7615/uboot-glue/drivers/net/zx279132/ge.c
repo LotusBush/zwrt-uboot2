@@ -23,6 +23,8 @@ struct zx_ge_parent {
 	struct zx279132_idm_ring ring;
 	struct udevice *owner;
 	u8 mac[ETH_ALEN];
+	u8 primary_hw_port;	/* ZWRT: multi_port TX outport (G7615 = 6) */
+	bool multi_port_mode;
 	bool mac_valid;
 };
 
@@ -41,6 +43,7 @@ static int zx_ge_parent_probe(struct udevice *dev)
 {
 	struct zx_ge_parent *shared = dev_get_priv(dev);
 	struct zx279132_nppt_config *cfg = &shared->cfg;
+	u32 v;
 
 	cfg->base = dev_remap_addr_index(dev, 0);
 	cfg->pps = dev_remap_addr_index(dev, 1);
@@ -48,6 +51,17 @@ static int zx_ge_parent_probe(struct udevice *dev)
 	cfg->cci = dev_remap_addr_index(dev, 3);
 	if (!cfg->base || !cfg->pps || !cfg->topcrm || !cfg->cci)
 		return -EINVAL;
+	/* ZWRT main.c: multi_port_mode is set by the DTS "zte,direct-multi-port"
+	 * property (or a "ge-ports" child); primary_hw_port comes from
+	 * "zte,primary-hw-port" (G7615 = 6, PON).  Multi-port LAN TX uses the
+	 * primary hw port as the descriptor outport. */
+	shared->multi_port_mode = dev_read_bool(dev, "zte,direct-multi-port");
+	if (dev_read_u32(dev, "zte,primary-hw-port", &v) == 0)
+		shared->primary_hw_port = v;
+	else
+		shared->primary_hw_port = shared->multi_port_mode ? 6 : 0;
+	if (!shared->multi_port_mode)
+		shared->primary_hw_port = 0;
 	return 0;
 }
 
@@ -270,7 +284,9 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 		       length, (u8 *)packet, (u8 *)packet + 6,
 		       get_unaligned_be16((u8 *)packet + 12));
 	}
-	ret = zx279132_idm_send(&shared->ring, packet, length, port->profile->hw_port);
+	ret = zx279132_idm_send(&shared->ring, packet, length,
+				shared->multi_port_mode ? shared->primary_hw_port :
+				port->profile->hw_port);
 	if (!ret)
 		dbg_tx_ok++;
 	if (ret == -ETIMEDOUT)

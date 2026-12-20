@@ -37,26 +37,28 @@ int zx279132_idm_encode_tx(struct zx279132_idm_desc *desc, void *bounce,
 {
 	unsigned int wire_len = len < ETH_ZLEN ? ETH_ZLEN : len;
 
-	if (hw_port < 2 || hw_port > 4 || !dma)
+	if (!dma || (hw_port & ~0xffU))
 		return -EINVAL;
 	if (len < ETH_HLEN || len > ZX279132_TX_FRAME_MAX)
 		return -EMSGSIZE;
 	if (wire_len - 1 > U32_MAX - dma)
 		return -ERANGE;
 
-	/* Run-time descriptor tweaks removed: SG350H (verified working with
-	 * tftp/dhcp/web) uses the plain fixed values below.  Keep G7615 byte-
-	 * identical to that baseline for the descriptor; only the ZX279132
-	 * chip-specific init (mcode translation / ERAM offsets) differs. */
+	/* ZWRT zx279133-netdev.c start_xmit (multi_port LAN TX):
+	 *   length_flags = (len << 1) | (selector << 24)  -- ACTUAL frame len,
+	 *		 no padding to 60 (hardware pads on egress);
+	 *   metadata[0]  = IDM_TX_CONTROL | (outport << 16);
+	 *   metadata[4]  = 0x08000000 (multi_port) ;
+	 * where outport = multi_port_mode ? primary_hw_port : tx_port.  The
+	 * caller passes the already-selected outport as hw_port. */
 	memcpy(bounce, frame, len);
 	memset((u8 *)bounce + len, 0, wire_len - len);
 	memset(desc, 0, sizeof(*desc));
 	desc->address = cpu_to_le32(dma);
-	desc->length_flags = cpu_to_le32((wire_len << 1) |
+	desc->length_flags = cpu_to_le32((len << 1) |
 					 (ZX279132_TX_SELECTOR << 24));
 	desc->metadata[0] = cpu_to_le32(ZX279132_IDM_TX_CONTROL |
 				       (hw_port << 16));
-	/* Ordinary direct-GE traffic uses QID 0 with SQM disabled (406). */
 	desc->metadata[4] = cpu_to_le32(0x08000000);
 	return wire_len;
 }
