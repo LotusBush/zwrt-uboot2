@@ -7,6 +7,7 @@
 #include <asm/unaligned.h>
 #include <linux/build_bug.h>
 #include <linux/errno.h>
+#include <linux/if_ether.h>
 #include <linux/iopoll.h>
 #include <linux/string.h>
 #include "zx279132.h"
@@ -151,8 +152,9 @@ int zx279132_idm_send(struct zx279132_idm_ring *ring, const void *frame,
 		return ret;
 	{
 		const u8 *f = frame;
-		printf("[TXD] dst=%02x:%02x:%02x:%02x:%02x:%02x len=%u lf=%08x m0=%08x m4=%08x\n",
+		printf("[TXD] dst=%02x:%02x:%02x:%02x:%02x:%02x len=%u wire=%u lf=%08x m0=%08x m4=%08x\n",
 		       f[0], f[1], f[2], f[3], f[4], f[5], len,
+		       len < ETH_ZLEN ? ETH_ZLEN : len,
 		       le32_to_cpu(tx[slot].length_flags),
 		       le32_to_cpu(tx[slot].metadata[0]),
 		       le32_to_cpu(tx[slot].metadata[4]));
@@ -163,7 +165,8 @@ int zx279132_idm_send(struct zx279132_idm_ring *ring, const void *frame,
 	flush_dcache_range((unsigned long)&tx[slot],
 		ALIGN((unsigned long)&tx[slot] + sizeof(*tx), ARCH_DMA_MINALIGN));
 	flush_dcache_range((unsigned long)((u8 *)ring->cpu + TX_BUF_OFF),
-		ALIGN((unsigned long)((u8 *)ring->cpu + TX_BUF_OFF) + len,
+		ALIGN((unsigned long)((u8 *)ring->cpu + TX_BUF_OFF) +
+		      (len < ETH_ZLEN ? ETH_ZLEN : len),
 		      ARCH_DMA_MINALIGN));
 	ring->tx_pending = true;
 	wmb();

@@ -44,9 +44,9 @@ int zx279132_idm_encode_tx(struct zx279132_idm_desc *desc, void *bounce,
 	if (wire_len - 1 > U32_MAX - dma)
 		return -ERANGE;
 
-	/* ZWRT zx279133-netdev.c start_xmit (multi_port LAN TX):
-	 *   length_flags = (len << 1) | (selector << 24)  -- ACTUAL frame len,
-	 *		 no padding to 60 (hardware pads on egress);
+	/* ZWRT zx279133-netdev.c start_xmit (multi_port LAN TX) pads with
+	 * skb_put_padto(..., ETH_ZLEN) before publishing the descriptor; the
+	 * descriptor length and DMA payload therefore both cover wire_len.
 	 *   metadata[0]  = IDM_TX_CONTROL | (outport << 16);
 	 *   metadata[4]  = 0x08000000 (multi_port) ;
 	 * where outport = multi_port_mode ? primary_hw_port : tx_port.  The
@@ -55,7 +55,7 @@ int zx279132_idm_encode_tx(struct zx279132_idm_desc *desc, void *bounce,
 	memset((u8 *)bounce + len, 0, wire_len - len);
 	memset(desc, 0, sizeof(*desc));
 	desc->address = cpu_to_le32(dma);
-	desc->length_flags = cpu_to_le32((len << 1) |
+	desc->length_flags = cpu_to_le32((wire_len << 1) |
 					 (ZX279132_TX_SELECTOR << 24));
 	desc->metadata[0] = cpu_to_le32(ZX279132_IDM_TX_CONTROL |
 				       (hw_port << 16));
