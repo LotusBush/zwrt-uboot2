@@ -341,20 +341,87 @@ int zx279132_lan_global_route(void __iomem *nppt, void __iomem *pps,
 	ret = smmu_transfer(pps, GLOBAL_ERAM_BASE, NULL, data);
 	if (ret)
 		return ret;
-	/* U-Boot exposes no PON netdev/WAN. Match patch 406's no_wan branch:
-	 * sdt_wan=0x3f and down_port=0x3f flood CPU broadcast to all UNI ports.
+	/* Match G7615 reference multi_active_wan_port(): has_pon_port=true
+	 * and no Ethernet WAN configured selects PON port 6. PON WAN uses the
+	 * default pon_sdt_wan_port (0) and down_port=0, not no-WAN flood 0x3f.
 	 */
-	data[0] = (data[0] & ~(GENMASK(29, 20) | GENMASK(13, 8))) |
-		  (0x3fU << 8);
+	data[0] &= ~(GENMASK(29, 20) | GENMASK(13, 8));
 	data[1] &= ~GENMASK(5, 0);
 	data[3] &= ~(BIT(18) | BIT(28));
-	clrsetbits_le32(nppt + 0x8000, GENMASK(11, 6) | BIT(27), 0x3fU << 6);
+	clrsetbits_le32(nppt + 0x8000, GENMASK(11, 6) | BIT(27), 0);
 	/* ZX279132 has no GLB OAM bits [19:14] in NPPT_GLB 0x10. */
 	clrbits_le32(nppt + 0x10, 0x10f);
 	ret = zx279132_uopc_apply_no_wan(nppt, state);
 	if (ret)
 		return ret;
-	return smmu_transfer(pps, GLOBAL_ERAM_BASE, data, NULL);
+	ret = smmu_transfer(pps, GLOBAL_ERAM_BASE, data, NULL);
+	if (ret)
+		return ret;
+
+	/* One board-test readback to separate stale/failed indirect writes from
+	 * an egress fault later in the PPU/NP path. Values are read from hardware.
+	 */
+	{
+		u32 global[4], mf2[4], mf3[4], mf4[4], mf6[4];
+		u32 pt2[4], pt3[4], pt4[4], pt6[4];
+		u32 cpu_spa, lan_spa, pon_spa, cpu_attr, lan_attr, pon_attr;
+
+		ret = smmu_transfer(pps, GLOBAL_ERAM_BASE, NULL, global);
+		if (ret)
+			return ret;
+		ret = smmu_transfer(pps, MF_ERAM_BASE + 2, NULL, mf2);
+		if (ret)
+			return ret;
+		ret = smmu_transfer(pps, MF_ERAM_BASE + 3, NULL, mf3);
+		if (ret)
+			return ret;
+		ret = smmu_transfer(pps, MF_ERAM_BASE + 4, NULL, mf4);
+		if (ret)
+			return ret;
+		ret = smmu_transfer(pps, MF_ERAM_BASE + 6, NULL, mf6);
+		if (ret)
+			return ret;
+		ret = smmu_transfer(pps, PORT_TYPE_ERAM_BASE + 2, NULL, pt2);
+		if (ret)
+			return ret;
+		ret = smmu_transfer(pps, PORT_TYPE_ERAM_BASE + 3, NULL, pt3);
+		if (ret)
+			return ret;
+		ret = smmu_transfer(pps, PORT_TYPE_ERAM_BASE + 4, NULL, pt4);
+		if (ret)
+			return ret;
+		ret = smmu_transfer(pps, PORT_TYPE_ERAM_BASE + 6, NULL, pt6);
+		if (ret)
+			return ret;
+		ret = zx279132_spa_access(nppt, 0, 0, &cpu_spa, true);
+		if (ret)
+			return ret;
+		ret = zx279132_spa_access(nppt, 3, 0, &lan_spa, true);
+		if (ret)
+			return ret;
+		ret = zx279132_spa_access(nppt, 6, 0, &pon_spa, true);
+		if (ret)
+			return ret;
+		ret = zx279132_spa_access(nppt, 0, 19, &cpu_attr, true);
+		if (ret)
+			return ret;
+		ret = zx279132_spa_access(nppt, 3, 19, &lan_attr, true);
+		if (ret)
+			return ret;
+		ret = zx279132_spa_access(nppt, 6, 19, &pon_attr, true);
+		if (ret)
+			return ret;
+		printf("[ROUTE-RB] glb=%08x/%08x/%08x/%08x npglb=%08x down=%08x "
+		       "spa0=%08x/%08x spa3=%08x/%08x spa6=%08x/%08x "
+		       "mf2=%08x mf3=%08x mf4=%08x mf6=%08x "
+		       "pt2=%08x pt3=%08x pt4=%08x pt6=%08x\n",
+		       global[0], global[1], global[2], global[3],
+		       readl(nppt + 0x10), readl(nppt + 0x8000),
+		       cpu_spa, cpu_attr, lan_spa, lan_attr, pon_spa, pon_attr,
+		       mf2[3], mf3[3], mf4[3], mf6[3],
+		       pt2[3], pt3[3], pt4[3], pt6[3]);
+	}
+	return 0;
 }
 
 static int wanid_set_mac(void __iomem *pps, unsigned int wanid, const u8 *mac)

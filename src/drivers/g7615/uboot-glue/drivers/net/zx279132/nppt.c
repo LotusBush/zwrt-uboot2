@@ -155,9 +155,18 @@ int zx279132_nppt_prepare(const struct zx279132_nppt_config *cfg,
 		if (ret)
 			goto fail;
 	}
-	/* U-Boot exposes only SoC GE ports 2/3/4. Do not initialize optical
-	 * PON ingress/WAN ports; the global route below uses no-WAN defaults.
+	/* G7615 reference has_pon_port=true. Although this minimal U-Boot
+	 * exposes only GE netdevs, ZWRT still brings up PON ingress 0 and PON
+	 * WAN 6 before selecting the default global WAN route.
 	 */
+	stage = "PON ingress route";
+	ret = zx279132_direct_wan_route(cfg->base, cfg->pps, 0);
+	if (ret)
+		goto fail;
+	stage = "PON WAN route";
+	ret = zx279132_direct_wan_route(cfg->base, cfg->pps, 6);
+	if (ret)
+		goto fail;
 	stage = "global LAN route";
 	ret = zx279132_lan_global_route(cfg->base, cfg->pps, &state->lan_tm);
 	if (ret)
