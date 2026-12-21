@@ -37,8 +37,8 @@ def main():
     old_bootcmd = next((e.split("=",1)[1] for e in entries if e.startswith("bootcmd=")), "")
     # drop existing bootcmd / bootcmd_orig / .flags
     out = [e for e in entries if not (e.startswith("bootcmd=") or e.startswith("bootcmd_orig=") or e.startswith(".flags="))]
-    out.append("bootcmd_orig=" + old_bootcmd)
     out.append("bootcmd=" + BOOTCMD)
+    out.append("bootcmd_orig=" + old_bootcmd)
     out.append(".flags=bootcmd:sr")   # AFTER bootcmd
     # rebuild
     new = bytearray(b'\xff' * ENV_SIZE)   # 0xff padded like BootWeb
