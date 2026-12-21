@@ -45,8 +45,10 @@ extern u32 zx_saved_vbar0, zx_saved_vbar400;
  *    and rootfs -> shared "ubi" (dynamic rootfs/rootfs_data) at 0x07f00000.
  *  - bootm must use #conf@132SG; 32-bit FIT from other ZX279133 models
  *    causes "do_sync exception" on this SoC.
- *  - the FIT is loaded at 0x88000000 (same address ZWRT uses), NOT behind
- *    a ZTE slot header.
+ *  - G7615 stock zxboot validates RSA-2048 + AES encrypted FIT, so the stock
+ *    U-Boot cannot boot third-party images; ZWRT ships a PLAIN 64-bit FIT
+ *    (no ZTE slot header) and our loader bootm's it directly. Do NOT wrap it
+ *    in the SG350H ZTE slot header (0x1e0).
  *  - our loader occupies kernel1 front 2 MiB (0x1700000); ZWRT's kernel
  *    partition (0x07700000) does not overlap it.
  */
@@ -167,12 +169,12 @@ static int zx_boot_system(void)
 	/* Read the first page to get the FIT total size. */
 	ret = zx_nand_read(mtd, G7615_KERNEL_OFF, buf, mtd->writesize);
 	if (ret) {
-		printf("  [BOOT] read kernel2 @0x%x failed (%d)\n",
+		printf("  [BOOT] read kernel @0x%x failed (%d)\n",
 		       G7615_KERNEL_OFF, ret);
 		return ret;
 	}
 	if (memcmp(buf, fit_magic, sizeof(fit_magic))) {
-		printf("  [BOOT] kernel2 @0x%x is not a raw FIT:\n",
+		printf("  [BOOT] kernel @0x%x is not a raw FIT:\n",
 		       G7615_KERNEL_OFF);
 		printf("  ");
 		for (int i = 0; i < 16; i++)
@@ -187,7 +189,7 @@ static int zx_boot_system(void)
 		return -EINVAL;
 	}
 	len = ALIGN(total, mtd->writesize);
-	printf("  [BOOT] kernel2 FIT @0x%x: %u bytes, load 0x%lx\n",
+	printf("  [BOOT] kernel FIT @0x%x: %u bytes, load 0x%lx\n",
 	       G7615_KERNEL_OFF, total, G7615_FIT_LOAD);
 
 	for (done = mtd->writesize; done < len; done += chunk) {
@@ -356,4 +358,4 @@ static int do_rtk_boot(struct cmd_tbl *cmdtp, int flag, int argc,
 	return ret ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
 }
 
-U_BOOT_CMD(rtk_boot, 1, 0, do_rtk_boot, "boot ZWRT from kernel2 FIT (conf@132SG)", "");
+U_BOOT_CMD(rtk_boot, 1, 0, do_rtk_boot, "boot ZWRT from kernel FIT (conf@132SG)", "");
