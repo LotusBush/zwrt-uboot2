@@ -483,9 +483,12 @@ int g7615_env_set_bootcmd(void)
 	int nkv = 0, i;
 	const char *orig = NULL;
 
+	mtd_probe_devices();
 	mtd = get_mtd_device_nm("u-boot");
-	if (IS_ERR(mtd))
+	if (IS_ERR(mtd)) {
+		printf("env: no u-boot mtd device\n");
 		return -ENODEV;
+	}
 	blk = malloc_cache_aligned(G7615_ENV_SIZE);
 	if (!blk) { ret = -ENOMEM; goto out; }
 	ret = mtd_read(mtd, G7615_ENV_OFF, G7615_ENV_SIZE, &retlen, blk);
@@ -496,6 +499,7 @@ int g7615_env_set_bootcmd(void)
 		ret = ret ? ret : -EIO;
 		goto out;
 	}
+	printf("env: read %zu bytes, crc=0x%08x\n", retlen, get_unaligned_le32(blk));
 	/* Parse key=value entries starting at offset 4. */
 	off = 4;
 	while (off < G7615_ENV_SIZE && blk[off]) {
