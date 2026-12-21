@@ -420,33 +420,53 @@ int rtk_ubi_detach(bool quick)
 
 /*
  * G7615 stock U-Boot env block (docs/G7615.md):
- *   mtd "u-boot" @ 0x280000, 128 KiB (0x20000).
- *   Format: 4-byte LE CRC32 over bytes [4:] (whole block incl. 0x00 padding),
- *   followed by NUL-separated key=value entries.
- * We only change bootcmd so the stock U-Boot loads our loader from the front
- * of kernel1 (0x1700000) and bootm's it, then reboot into our U-Boot.
+ *   mtd "u-boot" @ 0x280000, 128 KiB (0x20000), 4-byte LE CRC32 over [4:],
+ *   NUL-separated key=value, 0x00 padded (as the stock block is).
+ *
+ * The stock bootloader's do_settings rewrites bootcmd on every cold boot
+ * unless the env carries ".flags=bootcmd:sr" (setenv-readonly lock). This
+ * mirrors BootWeb (czghzh/BootWeb) zx_bootweb_ctl.c: keep the old bootcmd
+ * in bootcmd_orig, set bootcmd to load our loader from kernel1 front 2 MiB
+ * and bootm it, add .flags AFTER bootcmd, and fall back to bootcmd_orig.
  */
 #define G7615_ENV_OFF		0x280000
 #define G7615_ENV_SIZE		0x20000
-#define G7615_ENV_BOOTCMD	"nand read 0x88000000 0x1700000 0x200000; bootm 0x88000000"
+#define G7615_ENV_BOOTCMD	"nand read 0x88000000 0x1700000 0x200000; bootm 0x88000000; run bootcmd_orig"
+
+static int g7615_env_write_block(struct mtd_info *mtd, u8 *blk)
+{
+	struct erase_info erase = {
+		.mtd = mtd, .addr = G7615_ENV_OFF, .len = G7615_ENV_SIZE
+	};
+	size_t retlen = 0;
+	int ret;
+
+	put_unaligned_le32(crc32(0, blk + 4, G7615_ENV_SIZE - 4), blk);
+	ret = mtd_erase(mtd, &erase);
+	if (ret)
+		return ret;
+	ret = mtd_write(mtd, G7615_ENV_OFF, G7615_ENV_SIZE, &retlen, blk);
+	if (ret || retlen != G7615_ENV_SIZE)
+		return ret ? ret : -EIO;
+	return 0;
+}
 
 int g7615_env_set_bootcmd(void)
 {
 	struct mtd_info *mtd;
 	u8 *blk = NULL;
-	size_t retlen = 0, newlen, off;
-	u32 crc;
+	size_t retlen = 0, off, wlen;
 	int ret;
+	struct kv { char k[48]; char v[512]; };
+	static struct kv kvs[96];
+	int nkv = 0, i;
+	const char *orig = NULL;
 
 	mtd = get_mtd_device_nm("u-boot");
 	if (IS_ERR(mtd))
 		return -ENODEV;
-
 	blk = malloc_cache_aligned(G7615_ENV_SIZE);
-	if (!blk) {
-		ret = -ENOMEM;
-		goto out;
-	}
+	if (!blk) { ret = -ENOMEM; goto out; }
 	ret = mtd_read(mtd, G7615_ENV_OFF, G7615_ENV_SIZE, &retlen, blk);
 	if (ret == -EUCLEAN)
 		ret = 0;
@@ -455,66 +475,92 @@ int g7615_env_set_bootcmd(void)
 		ret = ret ? ret : -EIO;
 		goto out;
 	}
+	/* Parse key=value entries starting at offset 4. */
+	off = 4;
+	while (off < G7615_ENV_SIZE && blk[off]) {
+		char *p = (char *)blk + off;
+		size_t slen = strnlen(p, G7615_ENV_SIZE - off);
+		char *eq;
 
-	/* Locate "bootcmd=" entry (NUL-terminated). */
-	for (off = 4; off < G7615_ENV_SIZE; off++) {
-		if (off + 8 >= G7615_ENV_SIZE)
+		if (slen == 0 || slen >= G7615_ENV_SIZE - off)
 			break;
-		if (!memcmp(blk + off, "bootcmd=", 8))
-			break;
-	}
-	if (off + 8 >= G7615_ENV_SIZE) {
-		printf("env: bootcmd entry not found\n");
-		ret = -ENOENT;
-		goto out;
-	}
-	{
-		char *val = (char *)blk + off + 8;
-		size_t oldlen = strlen(val);
-		size_t newvlen = strlen(G7615_ENV_BOOTCMD);
-		size_t tail = G7615_ENV_SIZE - (off + 8 + oldlen + 1);
+		eq = strchr(p, '=');
+		if (eq && nkv < (int)ARRAY_SIZE(kvs)) {
+			size_t klen = eq - p, vlen = slen - klen - 1;
 
-		/* Rebuild: prefix [0..off+8) + new value + NUL + tail. */
-		if (newvlen > oldlen) {
-			/* Shift tail left to make room; fail if it would not fit. */
-			if (newvlen > oldlen + tail + 1) {
-				printf("env: bootcmd too long\n");
-				ret = -ENOSPC;
-				goto out;
+			if (klen < sizeof(kvs[0].k) && vlen < sizeof(kvs[0].v)) {
+				memcpy(kvs[nkv].k, p, klen);
+				kvs[nkv].k[klen] = 0;
+				memcpy(kvs[nkv].v, eq + 1, vlen);
+				kvs[nkv].v[vlen] = 0;
+				nkv++;
 			}
-			memmove(val + newvlen + 1, val + oldlen + 1, tail);
-		} else if (newvlen < oldlen) {
-			memmove(val + newvlen + 1, val + oldlen + 1, tail);
-			memset(val + newvlen + 1 + tail, 0,
-			       oldlen - newvlen);
 		}
-		memcpy(val, G7615_ENV_BOOTCMD, newvlen);
-		val[newvlen] = '\0';
+		off += slen + 1;
 	}
-
-	crc = crc32(0, blk + 4, G7615_ENV_SIZE - 4);
-	put_unaligned_le32(crc, blk);
-
-	/* Erase the env block's erase block and write it back. */
+	/* Remember the original bootcmd. */
+	for (i = 0; i < nkv; i++) {
+		if (!strcmp(kvs[i].k, "bootcmd_orig")) {
+			orig = "exists";
+			break;
+		}
+	}
+	if (!orig) {
+		for (i = 0; i < nkv; i++) {
+			if (!strcmp(kvs[i].k, "bootcmd")) {
+				if (nkv < (int)ARRAY_SIZE(kvs)) {
+					strncpy(kvs[nkv].k, "bootcmd_orig", sizeof(kvs[nkv].k));
+					strncpy(kvs[nkv].v, kvs[i].v, sizeof(kvs[nkv].v) - 1);
+					kvs[nkv].v[sizeof(kvs[nkv].v) - 1] = 0;
+					nkv++;
+				}
+				break;
+			}
+		}
+	}
+	/* Set bootcmd and .flags. */
 	{
-		struct erase_info erase = {
-			.mtd = mtd, .addr = G7615_ENV_OFF, .len = G7615_ENV_SIZE
-		};
+		int bc = -1, fl = -1;
 
-		ret = mtd_erase(mtd, &erase);
-		if (ret) {
-			printf("env: erase failed (%d)\n", ret);
-			goto out;
+		for (i = 0; i < nkv; i++) {
+			if (!strcmp(kvs[i].k, "bootcmd"))
+				bc = i;
+			if (!strcmp(kvs[i].k, ".flags"))
+				fl = i;
 		}
-		ret = mtd_write(mtd, G7615_ENV_OFF, G7615_ENV_SIZE,
-				&retlen, blk);
-		if (ret || retlen != G7615_ENV_SIZE) {
-			printf("env: write failed (%d, %zu)\n", ret, retlen);
-			ret = ret ? ret : -EIO;
-			goto out;
+		if (bc < 0 && nkv < (int)ARRAY_SIZE(kvs)) {
+			strcpy(kvs[nkv].k, "bootcmd");
+			strcpy(kvs[nkv].v, G7615_ENV_BOOTCMD);
+			bc = nkv++;
+		} else if (bc >= 0) {
+			strncpy(kvs[bc].v, G7615_ENV_BOOTCMD, sizeof(kvs[bc].v) - 1);
 		}
-		printf("env: bootcmd updated, CRC32=0x%08x\n", crc);
+		if (fl < 0 && nkv < (int)ARRAY_SIZE(kvs)) {
+			strcpy(kvs[nkv].k, ".flags");
+			strcpy(kvs[nkv].v, "bootcmd:sr");
+			fl = nkv++;
+		} else if (fl >= 0) {
+			strcpy(kvs[fl].v, "bootcmd:sr");
+		}
+		/* .flags must come AFTER bootcmd (env_import creates bootcmd first). */
+		if (fl >= 0 && bc >= 0 && fl < bc) {
+			struct kv tmp = kvs[fl];
+			kvs[fl] = kvs[bc];
+			kvs[bc] = tmp;
+		}
 	}
+	/* Rebuild the block: 0x00 padded like the stock env. */
+	memset(blk, 0, G7615_ENV_SIZE);
+	wlen = 4;
+	for (i = 0; i < nkv; i++) {
+		int w = snprintf((char *)blk + wlen, G7615_ENV_SIZE - wlen,
+				 "%s=%s", kvs[i].k, kvs[i].v);
+		wlen += (size_t)w + 1;
+	}
+	ret = g7615_env_write_block(mtd, blk);
+	if (!ret)
+		printf("env: bootcmd updated (+.flags=bootcmd:sr), CRC32=0x%08x\n",
+		       get_unaligned_le32(blk));
 out:
 	free(blk);
 	put_mtd_device(mtd);
