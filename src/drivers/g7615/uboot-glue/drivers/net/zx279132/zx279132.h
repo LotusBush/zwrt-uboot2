@@ -66,10 +66,7 @@ static inline u32 zx279132_smmu0_eram_alloc(u32 *cursor, u32 depth)
 #define ZX279132_IDM_TX_DOORBELL_SHIFT  17
 #define ZX279132_IDM_TX_CONTROL         0x00400000U
 #define ZX279132_TX_SELECTOR            0x0fU
-/* ZX279132 LAN reference uses IDM CPU TX ring 0: doorbell 0x080,
- * completion 0x084. ZX279133's CPU_TX_FIRST=1 queue map does not apply.
- */
-#define ZX279132_CPU_TX_QUEUE           0U
+#define ZX279132_CPU_TX_QUEUE           1U
 #define ZX279132_TX_FRAME_MIN           60U
 #define ZX279132_TX_FRAME_MAX           1518U
 #define ZX279132_SMAC_BASE(i)           (0x40000UL * ((i) + 1U))
@@ -87,21 +84,15 @@ struct zx279132_port_profile {
 	u8 phy_addr;
 };
 
-/* ZX279132 IDM descriptor byte ABI from immortalwrt-wen zx279132_eth.h. */
+/* ZWRT ZX279133-derived mcode path expects the 32-byte metadata ABI.
+ * immortalwrt-wen's packed ZX279132 TX ABI belongs only with the native
+ * 62-instruction PPU path and must not be mixed into this mcode path.
+ */
 struct zx279132_idm_desc {
-	__le32 buf_pa;		/* +0 */
-	__le16 len_type;	/* +4: ((pkt_len & 0x3fff) << 1) */
-	u8 offset;		/* +6 */
-	u8 inport_flags;	/* +7: 0x0f */
-	u8 omci_l3;		/* +8 */
-	u8 l4_offset;		/* +9 */
-	u8 outport_ctrl;	/* +10: 0x40 | np_port */
-	u8 rsvd0[9];		/* +11..19 */
-	__le32 omci_ctrl;	/* +20 */
-	__le16 pon_gem_id;	/* +24 */
-	__le16 pon_tcont_qid;	/* +26 */
-	u8 rsvd1[4];		/* +28..31 */
-} __packed;
+	__le32 address;
+	__le32 length_flags;
+	__le32 metadata[6];
+};
 
 struct zx279132_idm_rx_desc {
 	__le32 buf_pa;

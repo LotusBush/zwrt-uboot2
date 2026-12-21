@@ -152,17 +152,12 @@ int zx279132_idm_send(struct zx279132_idm_ring *ring, const void *frame,
 		return ret;
 	{
 		const u8 *f = frame;
-		printf("[TXD132] dst=%02x:%02x:%02x:%02x:%02x:%02x len=%u wire=%u "
-		       "buf=%08x lt=%04x off=%02x in=%02x omci=%02x l4=%02x out=%02x "
-		       "tail=%08x/%04x/%04x\n",
+		printf("[TXD] dst=%02x:%02x:%02x:%02x:%02x:%02x len=%u wire=%u lf=%08x m0=%08x m4=%08x\n",
 		       f[0], f[1], f[2], f[3], f[4], f[5], len,
 		       len < ETH_ZLEN ? ETH_ZLEN : len,
-		       le32_to_cpu(tx[slot].buf_pa), le16_to_cpu(tx[slot].len_type),
-		       tx[slot].offset, tx[slot].inport_flags, tx[slot].omci_l3,
-		       tx[slot].l4_offset, tx[slot].outport_ctrl,
-		       le32_to_cpu(tx[slot].omci_ctrl),
-		       le16_to_cpu(tx[slot].pon_gem_id),
-		       le16_to_cpu(tx[slot].pon_tcont_qid));
+		       le32_to_cpu(tx[slot].length_flags),
+		       le32_to_cpu(tx[slot].metadata[0]),
+		       le32_to_cpu(tx[slot].metadata[4]));
 	}
 
 	/* Push descriptor and frame payload out to DDR before ringing the
