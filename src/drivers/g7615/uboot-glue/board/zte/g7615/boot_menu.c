@@ -286,11 +286,19 @@ void zx_boot_menu(void)
 	int held = 0;
 	int key, arrow;
 
-	/* Do NOT rewrite the stock U-Boot env here: the env is written once
-	 * from the stock U-Boot shell (or the web update-U-Boot path) in the
-	 * exact BootWeb layout (bootcmd -> bootcmd_orig -> .flags, 0xff fill,
-	 * double-NUL terminator). A loader-side rewrite would fight the stock
-	 * do_settings and re-order/overwrite that block. */
+	/* Stock U-Boot's do_settings re-serialises the env sorted by key on
+	 * every boot, which moves ".flags=bootcmd:sr" BEFORE bootcmd; the
+	 * stock then stops honouring our bootcmd and restores the OEM one on
+	 * the following boot (observed: env bytes stay valid, order changes,
+	 * .flags ends up first).  BootWeb survives by rewriting the env on
+	 * every entry: put bootcmd back and move .flags after it again so the
+	 * next boot reads the good order.  Do the same here. */
+	{
+		int eret = g7615_env_set_bootcmd();
+
+		if (eret)
+			printf("[ENV] rewrite failed (%d)\n", eret);
+	}
 
 	mdelay(ZX_KEY_SETTLE_MS);
 	if (rtk_board_reset_held()) {
