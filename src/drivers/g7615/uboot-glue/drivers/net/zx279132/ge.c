@@ -288,6 +288,11 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 	u64 ppu_in_before[ZX_GE_PPU_ME_COUNT], ppu_out_before[ZX_GE_PPU_ME_COUNT];
 	u64 ppu_in_after[ZX_GE_PPU_ME_COUNT], ppu_out_after[ZX_GE_PPU_ME_COUNT];
 	u32 boundary_before[6], boundary_after[6], boundary_late[6];
+	u32 smac_ready_before, smac_ready_after, smac_ready_late;
+	u32 smac_en_before, smac_en_after, smac_en_late;
+	u32 smac_frames_before, smac_frames_after, smac_frames_late;
+	void __iomem *smac = shared->cfg.base +
+		ZX279132_SMAC_BASE(port->profile->smac_idx);
 	static const u32 boundary_regs[6] = {
 		0x2c054, 0x340bc, 0x34108, 0x34134, 0xc0f0, 0x00fc,
 	};
@@ -302,6 +307,11 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 		       length, (u8 *)packet, (u8 *)packet + 6,
 		       get_unaligned_be16((u8 *)packet + 12));
 	}
+	smac_ready_before = readl(shared->cfg.base +
+		ZX279132_SMAC_SOPC_READY(port->profile->smac_idx));
+	smac_en_before = readl(shared->cfg.base +
+		ZX279132_SMAC_SOPC_SEND_ENABLE(port->profile->smac_idx));
+	smac_frames_before = readl(smac + 0x0718);
 	zx_ge_ppu_me_snapshot(shared->cfg.pps, ppu_in_before, ppu_out_before);
 	{
 		unsigned int i;
@@ -312,6 +322,11 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 	ret = zx279132_idm_send(&shared->ring, packet, length,
 				port->profile->hw_port);
 	zx_ge_ppu_me_snapshot(shared->cfg.pps, ppu_in_after, ppu_out_after);
+	smac_ready_after = readl(shared->cfg.base +
+		ZX279132_SMAC_SOPC_READY(port->profile->smac_idx));
+	smac_en_after = readl(shared->cfg.base +
+		ZX279132_SMAC_SOPC_SEND_ENABLE(port->profile->smac_idx));
+	smac_frames_after = readl(smac + 0x0718);
 	{
 		unsigned int i;
 
@@ -329,6 +344,11 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 		for (i = 0; i < ARRAY_SIZE(boundary_regs); i++)
 			boundary_late[i] = readl(shared->cfg.base + boundary_regs[i]);
 	}
+	smac_ready_late = readl(shared->cfg.base +
+		ZX279132_SMAC_SOPC_READY(port->profile->smac_idx));
+	smac_en_late = readl(shared->cfg.base +
+		ZX279132_SMAC_SOPC_SEND_ENABLE(port->profile->smac_idx));
+	smac_frames_late = readl(smac + 0x0718);
 	if (dbg_tx_try <= 12) {
 		unsigned int me;
 		bool changed = false;
@@ -356,6 +376,10 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 		       boundary_after[3], boundary_after[4], boundary_after[5],
 		       boundary_late[0], boundary_late[1], boundary_late[2],
 		       boundary_late[3], boundary_late[4], boundary_late[5]);
+		printf("[SMAC-GATE] smac=%u ready=%08x/%08x/%08x send_en=%08x/%08x/%08x tx_frames=%u/%u/%u\n",
+		       port->profile->smac_idx, smac_ready_before, smac_ready_after,
+		       smac_ready_late, smac_en_before, smac_en_after, smac_en_late,
+		       smac_frames_before, smac_frames_after, smac_frames_late);
 	}
 	if (!ret) {
 		void __iomem *smac = shared->cfg.base + ZX279132_SMAC_BASE(port->profile->smac_idx);
