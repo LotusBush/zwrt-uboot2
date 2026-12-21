@@ -461,7 +461,7 @@ static void zx_ge_stop(struct udevice *dev)
 void zx279132_ge_debug(void)
 {
 	struct zx_ge_parent *s = zx_ge_dbg_parent;
-	struct zx279132_idm_desc *rx;
+	struct zx279132_idm_rx_desc *rx;
 	unsigned int q, pend = 0;
 	char line[240];
 	int n = 0;
@@ -471,7 +471,7 @@ void zx279132_ge_debug(void)
 	rx = (void *)((u8 *)s->ring.cpu + 0x020000U);
 	line[0] = '\0';
 	for (q = 0; q < ZX279132_IDM_CPU_RX_QUEUES; q++) {
-		struct zx279132_idm_desc *d;
+		struct zx279132_idm_rx_desc *d;
 		u16 c = zx279132_idm_rx_count(s->ring.regs, q);
 		u32 addr;
 
@@ -479,7 +479,7 @@ void zx279132_ge_debug(void)
 			continue;
 		pend += c;
 		d = rx + q * ZX279132_IDM_RX_RING_SIZE + s->ring.rx_cons[q];
-		addr = le32_to_cpu(READ_ONCE(d->address));
+		addr = le32_to_cpu(READ_ONCE(d->buf_pa));
 		if (n < 8)
 			n += snprintf(line + n, sizeof(line) - n,
 				      " q%u=%u/cons%u/addr%08x", q, c,

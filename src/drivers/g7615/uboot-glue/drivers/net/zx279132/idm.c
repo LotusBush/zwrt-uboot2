@@ -37,29 +37,22 @@ int zx279132_idm_encode_tx(struct zx279132_idm_desc *desc, void *bounce,
 {
 	unsigned int wire_len = len < ETH_ZLEN ? ETH_ZLEN : len;
 
-	if (!dma || (hw_port & ~0xffU))
+	if (!dma || (hw_port & ~0x3fU))
 		return -EINVAL;
 	if (len < ETH_HLEN || len > ZX279132_TX_FRAME_MAX)
 		return -EMSGSIZE;
 	if (wire_len - 1 > U32_MAX - dma)
 		return -ERANGE;
 
-	/* ZWRT zx279133-netdev.c start_xmit (multi_port LAN TX) pads with
-	 * skb_put_padto(..., ETH_ZLEN) before publishing the descriptor; the
-	 * descriptor length and DMA payload therefore both cover wire_len.
-	 *   metadata[0]  = IDM_TX_CONTROL | (outport << 16);
-	 *   metadata[4]  = 0x08000000 (multi_port) ;
-	 * where outport = multi_port_mode ? primary_hw_port : tx_port.  The
-	 * caller passes the already-selected outport as hw_port. */
+	/* ZX279132-specific ABI from immortalwrt-wen zx279132_start_xmit(). */
 	memcpy(bounce, frame, len);
 	memset((u8 *)bounce + len, 0, wire_len - len);
 	memset(desc, 0, sizeof(*desc));
-	desc->address = cpu_to_le32(dma);
-	desc->length_flags = cpu_to_le32((wire_len << 1) |
-					 (ZX279132_TX_SELECTOR << 24));
-	desc->metadata[0] = cpu_to_le32(ZX279132_IDM_TX_CONTROL |
-				       (hw_port << 16));
-	desc->metadata[4] = cpu_to_le32(0x08000000);
+	desc->buf_pa = cpu_to_le32(dma);
+	desc->len_type = cpu_to_le16((wire_len & 0x3fffU) << 1);
+	desc->offset = 0;
+	desc->inport_flags = 0x0fU;
+	desc->outport_ctrl = 0x40U | (hw_port & 0x3fU);
 	return wire_len;
 }
 

@@ -32,7 +32,7 @@
 static_assert(RX_OFF == ZX279132_IDM_TX_QUEUES * ZX279132_IDM_TX_DEPTH *
 	      sizeof(struct zx279132_idm_desc));
 static_assert(BP_OFF - RX_OFF == ZX279132_IDM_RX_QUEUES *
-	      ZX279132_IDM_RX_RING_SIZE * sizeof(struct zx279132_idm_desc));
+	      ZX279132_IDM_RX_RING_SIZE * sizeof(struct zx279132_idm_rx_desc));
 static_assert(BP_JUMBO_OFF - BP_OFF == ZX279132_IDM_BP_RING_SIZE * sizeof(u32));
 
 /* Prepare only with the engine owned by this caller and all MACs stopped.
@@ -152,12 +152,17 @@ int zx279132_idm_send(struct zx279132_idm_ring *ring, const void *frame,
 		return ret;
 	{
 		const u8 *f = frame;
-		printf("[TXD] dst=%02x:%02x:%02x:%02x:%02x:%02x len=%u wire=%u lf=%08x m0=%08x m4=%08x\n",
+		printf("[TXD132] dst=%02x:%02x:%02x:%02x:%02x:%02x len=%u wire=%u "
+		       "buf=%08x lt=%04x off=%02x in=%02x omci=%02x l4=%02x out=%02x "
+		       "tail=%08x/%04x/%04x\n",
 		       f[0], f[1], f[2], f[3], f[4], f[5], len,
 		       len < ETH_ZLEN ? ETH_ZLEN : len,
-		       le32_to_cpu(tx[slot].length_flags),
-		       le32_to_cpu(tx[slot].metadata[0]),
-		       le32_to_cpu(tx[slot].metadata[4]));
+		       le32_to_cpu(tx[slot].buf_pa), le16_to_cpu(tx[slot].len_type),
+		       tx[slot].offset, tx[slot].inport_flags, tx[slot].omci_l3,
+		       tx[slot].l4_offset, tx[slot].outport_ctrl,
+		       le32_to_cpu(tx[slot].omci_ctrl),
+		       le16_to_cpu(tx[slot].pon_gem_id),
+		       le16_to_cpu(tx[slot].pon_tcont_qid));
 	}
 
 	/* Push descriptor and frame payload out to DDR before ringing the
@@ -185,7 +190,7 @@ int zx279132_idm_send(struct zx279132_idm_ring *ring, const void *frame,
 }
 
 static void idm_return_rx(struct zx279132_idm_ring *ring,
-			  struct zx279132_idm_desc *desc, unsigned int queue,
+			  struct zx279132_idm_rx_desc *desc, unsigned int queue,
 			  u32 dma)
 {
 	u8 *bp = (u8 *)ring->cpu + BP_OFF;
@@ -209,7 +214,7 @@ static void idm_return_rx(struct zx279132_idm_ring *ring,
 static int idm_poll_rx(struct zx279132_idm_ring *ring, unsigned int hw_port,
 		       u8 **packet)
 {
-	struct zx279132_idm_desc *rx = (void *)((u8 *)ring->cpu + RX_OFF);
+	struct zx279132_idm_rx_desc *rx = (void *)((u8 *)ring->cpu + RX_OFF);
 	const u32 first = ring->dma_alias + RX_BUF_OFF + RX_HEADROOM;
 	unsigned int tries;
 
@@ -220,7 +225,7 @@ static int idm_poll_rx(struct zx279132_idm_ring *ring, unsigned int hw_port,
 
 	for (tries = 0; tries < RX_POLL_BUDGET; tries++) {
 		unsigned int queue = ring->poll_queue;
-		struct zx279132_idm_desc *desc;
+		struct zx279132_idm_rx_desc *desc;
 		u32 dma, offset;
 		int len;
 
@@ -231,7 +236,7 @@ static int idm_poll_rx(struct zx279132_idm_ring *ring, unsigned int hw_port,
 		/* Hardware DMA-wrote this descriptor; drop any stale cacheline. */
 		invalidate_dcache_range((unsigned long)desc,
 			ALIGN((unsigned long)desc + sizeof(*desc), ARCH_DMA_MINALIGN));
-		dma = le32_to_cpu(READ_ONCE(desc->address));
+		dma = le32_to_cpu(READ_ONCE(desc->buf_pa));
 		if (!dma)
 			continue;
 		rmb();
@@ -242,7 +247,7 @@ static int idm_poll_rx(struct zx279132_idm_ring *ring, unsigned int hw_port,
 			ring->faulted = true;
 			return -EIO;
 		}
-		len = packet ? zx279132_idm_decode_rx(READ_ONCE(desc->length_flags),
+		len = packet ? zx279132_idm_decode_rx(READ_ONCE(desc->len_flags),
 						   hw_port) : -ENOMSG;
 		if (len < 0) {
 			idm_return_rx(ring, desc, queue, dma);

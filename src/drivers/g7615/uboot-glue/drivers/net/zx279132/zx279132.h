@@ -84,11 +84,29 @@ struct zx279132_port_profile {
 	u8 phy_addr;
 };
 
+/* ZX279132 IDM descriptor byte ABI from immortalwrt-wen zx279132_eth.h. */
 struct zx279132_idm_desc {
-	__le32 address;
-	__le32 length_flags;
-	__le32 metadata[6];
-};
+	__le32 buf_pa;		/* +0 */
+	__le16 len_type;	/* +4: ((pkt_len & 0x3fff) << 1) */
+	u8 offset;		/* +6 */
+	u8 inport_flags;	/* +7: 0x0f */
+	u8 omci_l3;		/* +8 */
+	u8 l4_offset;		/* +9 */
+	u8 outport_ctrl;	/* +10: 0x40 | np_port */
+	u8 rsvd0[9];		/* +11..19 */
+	__le32 omci_ctrl;	/* +20 */
+	__le16 pon_gem_id;	/* +24 */
+	__le16 pon_tcont_qid;	/* +26 */
+	u8 rsvd1[4];		/* +28..31 */
+} __packed;
+
+struct zx279132_idm_rx_desc {
+	__le32 buf_pa;
+	__le16 len_flags;
+	u8 sport_flags;
+	u8 out_flags;
+	u8 extra[24];
+} __packed;
 
 static inline ulong zx279132_idm_tx_doorbell(unsigned int queue)
 {
@@ -313,7 +331,7 @@ struct zx279132_idm_ring {
 	u32 dma_alias;		/* hardware view: dma + ZX279132_IDM_ALIAS_OFFSET */
 	size_t size;
 	void __iomem *regs;
-	struct zx279132_idm_desc *held;
+	struct zx279132_idm_rx_desc *held;
 	u32 held_dma;
 	u16 rx_cons[ZX279132_IDM_CPU_RX_QUEUES];
 	u16 bp_prod;
