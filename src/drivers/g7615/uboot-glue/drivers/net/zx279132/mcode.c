@@ -652,6 +652,10 @@ static int ppu_sqm_ext_prepare(void __iomem *pps, const u8 *image)
 					 sqm_ext_prog);
 		if (ret)
 			return ret;
+		ret = ppu_write_verified(pps, ZX279132_PPU_SQM_D07_PC + 4,
+					 sqm_ext_prog + 4);
+		if (ret)
+			return ret;
 		block288[1] = 0;
 		ret = ppu_write_verified(pps, 288, block288);
 		if (ret)
