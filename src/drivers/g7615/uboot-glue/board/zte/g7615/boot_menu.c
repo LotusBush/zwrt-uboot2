@@ -286,11 +286,14 @@ void zx_boot_menu(void)
 	int held = 0;
 	int key, arrow;
 
-	/* Do NOT rewrite the stock U-Boot env here: the env is written once
-	 * from the stock U-Boot shell (or the web update-U-Boot path) in the
-	 * exact BootWeb layout (bootcmd -> bootcmd_orig -> .flags, 0xff fill,
-	 * double-NUL terminator). A loader-side rewrite would fight the stock
-	 * do_settings and re-order/overwrite that block. */
+	/* Restore the r19 env block on every loader start so the next boot
+	 * reaches this loader again. The write clears the MTD read-only flag
+	 * for the u-boot partition (see g7615_env_write_block). */
+	{
+		int eret = g7615_env_set_bootcmd();
+
+		printf("[ENV] rewrite: %d\n", eret);
+	}
 
 	mdelay(ZX_KEY_SETTLE_MS);
 	if (rtk_board_reset_held()) {

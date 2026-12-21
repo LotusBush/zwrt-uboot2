@@ -16,6 +16,7 @@
 #include <linux/err.h>
 #include <linux/kernel.h>
 #include "recovery.h"
+#include "g7615_env_template.h"
 #include "storage.h"
 
 /* Loader slot: the unused tail of the "others" partition (0x300000..0x500000).
@@ -460,28 +461,30 @@ static int g7615_env_write_block(struct mtd_info *mtd, u8 *blk)
 		.mtd = mtd, .addr = G7615_ENV_OFF, .len = G7615_ENV_SIZE
 	};
 	size_t retlen = 0;
-	int ret;
+	int ret, saved_flags;
 
 	put_unaligned_le32(crc32(0, blk + 4, G7615_ENV_SIZE - 4), blk);
+	/* The "u-boot" MTD partition is marked read-only in our DTS (the stock
+	 * env is the only writable part of it).  mtd_erase/mtd_write refuse
+	 * non-writeable MTDs with -EROFS, so temporarily mark it writeable. */
+	saved_flags = mtd->flags;
+	mtd->flags |= MTD_WRITEABLE;
 	ret = mtd_erase(mtd, &erase);
+	if (!ret)
+		ret = mtd_write(mtd, G7615_ENV_OFF, G7615_ENV_SIZE, &retlen, blk);
+	mtd->flags = saved_flags;
 	if (ret)
 		return ret;
-	ret = mtd_write(mtd, G7615_ENV_OFF, G7615_ENV_SIZE, &retlen, blk);
-	if (ret || retlen != G7615_ENV_SIZE)
-		return ret ? ret : -EIO;
+	if (retlen != G7615_ENV_SIZE)
+		return -EIO;
 	return 0;
 }
 
 int g7615_env_set_bootcmd(void)
 {
 	struct mtd_info *mtd;
-	u8 *blk = NULL;
-	size_t retlen = 0, off, wlen;
+	u8 *blk;
 	int ret;
-	struct kv { char k[48]; char v[512]; };
-	static struct kv kvs[96];
-	int nkv = 0, i;
-	const char *orig = NULL;
 
 	mtd_probe_devices();
 	mtd = get_mtd_device_nm("u-boot");
@@ -490,118 +493,20 @@ int g7615_env_set_bootcmd(void)
 		return -ENODEV;
 	}
 	blk = malloc_cache_aligned(G7615_ENV_SIZE);
-	if (!blk) { ret = -ENOMEM; goto out; }
-	ret = mtd_read(mtd, G7615_ENV_OFF, G7615_ENV_SIZE, &retlen, blk);
-	if (ret == -EUCLEAN)
-		ret = 0;
-	if (ret || retlen != G7615_ENV_SIZE) {
-		printf("env: read failed (%d, %zu)\n", ret, retlen);
-		ret = ret ? ret : -EIO;
-		goto out;
+	if (!blk) {
+		put_mtd_device(mtd);
+		return -ENOMEM;
 	}
-	printf("env: read %zu bytes, crc=0x%08x\n", retlen, get_unaligned_le32(blk));
-	/* Parse key=value entries starting at offset 4. */
-	off = 4;
-	while (off < G7615_ENV_SIZE && blk[off]) {
-		char *p = (char *)blk + off;
-		size_t slen = strnlen(p, G7615_ENV_SIZE - off);
-		char *eq;
-
-		if (slen == 0 || slen >= G7615_ENV_SIZE - off)
-			break;
-		eq = strchr(p, '=');
-		if (eq && nkv < (int)ARRAY_SIZE(kvs)) {
-			size_t klen = eq - p, vlen = slen - klen - 1;
-
-			if (klen < sizeof(kvs[0].k) && vlen < sizeof(kvs[0].v)) {
-				memcpy(kvs[nkv].k, p, klen);
-				kvs[nkv].k[klen] = 0;
-				memcpy(kvs[nkv].v, eq + 1, vlen);
-				kvs[nkv].v[vlen] = 0;
-				nkv++;
-			}
-		}
-		off += slen + 1;
-	}
-	/* Remember the original bootcmd. */
-	for (i = 0; i < nkv; i++) {
-		if (!strcmp(kvs[i].k, "bootcmd_orig")) {
-			orig = "exists";
-			break;
-		}
-	}
-	if (!orig) {
-		for (i = 0; i < nkv; i++) {
-			if (!strcmp(kvs[i].k, "bootcmd")) {
-				if (nkv < (int)ARRAY_SIZE(kvs)) {
-					strncpy(kvs[nkv].k, "bootcmd_orig", sizeof(kvs[nkv].k));
-					if (strstr(kvs[i].v, "0x1700000") ||
-					    strstr(kvs[i].v, "0x320000") ||
-					    strstr(kvs[i].v, "0x301000") ||
-					    strstr(kvs[i].v, "0x8e000000") ||
-					    strstr(kvs[i].v, "run bootcmd_orig"))
-						strcpy(kvs[nkv].v, G7615_OEM_BOOTCMD);
-					else
-						strncpy(kvs[nkv].v, kvs[i].v, sizeof(kvs[nkv].v) - 1);
-					kvs[nkv].v[sizeof(kvs[nkv].v) - 1] = 0;
-					nkv++;
-				}
-				break;
-			}
-		}
-	}
-	/* Force versioninfo back to the stock string: do_settings flips
-	 * the 0x83 status to 0x00 when it restores bootcmd, and with 0x00 it
-	 * stops honoring our bootcmd. Restoring 0x83 keeps the loader booting. */
-	for (i = 0; i < nkv; i++) {
-		if (!strcmp(kvs[i].k, "versioninfo"))
-			strncpy(kvs[i].v, G7615_OEM_VERSIONINFO,
-				sizeof(kvs[i].v) - 1);
-	}
-	/* Set bootcmd and .flags. */
-	{
-		int bc = -1, fl = -1;
-
-		for (i = 0; i < nkv; i++) {
-			if (!strcmp(kvs[i].k, "bootcmd"))
-				bc = i;
-			if (!strcmp(kvs[i].k, ".flags"))
-				fl = i;
-		}
-		if (bc < 0 && nkv < (int)ARRAY_SIZE(kvs)) {
-			strcpy(kvs[nkv].k, "bootcmd");
-			strcpy(kvs[nkv].v, G7615_ENV_BOOTCMD);
-			bc = nkv++;
-		} else if (bc >= 0) {
-			strncpy(kvs[bc].v, G7615_ENV_BOOTCMD, sizeof(kvs[bc].v) - 1);
-		}
-		if (fl < 0 && nkv < (int)ARRAY_SIZE(kvs)) {
-			strcpy(kvs[nkv].k, ".flags");
-			strcpy(kvs[nkv].v, "bootcmd:sr");
-			fl = nkv++;
-		} else if (fl >= 0) {
-			strcpy(kvs[fl].v, "bootcmd:sr");
-		}
-		/* .flags must come AFTER bootcmd (env_import creates bootcmd first). */
-		if (fl >= 0 && bc >= 0 && fl < bc) {
-			struct kv tmp = kvs[fl];
-			kvs[fl] = kvs[bc];
-			kvs[bc] = tmp;
-		}
-	}
-	/* Rebuild the block: 0x00 padded like the stock env. */
-	memset(blk, 0, G7615_ENV_SIZE);
-	wlen = 4;
-	for (i = 0; i < nkv; i++) {
-		int w = snprintf((char *)blk + wlen, G7615_ENV_SIZE - wlen,
-				 "%s=%s", kvs[i].k, kvs[i].v);
-		wlen += (size_t)w + 1;
-	}
+	/* Write the exact r19 env block: 0xff fill + embedded template,
+	 * CRC32 over [4:].  bootcmd -> loader @0x320000. */
+	memset(blk, 0xff, G7615_ENV_SIZE);
+	memcpy(blk, g7615_env_template, G7615_ENV_TEMPLATE_LEN);
 	ret = g7615_env_write_block(mtd, blk);
 	if (!ret)
-		printf("env: bootcmd updated (+.flags=bootcmd:sr), CRC32=0x%08x\n",
+		printf("env: restored r19 env (CRC32=0x%08x)\n",
 		       get_unaligned_le32(blk));
-out:
+	else
+		printf("env: write failed (%d)\n", ret);
 	free(blk);
 	put_mtd_device(mtd);
 	return ret;
