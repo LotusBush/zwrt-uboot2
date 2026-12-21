@@ -432,6 +432,7 @@ int rtk_ubi_detach(bool quick)
 #define G7615_ENV_OFF		0x280000
 #define G7615_ENV_SIZE		0x20000
 #define G7615_ENV_BOOTCMD	"nand read 0x88000000 0x1700000 0x200000; bootm 0x88000000; run bootcmd_orig"
+#define G7615_OEM_BOOTCMD	"setenv bootargs console=$(console) swiotlb=128 root=/dev/mtdblock13 ro rootfstype=jffs2 pcie_pme=nomsi  vid=91 mem=$(memsize) patch=9ef80000;bootm 0x88000240#conf@132SG;"
 
 static int g7615_env_write_block(struct mtd_info *mtd, u8 *blk)
 {
@@ -510,30 +511,16 @@ int g7615_env_set_bootcmd(void)
 			if (!strcmp(kvs[i].k, "bootcmd")) {
 				if (nkv < (int)ARRAY_SIZE(kvs)) {
 					strncpy(kvs[nkv].k, "bootcmd_orig", sizeof(kvs[nkv].k));
-					strncpy(kvs[nkv].v, kvs[i].v, sizeof(kvs[nkv].v) - 1);
+					if (strstr(kvs[i].v, "0x1700000") ||
+					    strstr(kvs[i].v, "run bootcmd_orig"))
+						strcpy(kvs[nkv].v, G7615_OEM_BOOTCMD);
+					else
+						strncpy(kvs[nkv].v, kvs[i].v, sizeof(kvs[nkv].v) - 1);
 					kvs[nkv].v[sizeof(kvs[nkv].v) - 1] = 0;
 					nkv++;
 				}
 				break;
 			}
-		}
-	}
-	/* Skip the write if bootcmd and .flags are already correct. */
-	{
-		int bc = -1, fl = -1, ok;
-
-		for (i = 0; i < nkv; i++) {
-			if (!strcmp(kvs[i].k, "bootcmd"))
-				bc = i;
-			if (!strcmp(kvs[i].k, ".flags"))
-				fl = i;
-		}
-		ok = (bc >= 0 && fl >= 0 && fl > bc &&
-		      !strcmp(kvs[bc].v, G7615_ENV_BOOTCMD) &&
-		      !strcmp(kvs[fl].v, "bootcmd:sr"));
-		if (ok) {
-			ret = 0;
-			goto out;
 		}
 	}
 	/* Set bootcmd and .flags. */
