@@ -22,9 +22,9 @@
  * Page 0 (0x300000) holds the stock BootImageNum text and is left untouched;
  * our loader starts at 0x301000. kernel1 (0x1700000, OEM main system) is
  * never touched, matching the official ZWRT DTS (others read-only). */
-#define G7615_LOADER_OFF	0x301000
-#define G7615_LOADER_LEN	0x1ff000
-#define G7615_ENV_BOOTCMD	"nand read 0x88000000 0x301000 0x1ff000; bootm 0x88000000; run bootcmd_orig"
+#define G7615_LOADER_OFF	0x320000
+#define G7615_LOADER_LEN	0x1e0000
+#define G7615_ENV_BOOTCMD	"nand read 0x88000000 0x320000 0x1e0000; bootm 0x88000000; run bootcmd_orig"
 
 static const struct rtk_recovery_layout *layout(void)
 {
@@ -532,6 +532,7 @@ int g7615_env_set_bootcmd(void)
 				if (nkv < (int)ARRAY_SIZE(kvs)) {
 					strncpy(kvs[nkv].k, "bootcmd_orig", sizeof(kvs[nkv].k));
 					if (strstr(kvs[i].v, "0x1700000") ||
+					    strstr(kvs[i].v, "0x320000") ||
 					    strstr(kvs[i].v, "0x301000") ||
 					    strstr(kvs[i].v, "run bootcmd_orig"))
 						strcpy(kvs[nkv].v, G7615_OEM_BOOTCMD);

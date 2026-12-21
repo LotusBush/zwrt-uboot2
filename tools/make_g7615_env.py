@@ -12,7 +12,7 @@ import sys, zlib
 
 ENV_OFF = 0x280000
 ENV_SIZE = 0x20000
-BOOTCMD = "nand read 0x88000000 0x301000 0x1ff000; bootm 0x88000000; run bootcmd_orig"
+BOOTCMD = "nand read 0x88000000 0x320000 0x1e0000; bootm 0x88000000; run bootcmd_orig"
 
 def main():
     src = sys.argv[1] if len(sys.argv) > 1 else "/home/work/tmp/zx27913x/g7615v1/parts/env-blk20.bin"
