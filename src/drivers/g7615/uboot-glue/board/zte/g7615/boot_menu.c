@@ -22,12 +22,10 @@
 #include <linux/kernel.h>
 #include <mtd.h>
 #include <nand.h>
-#include <linux/mtd/rawnand.h>
 #include <asm/system.h>
 extern u64 zx_saved_vbar_el3;
 extern u32 zx_saved_vbar0, zx_saved_vbar400;
 
-extern void denali_set_dma(struct mtd_info *mtd, bool enable);
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -133,6 +131,20 @@ static int zx_key_arrow(void)
 	return 0;
 }
 
+static int zx_nand_read(struct mtd_info *mtd, u64 off, void *buf, size_t len)
+{
+	size_t retlen = 0;
+	int ret;
+
+	ret = mtd_read(mtd, off, len, &retlen, buf);
+	if (ret == -EUCLEAN && retlen == len)
+		ret = 0;
+	if (!ret && retlen != len)
+		ret = -EIO;
+
+	return ret;
+}
+
 static int zx_boot_system(void)
 {
 	unsigned char *buf = (unsigned char *)G7615_FIT_LOAD;
@@ -141,7 +153,7 @@ static int zx_boot_system(void)
 	u32 total, len, done, chunk;
 	int ret;
 
-	mtd = get_nand_dev_by_index(0);
+	mtd = get_mtd_device_nm("spi-nand0");
 	if (!mtd) {
 		puts("  [BOOT] no NAND device\n");
 		return -ENODEV;

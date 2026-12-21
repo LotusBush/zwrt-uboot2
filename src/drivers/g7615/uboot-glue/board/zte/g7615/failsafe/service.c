@@ -954,7 +954,6 @@ static void ram_boot_poll(void)
 }
 
 extern unsigned int lwip_httpd_conn_count(void);
-extern void zx279132_ge_debug(void);
 
 static void fs_debug_poll(void)
 {
@@ -974,7 +973,6 @@ static void fs_debug_poll(void)
 		lis++;
 	printf("[DBG] tw=%u act=%u lis=%u http=%u\n", tw, act, lis,
 	       lwip_httpd_conn_count());
-	zx279132_ge_debug();
 }
 
 static void fs_poll(void)
