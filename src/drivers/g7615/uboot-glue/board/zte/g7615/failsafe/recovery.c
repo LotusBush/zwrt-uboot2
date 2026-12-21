@@ -24,7 +24,7 @@
  * never touched, matching the official ZWRT DTS (others read-only). */
 #define G7615_LOADER_OFF	0x320000
 #define G7615_LOADER_LEN	0x1e0000
-#define G7615_ENV_BOOTCMD	"mw.l 0x8c000000 0; nand read 0x8e000000 0x320000 0x40000; bootm 0x8e000000; setenv bootargs; bootm 0x8c000000; run bootcmd_orig"
+#define G7615_ENV_BOOTCMD	"mw.l 0x8c000000 0; nand read 0x8e000000 0x320000 0xaa800; bootm 0x8e000000; setenv bootargs; bootm 0x8c000000; run bootcmd_orig"
 
 static const struct rtk_recovery_layout *layout(void)
 {
