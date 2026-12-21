@@ -224,7 +224,7 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 <div class="settings-page"><div class="settings-section">
 <h3 class="settings-heading">精简系统镜像</h3>
 <div class="i w"><strong>提示</strong>
-<ul><li>镜像写入 <span data-dev="boot"></span>（<span data-dev="boot_bytes"></span>，kernel1 前 2 MiB），为 micro U-Boot（uImage 或裸 FIT）</li><li>写入后自动改写原厂 U-Boot env 的 bootcmd（0x280000 明文 env 块），使其引导本 loader</li><li>只擦写这 2 MiB 与 env 块：原厂 u-boot 代码区、光/无线校准与 UBI 均不受影响</li></ul></div>
+<ul><li>镜像写入 <span data-dev="boot"></span> 分区尾部空白区（0x301000 起，<span data-dev="boot_bytes"></span>），为 micro U-Boot（uImage 或裸 FIT）</li><li>写入后自动改写原厂 U-Boot env 的 bootcmd（0x280000 明文 env 块），使其引导本 loader</li><li>只擦写该空白区与 env 块：others 第 0 页状态文本、原厂 u-boot 代码区、kernel1 原厂系统、光/无线校准与 UBI 均不受影响</li></ul></div>
 <label class="file"><input id="ubootFile" type="file"><b>选择文件</b><span>未选择文件</span></label>
 </div></div>
 </div>

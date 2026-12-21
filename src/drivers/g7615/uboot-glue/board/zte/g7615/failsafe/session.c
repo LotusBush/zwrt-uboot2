@@ -291,8 +291,9 @@ int fs_write_open(const char *op, const char *target, u64 size,
 		target = l->boot->firmware_volume;
 		break;
 	case W_UBOOT:
-		/* G7615 micro U-Boot goes to the loader partition (kernel1 front
-		 * 2 MiB) as a plain uImage/FIT (no SG350H ZTE slot header). */
+		/* G7615 micro U-Boot goes to the unused tail of the "others"
+		 * partition (0x301000) as a plain uImage/FIT (no SG350H ZTE slot
+		 * header). kernel1 is never touched. */
 		if (size < 64 || size > RTK_LOADER_SIZE) {
 			httpd_reply_error(reply, 400,
 					  "a U-Boot image must fit the %u byte %s slot",

@@ -18,6 +18,14 @@
 #include "recovery.h"
 #include "storage.h"
 
+/* Loader slot: the unused tail of the "others" partition (0x300000..0x500000).
+ * Page 0 (0x300000) holds the stock BootImageNum text and is left untouched;
+ * our loader starts at 0x301000. kernel1 (0x1700000, OEM main system) is
+ * never touched, matching the official ZWRT DTS (others read-only). */
+#define G7615_LOADER_OFF	0x301000
+#define G7615_LOADER_LEN	0x1ff000
+#define G7615_ENV_BOOTCMD	"nand read 0x88000000 0x301000 0x1ff000; bootm 0x88000000; run bootcmd_orig"
+
 static const struct rtk_recovery_layout *layout(void)
 {
 	return rtk_recovery_layout();
@@ -208,8 +216,10 @@ int rtk_install_loader(const void *image, size_t size,
 	mtd = get_mtd_device_nm(layout()->loader_mtd);
 	if (IS_ERR(mtd))
 		return -ENODEV;
-	if (!mtd->erasesize || size > mtd->size) {
-		printf("Loader image (%zu) exceeds %s (%llu).\n", size, mtd->name,
+	if (!mtd->erasesize || G7615_LOADER_OFF >= mtd->size ||
+	    G7615_LOADER_LEN > mtd->size - G7615_LOADER_OFF) {
+		printf("Loader slot 0x%x+0x%x does not fit %s (%llu).\n",
+		       G7615_LOADER_OFF, G7615_LOADER_LEN, mtd->name,
 		       (unsigned long long)mtd->size);
 		ret = -EINVAL;
 		goto out;
@@ -219,9 +229,9 @@ int rtk_install_loader(const void *image, size_t size,
 	 * and write the padded length; readback then verifies the padding too.
 	 */
 	write_size = ALIGN(size, mtd->erasesize);
-	if (write_size > mtd->size) {
-		printf("Loader image (%zu) padded to %zu exceeds %s.\n",
-		       size, write_size, mtd->name);
+	if (write_size > G7615_LOADER_LEN) {
+		printf("Loader image (%zu) padded to %zu exceeds slot 0x%x.\n",
+		       size, write_size, G7615_LOADER_LEN);
 		ret = -EINVAL;
 		goto out;
 	}
@@ -232,7 +242,8 @@ int rtk_install_loader(const void *image, size_t size,
 	}
 	memcpy(buf, image, size);
 	memset(buf + size, 0xff, write_size - size);
-	for (offset = 0; offset < mtd->size; offset += mtd->erasesize) {
+	for (offset = G7615_LOADER_OFF; offset < G7615_LOADER_OFF + write_size;
+	     offset += mtd->erasesize) {
 		ret = mtd_block_isbad(mtd, offset);
 		if (ret) {
 			printf("%s has a bad block at 0x%llx.\n", mtd->name,
@@ -241,8 +252,9 @@ int rtk_install_loader(const void *image, size_t size,
 			goto out;
 		}
 	}
-	storage_job_report(job, STORAGE_PHASE_ERASE, 0, mtd->size);
-	for (offset = 0; offset < mtd->size; offset += mtd->erasesize) {
+	storage_job_report(job, STORAGE_PHASE_ERASE, 0, write_size);
+	for (offset = G7615_LOADER_OFF; offset < G7615_LOADER_OFF + write_size;
+	     offset += mtd->erasesize) {
 		struct erase_info erase = {
 			.mtd = mtd, .addr = offset, .len = mtd->erasesize
 		};
@@ -251,13 +263,16 @@ int rtk_install_loader(const void *image, size_t size,
 		if (ret)
 			goto out;
 		storage_job_report(job, STORAGE_PHASE_ERASE,
-				   offset + mtd->erasesize, mtd->size);
+				   offset + mtd->erasesize - G7615_LOADER_OFF,
+				   write_size);
 		storage_job_service(job);
 	}
-	ret = rtk_mtd_write(mtd, 0, buf, write_size, job, 0, write_size, false);
+	ret = rtk_mtd_write(mtd, G7615_LOADER_OFF, buf, write_size, job, 0,
+			    write_size, false);
 	if (!ret) {
-		printf("%s written and read back (%zu bytes).\n", mtd->name, size);
-		/* Point the stock U-Boot env at our loader (kernel1 front 2 MiB). */
+		printf("%s written at 0x%x and read back (%zu bytes).\n",
+		       mtd->name, G7615_LOADER_OFF, size);
+		/* Point the stock U-Boot env at our loader. */
 		ret = g7615_env_set_bootcmd();
 		if (ret)
 			printf("env update failed (%d); bootcmd not changed\n", ret);
@@ -431,7 +446,11 @@ int rtk_ubi_detach(bool quick)
  */
 #define G7615_ENV_OFF		0x280000
 #define G7615_ENV_SIZE		0x20000
-#define G7615_ENV_BOOTCMD	"nand read 0x88000000 0x1700000 0x200000; bootm 0x88000000; run bootcmd_orig"
+/* Loader lives in the unused tail of the "others" MTD partition
+ * (0x300000..0x500000). Page 0 (0x300000) holds the stock BootImageNum
+ * status text and is left untouched; our loader starts at 0x301000.
+ * This keeps kernel1 (0x1700000, OEM main system) free and matches the
+ * ZWRT official DTS, so no DTS change is needed for official images. */
 #define G7615_OEM_BOOTCMD	"setenv bootargs console=$(console) swiotlb=128 root=/dev/mtdblock13 ro rootfstype=jffs2 pcie_pme=nomsi  vid=91 mem=$(memsize) patch=9ef80000;bootm 0x88000240#conf@132SG;"
 #define G7615_OEM_VERSIONINFO	"U-Boot V2.0.0P1N51 20240409201022 0x4700000 0x1 0x83 0x8f 0x540000"
 
@@ -513,6 +532,7 @@ int g7615_env_set_bootcmd(void)
 				if (nkv < (int)ARRAY_SIZE(kvs)) {
 					strncpy(kvs[nkv].k, "bootcmd_orig", sizeof(kvs[nkv].k));
 					if (strstr(kvs[i].v, "0x1700000") ||
+					    strstr(kvs[i].v, "0x301000") ||
 					    strstr(kvs[i].v, "run bootcmd_orig"))
 						strcpy(kvs[nkv].v, G7615_OEM_BOOTCMD);
 					else

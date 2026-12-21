@@ -4,7 +4,7 @@
 Mirrors BootWeb (czghzh/BootWeb) zx_bootweb_ctl.c:
   - keep stock env keys/order
   - save old bootcmd to bootcmd_orig
-  - bootcmd = nand read our loader (kernel1 front 2MiB) + bootm + fallback
+  - bootcmd = nand read our loader (others tail 0x301000) + bootm + fallback
   - .flags=bootcmd:sr AFTER bootcmd (setenv-readonly lock)
   - 4-byte LE CRC32 over [4:], 0x00 padded (like the stock block)
 """
@@ -12,7 +12,7 @@ import sys, zlib
 
 ENV_OFF = 0x280000
 ENV_SIZE = 0x20000
-BOOTCMD = "nand read 0x88000000 0x1700000 0x200000; bootm 0x88000000; run bootcmd_orig"
+BOOTCMD = "nand read 0x88000000 0x301000 0x1ff000; bootm 0x88000000; run bootcmd_orig"
 
 def main():
     src = sys.argv[1] if len(sys.argv) > 1 else "/home/work/tmp/zx27913x/g7615v1/parts/env-blk20.bin"

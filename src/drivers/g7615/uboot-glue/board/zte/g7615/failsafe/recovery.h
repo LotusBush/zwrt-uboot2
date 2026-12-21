@@ -16,8 +16,9 @@
 
 /* Maximum accepted ZTE slot image (kernel1 partition capacity: 32 MiB). */
 #define RTK_BOOT_CAP		0x2000000U
-/* Size of the loader slot: mt3 front 2 MiB, right before UBI at 0x400000. */
-#define RTK_LOADER_SIZE		0x200000U
+/* Size of the loader slot: the unused tail of the "others" partition
+ * (0x301000..0x500000), see G7615_LOADER_OFF in recovery.c. */
+#define RTK_LOADER_SIZE		0x1ff000U
 #define RTK_LOADER_HDR_SIZE	0x1e0U	/* zxboot vendor header */
 
 /* What a rebuild does to one UBI volume of the table. */

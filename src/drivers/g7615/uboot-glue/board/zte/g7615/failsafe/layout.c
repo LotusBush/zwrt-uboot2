@@ -27,7 +27,7 @@ const struct rtk_recovery_layout *rtk_recovery_layout(void)
 {
 	static const struct rtk_recovery_layout layout = {
 		.boot_mtd = "kernel",
-		.loader_mtd = "loader",
+		.loader_mtd = "others",
 		.nand_dev = "spi-nand0",
 		.boot = &g7615_boot,
 		.ubi_mtd = 7,

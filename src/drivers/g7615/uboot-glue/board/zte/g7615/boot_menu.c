@@ -50,8 +50,10 @@ extern u32 zx_saved_vbar0, zx_saved_vbar400;
  *    U-Boot cannot boot third-party images; ZWRT ships a PLAIN 64-bit FIT
  *    (no ZTE slot header) and our loader bootm's it directly. Do NOT wrap it
  *    in the SG350H ZTE slot header (0x1e0).
- *  - our loader occupies kernel1 front 2 MiB (0x1700000); ZWRT's kernel
- *    partition (0x07700000) does not overlap it.
+ *  - our loader occupies the unused tail of the "others" partition
+ *    (0x301000..0x500000); page 0 keeps the stock BootImageNum text and
+ *    kernel1 (0x1700000, OEM main system) is never touched, so official
+ *    ZWRT DTS (which leaves others read-only) needs no change.
  */
 #define G7615_KERNEL_OFF	0x07700000
 #define G7615_KERNEL_SIZE	0x00800000
