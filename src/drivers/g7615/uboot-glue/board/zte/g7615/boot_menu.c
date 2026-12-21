@@ -39,11 +39,18 @@ extern void denali_set_dma(struct mtd_info *mtd, bool enable);
 #define ZX_MENU_TIMEOUT_SEC	5
 #define ZX_KEY_SETTLE_MS	50
 #define ZX_RESET_HOLD_MS	2000
-#define ZX_SLOT_HEADER		0x1e0
-
-/* ZWRT g7615 layout (zx279132-star-g7615.dts): kernel1 is fixed. */
-#define G7615_KERNEL1_OFF	0x02200000
-#define G7615_KERNEL1_SIZE	0x02000000
+/*
+ * G7615 hard constraints (docs/G7615.md, ZWRT docs/ttl-flash-g7615.md):
+ *  - kernel2 is fixed at 0x04700000, 48 MiB, and holds a raw 64-bit FIT.
+ *  - bootm must use #conf@132SG; 32-bit FIT from other ZX279133 models
+ *    causes "do_sync exception" on this SoC.
+ *  - the FIT is loaded at 0x88000000 (same address ZWRT uses for its
+ *    initramfs.itb), NOT behind a ZTE slot header.
+ */
+#define G7615_KERNEL2_OFF	0x04700000
+#define G7615_KERNEL2_SIZE	0x03000000
+#define G7615_FIT_LOAD		0x88000000UL
+#define G7615_FIT_CONF		"#conf@132SG"
 
 #define KEY_ESC			0x1b
 #define KEY_ENTER		0x0d
@@ -56,453 +63,67 @@ void denali_zx_restore(void);
 void zx_el3_irq_selftest(void);
 void zx_pio_probe(void);
 
-static inline u32 zx_be32(const u8 *p)
-{
-	return ((u32)p[0] << 24) | ((u32)p[1] << 16) |
-	       ((u32)p[2] << 8) | (u32)p[3];
-}
-
-static inline void zx_put_be32(u8 *p, u32 v)
-{
-	p[0] = v >> 24;
-	p[1] = v >> 16;
-	p[2] = v >> 8;
-	p[3] = v;
-}
-
-static const char *const zx_menu_items[] = {
-	"Boot system",
-	"Web recovery   (HTTP upload)",
-	"Command line   (U-Boot shell)",
-	"Reboot",
-};
-
-#define ZX_MENU_COUNT	ARRAY_SIZE(zx_menu_items)
-
-static void zx_menu_draw(int sel, int remain)
-{
-	int i;
-
-	printf("\033[2J\033[H");
-	printf("\n");
-	printf("  G7615 Boot Menu  (ZX279132)\n");
-	printf("  ========================================\n");
-	for (i = 0; i < ZX_MENU_COUNT; i++)
-		printf("  %c [%d] %s\n", i == sel ? '>' : ' ', i,
-		       zx_menu_items[i]);
-	printf("  ========================================\n");
-	if (remain >= 0)
-		printf("  Booting system in %d s  (press any key to stop)\n",
-		       remain);
-	else
-		printf("  UP/DOWN to move, ENTER to select (or press 0-3)\n");
-}
-
-/*
- * Read one byte, return -1 on timeout.  While waiting for a key, keep
- * watching the reset key so a two second press enters web recovery.
- */
-static int zx_key_get(int timeout_ms, int *held_ms)
-{
-	ulong start = get_timer(0);
-
-	while (get_timer(start) < timeout_ms) {
-		if (tstc())
-			return getchar();
-		if (held_ms) {
-			if (rtk_board_reset_held()) {
-				*held_ms += 5;
-				if (*held_ms >= ZX_RESET_HOLD_MS)
-					return ZX_KEY_RESET;
-			} else {
-				*held_ms = 0;
-			}
-		}
-		mdelay(5);
-	}
-
-	return -1;
-}
-
-/* Parse an ESC [ A / ESC [ B sequence */
-static int zx_key_arrow(void)
-{
-	int c;
-
-	if (zx_key_get(100, NULL) != '[')
-		return 0;
-	c = zx_key_get(100, NULL);
-	if (c == 'A')
-		return ARROW_UP;
-	if (c == 'B')
-		return ARROW_DOWN;
-
-	return 0;
-}
-
-/*
- * Read the flash directly.  rtk_mtd_read() checks bad blocks first, which
- * makes the nand core build its flash BBT (nand_block_checkbad ->
- * scan_bbt) and that walks the whole chip: far too slow at boot.  The
- * bootloader never needs the BBT to load the kernel slot.
- */
-static int zx_nand_read(struct mtd_info *mtd, u64 off, void *buf, size_t len)
-{
-	size_t retlen = 0;
-	int ret;
-
-	ret = mtd_read(mtd, off, len, &retlen, buf);
-	if (ret == -EUCLEAN && retlen == len)
-		ret = 0;
-	if (!ret && retlen != len)
-		ret = -EIO;
-
-	return ret;
-}
-
-/*
- * Probe a few fixed offsets.  Each probe reads one full page so it uses the
- * aligned buffer directly (the sub-page path bounces through chip buffers).
- */
-/*
- * Scan every erase block for a ZTE slot FIT header.  When both the fixed
- * kernel1 slot and the reclaimed slot are empty, locate where a valid
- * 99999999.. + FIT actually lives on this particular chip.
- */
-static void zx_scan_fit_slots(struct mtd_info *mtd, unsigned char *page)
-{
-	static const u8 slot_magic[16] = {
-		0x99, 0x99, 0x99, 0x99, 0x44, 0x44, 0x44, 0x44,
-		0x55, 0x55, 0x55, 0x55, 0xaa, 0xaa, 0xaa, 0xaa,
-	};
-	u64 off;
-	int found = 0, scanned = 0;
-
-	puts("  [BOOT] scanning flash for ZTE FIT slots...");
-	for (off = 0; off < mtd->size; off += mtd->erasesize) {
-		size_t rl = 0;
-		int r;
-
-		memset(page, 0, mtd->writesize);
-		r = mtd_read(mtd, off, mtd->writesize, &rl, page);
-		scanned++;
-		if (!(scanned % 256))
-			putc('.');
-		if (r == -EUCLEAN && rl == mtd->writesize)
-			r = 0;
-		if (r || rl != mtd->writesize)
-			continue;
-		if (!memcmp(page, slot_magic, sizeof(slot_magic))) {
-			printf("\n  [BOOT] FIT slot @ 0x%llx fit@0x1e0=%02x%02x%02x%02x\n",
-			       (unsigned long long)off,
-			       page[0x1e0], page[0x1e1], page[0x1e2], page[0x1e3]);
-			found++;
-		}
-	}
-	printf("\n  [BOOT] scan done: %d slot(s) in %d blocks\n", found, scanned);
-}
-
-static void zx_probe_slots(struct mtd_info *mtd, unsigned char *page)
-{
-	static const u32 offs[] = {
-		0x00000000, 0x00600000, 0x02200000, 0x03200000,
-	};
-	unsigned int i, j;
-
-	for (i = 0; i < ARRAY_SIZE(offs); i++) {
-		size_t rl = 0;
-		int r;
-
-		memset(page, 0, mtd->writesize);
-		r = mtd_read(mtd, offs[i], mtd->writesize, &rl, page);
-		printf("  [BOOT] probe 0x%08x: r=%d len=%zu :", offs[i], r, rl);
-		for (j = 0; j < 16; j++)
-			printf(" %02x", page[j]);
-		printf("\n");
-	}
-}
-
-/*
- * Boot the system: the ZWRT FIT in the kernel1 slot behind its 480B header.
- * Reads are page aligned and page sized on purpose: a partial page would
- * take the nand bounce-buffer path, which returns zeros here.
- */
-
-static void zx_dump_vec(const char *tag, ulong base)
-{
-	int k;
-
-	printf("  [BOOT] %s @%08lx:", tag, base);
-	for (k = 0; k < 16; k++)
-		printf(" %08x", *(volatile u32 *)(base + k * 0x80));
-	printf("\n");
-}
-
-static ulong zx_scan_el3_vectors(void)
-{
-	ulong addr, pick = 0;
-	int found = 0;
-
-	for (addr = 0x9c000000UL; addr < 0xa0000000UL; addr += 0x800) {
-		volatile u32 *p = (volatile u32 *)addr;
-		int cnt = 0, k, nop = 0, psci = 1;
-
-		for (k = 0; k < 16; k++)
-			if ((p[k * 0x20] & 0xfc000000) == 0x14000000)
-				cnt++;
-		if (cnt >= 3)
-			printf("  [BOOT] vec-like @0x%lx cnt=%d\n", addr, cnt);
-		/* vendor psci vector table: b at 0,1,2 and 15, nop elsewhere */
-		if ((p[0x00] & 0xfc000000) != 0x14000000 ||
-		    (p[0x20] & 0xfc000000) != 0x14000000 ||
-		    (p[0x40] & 0xfc000000) != 0x14000000 ||
-		    (p[0x3c0] & 0xfc000000) != 0x14000000)
-			psci = 0;
-		for (k = 3; k < 15; k++)
-			if (p[k * 0x20] == 0xd503201f)
-				nop++;
-		if (psci && nop == 12) {
-			printf("  [BOOT] psci-vectors @0x%lx\n", addr);
-			if (!pick)
-				pick = addr;
-			found = 1;
-		}
-	}
-	if (!found)
-		printf("  [BOOT] no psci vector table in 0x9c000000..0xa0000000\n");
-	return pick;
-}
-
 static int zx_boot_system(void)
 {
-	static const u8 slot_magic[16] = {
-		0x99, 0x99, 0x99, 0x99, 0x44, 0x44, 0x44, 0x44,
-		0x55, 0x55, 0x55, 0x55, 0xaa, 0xaa, 0xaa, 0xaa,
-	};
-	static const u8 fit_magic[4] = { 0xd0, 0x0d, 0xfe, 0xed };
-	unsigned char *buf = (unsigned char *)CONFIG_SYS_LOAD_ADDR;
+	unsigned char *buf = (unsigned char *)G7615_FIT_LOAD;
 	struct mtd_info *mtd;
+	const u8 fit_magic[4] = { 0xd0, 0x0d, 0xfe, 0xed };
 	u32 total, len, done, chunk;
-	int ret, i;
+	int ret;
 
-	/* kernel1 sits at a fixed offset; no partition table needed. */
 	mtd = get_nand_dev_by_index(0);
 	if (!mtd) {
 		puts("  [BOOT] no NAND device\n");
 		return -ENODEV;
 	}
-	printf("  [BOOT] kernel1 at 0x%x; reading the first page\n",
-	       G7615_KERNEL1_OFF);
-	ret = zx_nand_read(mtd, G7615_KERNEL1_OFF, buf, mtd->writesize);
+
+	/* Read the first page to get the FIT total size. */
+	ret = zx_nand_read(mtd, G7615_KERNEL2_OFF, buf, mtd->writesize);
 	if (ret) {
-		printf("  [BOOT] reading the kernel1 slot failed (%d)\n", ret);
+		printf("  [BOOT] read kernel2 @0x%x failed (%d)\n",
+		       G7615_KERNEL2_OFF, ret);
 		return ret;
 	}
-	if (memcmp(buf, slot_magic, sizeof(slot_magic)) ||
-	    memcmp(buf + ZX_SLOT_HEADER, fit_magic, sizeof(fit_magic))) {
-		printf("  [BOOT] kernel1 does not hold a ZTE slot FIT image\n");
-		printf("  [BOOT] head:");
-		for (i = 0; i < 16; i++)
+	if (memcmp(buf, fit_magic, sizeof(fit_magic))) {
+		printf("  [BOOT] kernel2 @0x%x is not a raw FIT:\n",
+		       G7615_KERNEL2_OFF);
+		printf("  ");
+		for (int i = 0; i < 16; i++)
 			printf(" %02x", buf[i]);
-		printf("  fit@0x1e0:");
-		for (i = 0; i < 4; i++)
-			printf(" %02x", buf[ZX_SLOT_HEADER + i]);
 		printf("\n");
-		printf("  [BOOT] mtd writesize=%u erasesize=%u size=%llu\n",
-		       mtd->writesize, mtd->erasesize,
-		       (unsigned long long)mtd->size);
-		{
-			struct nand_chip *c = mtd_to_nand(mtd);
+		return -EINVAL;
+	}
 
-			printf("  [BOOT] ecc size=%u strength=%u bytes=%u mode=%d\n",
-			       c->ecc.size, c->ecc.strength, c->ecc.bytes,
-			       c->ecc.mode);
-		}
-		zx_probe_slots(mtd, buf);
-		zx_scan_fit_slots(mtd, buf);
+	total = fdt_totalsize(buf);
+	if (total < 0x100 || total > G7615_KERNEL2_SIZE) {
+		printf("  [BOOT] FIT size %u looks wrong\n", total);
 		return -EINVAL;
 	}
-	total = fdt_totalsize(buf + ZX_SLOT_HEADER);
-	if (total < 0x100 || total > G7615_KERNEL1_SIZE - ZX_SLOT_HEADER) {
-		printf("  [BOOT] kernel1 FIT size %u looks wrong\n", total);
-		return -EINVAL;
-	}
-	len = (ZX_SLOT_HEADER + total + mtd->writesize - 1) &
-	      ~(mtd->writesize - 1);
-	printf("  [BOOT] reading the slot (%u bytes)\n", len);
+	len = ALIGN(total, mtd->writesize);
+	printf("  [BOOT] kernel2 FIT @0x%x: %u bytes, load 0x%lx\n",
+	       G7615_KERNEL2_OFF, total, G7615_FIT_LOAD);
+
 	for (done = mtd->writesize; done < len; done += chunk) {
 		chunk = min_t(u32, len - done, 1024 * 1024);
-		ret = zx_nand_read(mtd, G7615_KERNEL1_OFF + done, buf + done,
+		ret = zx_nand_read(mtd, G7615_KERNEL2_OFF + done, buf + done,
 				   chunk);
-		if (ret)
-			break;
+		if (ret) {
+			printf("  [BOOT] FIT read failed at 0x%x (%d)\n",
+			       G7615_KERNEL2_OFF + done, ret);
+			return ret;
+		}
 		putc('.');
 	}
 	putc('\n');
+
+	ret = fit_check_format(buf, total);
 	if (ret) {
-		printf("  [BOOT] reading the kernel1 FIT failed (%d)\n", ret);
+		printf("  [BOOT] FIT check failed (%d)\n", ret);
 		return ret;
 	}
-	puts("  [BOOT] FIT read back\n");
-	{
-		const void *f = buf + ZX_SLOT_HEADER;
-		const u8 *fb = f;
 
-		printf("  [BOOT] fdt hdr:");
-		for (i = 0; i < 40; i++)
-			printf(" %02x", fb[i]);
-		printf("\n  [BOOT] fdt tot=%u u=%u ver=%u comp=%u offs=%u ssz=%u offstr=%u strsz=%u hdr=%d\n",
-		       fdt_totalsize(f), (unsigned)fdt_totalsize(f),
-		       fdt_version(f), fdt_last_comp_version(f),
-		       fdt_off_dt_struct(f), fdt_size_dt_struct(f),
-		       fdt_off_dt_strings(f), fdt_size_dt_strings(f),
-		       fdt_check_header(f));
-	}
-	/*
-	 * ZTE's kernel1 FIT has two extra words inserted at 0x20, so the real
-	 * size_dt_strings/size_dt_struct sit at 0x28/0x2c.  libfdt rejects the
-	 * header; normalise it in place (move the sizes back, clear rsvmap).
-	 */
-	{
-		u8 *f = buf + ZX_SLOT_HEADER;
-		u32 totalsz = zx_be32(f + 0x04);
-		u32 off_struct = zx_be32(f + 0x08);
-		u32 off_strings = zx_be32(f + 0x0c);
-		u32 sz_strings = zx_be32(f + 0x20);
-		u32 sz_struct = zx_be32(f + 0x24);
-		u32 alt_strings = zx_be32(f + 0x28);
-		u32 alt_struct = zx_be32(f + 0x2c);
-
-		if ((sz_strings > totalsz || sz_struct > totalsz) &&
-		    alt_strings && alt_strings < totalsz &&
-		    alt_struct && alt_struct == off_strings - off_struct) {
-			zx_put_be32(f + 0x20, alt_strings);
-			zx_put_be32(f + 0x24, alt_struct);
-			/*
-			 * The 8-byte insert at 0x20 shifted all following data
-			 * by +8, but the stored offsets are pre-shift values.
-			 */
-			zx_put_be32(f + 0x08, off_struct + 8);
-			zx_put_be32(f + 0x0c, off_strings + 8);
-			zx_put_be32(f + 0x10, zx_be32(f + 0x10) + 8);
-			memset(f + 0x28, 0, 24);
-			printf("  [BOOT] ZTE FIT header normalised (strings=%u struct=%u offs+8)\n",
-			       alt_strings, alt_struct);
-		}
-	}
-	{
-		u8 *f = buf + ZX_SLOT_HEADER;
-		u32 off_strings = zx_be32(f + 0x0c);
-		int fc = fdt_check_full(f, total);
-		u32 j;
-
-		printf("  [BOOT] fdt_check_full=%d memrsv=%d\n", fc,
-		       fdt_num_mem_rsv(f));
-		if (fc) {
-			const char *rn;
-			int rl = 0;
-
-			printf("  [BOOT] dt bytes@38:");
-			for (i = 0; i < 96; i++)
-				printf(" %02x", f[0x38 + i]);
-			printf("\n");
-			rn = fdt_get_name(f, 0, &rl);
-			printf("  [BOOT] root name len=%d name='%s'\n",
-			       rl, rn ? rn : "(null)");
-		}
-		if (fc) {
-			for (j = 0x28; j < 0x80; j++) {
-				if (zx_be32(f + j) == 0x00000001 &&
-				    zx_be32(f + j + 4) == 0x00000000) {
-					zx_put_be32(f + 0x08, j);
-					zx_put_be32(f + 0x24, off_strings - j);
-					fc = fdt_check_full(f, total);
-					printf("  [BOOT] try dt=0x%x -> %d\n", j, fc);
-					if (!fc) {
-						printf("  [BOOT] using dt=0x%x\n", j);
-						break;
-					}
-					if (j == 0x40) {
-						int o = 0, nx = 0, n = 0;
-						u32 tg = 0;
-
-						printf("  [BOOT] walk dt=0x40:\n");
-						while (n < 64) {
-							tg = fdt_next_tag(f, o, &nx);
-							printf("    off=0x%x tag=0x%x next=%d",
-							       o, tg, nx);
-							if (tg == FDT_BEGIN_NODE) {
-								int nl = 0;
-								const char *nm = fdt_get_name(f, o, &nl);
-
-								printf(" name='%s'(%d)",
-								       nm ? nm : "?", nl);
-							} else if (tg == FDT_PROP) {
-								const char *pn = NULL;
-								int pe = 0;
-								u32 plen = zx_be32(f + 0x40 + o + 4);
-								u32 pname = zx_be32(f + 0x40 + o + 8);
-
-								fdt_getprop_by_offset(f, o, &pn, &pe);
-								printf(" len=0x%x nameoff=0x%x prop='%s'(e=%d)",
-								       plen, pname, pn ? pn : "?", pe);
-							}
-							printf("\n");
-							if (nx < 0 || tg == FDT_END)
-								break;
-							o = nx;
-							n++;
-						}
-						if (nx < 0) {
-							u32 k;
-
-							printf("  [BOOT] bad bytes@blob+0x%x:",
-							       0x40 + o);
-							for (k = 0; k < 32; k++)
-								printf(" %02x", f[0x40 + o + k]);
-							printf("\n");
-						}
-					}
-				}
-			}
-		}
-		if (fc)
-			printf("  [BOOT] fdt struct still invalid (%d)\n", fc);
-	}
-	ret = fit_check_format(buf + ZX_SLOT_HEADER, total);
-	if (ret)
-		printf("  [BOOT] FIT check %d; calling bootm anyway\n", ret);
-	if (current_el() == 3) {
-		u64 vnow = 0;
-
-		printf("  [BOOT] saved vbar_el3=0x%llx\n",
-		       (unsigned long long)zx_saved_vbar_el3);
-		if (zx_saved_vbar_el3 && zx_saved_vbar_el3 != ~0ULL)
-			asm volatile("msr vbar_el3, %0"
-				     : : "r"(zx_saved_vbar_el3));
-		asm volatile("mrs %0, vbar_el3" : "=r"(vnow));
-		printf("  [BOOT] vbar_el3 now=0x%llx vec+0=%08x vec+400=%08x\n",
-		       (unsigned long long)vnow,
-		       *(volatile u32 *)(zx_saved_vbar_el3),
-		       *(volatile u32 *)(zx_saved_vbar_el3 + 0x400));
-		printf("  [BOOT] early vec+0=%08x vec+400=%08x 9ff70000=%08x+400=%08x\n",
-		       zx_saved_vbar0, zx_saved_vbar400,
-		       *(volatile u32 *)(0x9ff70000UL),
-		       *(volatile u32 *)(0x9ff70400UL));
-		zx_dump_vec("vecA", 0x9ff41000UL);
-		zx_dump_vec("vecB", 0x9ff41800UL);
-		{
-			ulong pick = zx_scan_el3_vectors();
-
-			if (pick) {
-				printf("  [BOOT] switch vbar_el3 -> 0x%lx\n", pick);
-				asm volatile("msr vbar_el3, %0" : : "r"(pick));
-			}
-		}
-	}
-	printf("  [BOOT] Booting kernel1 FIT (%u bytes) from 0x%lx\n", total,
-	       (ulong)(buf + ZX_SLOT_HEADER));
-	ret = run_commandf("bootm 0x%lx", (ulong)(buf + ZX_SLOT_HEADER));
+	printf("  [BOOT] bootm 0x%lx%s\n", G7615_FIT_LOAD, G7615_FIT_CONF);
+	ret = run_commandf("bootm 0x%lx%s", G7615_FIT_LOAD, G7615_FIT_CONF);
 	printf("  [BOOT] bootm failed (%d)\n", ret);
 
 	return ret ? ret : -EIO;
@@ -648,4 +269,4 @@ static int do_rtk_boot(struct cmd_tbl *cmdtp, int flag, int argc,
 	return ret ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
 }
 
-U_BOOT_CMD(rtk_boot, 1, 0, do_rtk_boot, "boot ZWRT from kernel1", "");
+U_BOOT_CMD(rtk_boot, 1, 0, do_rtk_boot, "boot ZWRT from kernel2 FIT (conf@132SG)", "");
