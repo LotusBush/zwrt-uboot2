@@ -619,11 +619,21 @@ static int ppu_sqm_ext_prepare(void __iomem *pps, const u8 *image)
 
 	/* ZWRT gate: PC2334 and PC806 must be the expected ORIG instructions. */
 	if (get_unaligned_be64(image + MCODE_HEADER + 2334 * 8) !=
-	    ZX279132_PPU_PC2334_ORIG)
+	    ZX279132_PPU_PC2334_ORIG) {
+		printf("[D07] skip PC2334 image=%016llx expected=%016llx\n",
+		       (unsigned long long)get_unaligned_be64(
+			       image + MCODE_HEADER + 2334 * 8),
+		       (unsigned long long)ZX279132_PPU_PC2334_ORIG);
 		return 0;
+	}
 	if (get_unaligned_be64(image + MCODE_HEADER + 806 * 8) !=
-	    ZX279132_PPU_PC806_ORIG)
+	    ZX279132_PPU_PC806_ORIG) {
+		printf("[D07] skip PC806 image=%016llx expected=%016llx\n",
+		       (unsigned long long)get_unaligned_be64(
+			       image + MCODE_HEADER + 806 * 8),
+		       (unsigned long long)ZX279132_PPU_PC806_ORIG);
 		return 0;
+	}
 
 	{
 		u64 block[4], block288[4], block804[4];
@@ -665,7 +675,31 @@ static int ppu_sqm_ext_prepare(void __iomem *pps, const u8 *image)
 		if (ret)
 			return ret;
 		block[2] = ZX279132_PPU_PC2334_HOOK;
-		return ppu_write_verified(pps, 2332, block);
+		ret = ppu_write_verified(pps, 2332, block);
+		if (ret) {
+			printf("[D07] hook write failed ret=%d\n", ret);
+			return ret;
+		}
+		{
+			u64 verify0[4], verify1[4], verify2[4];
+
+			ret = zx279132_ppu_read_block(pps,
+					ZX279132_PPU_SQM_D07_PC, verify0);
+			if (!ret)
+				ret = zx279132_ppu_read_block(pps,
+					ZX279132_PPU_SQM_D07_PC + 4, verify1);
+			if (!ret)
+				ret = zx279132_ppu_read_block(pps, 2332, verify2);
+			if (ret) {
+				printf("[D07] readback failed ret=%d\n", ret);
+				return ret;
+			}
+			printf("[D07] installed pc10800=%016llx pc10804=%016llx pc2334=%016llx\n",
+			       (unsigned long long)verify0[0],
+			       (unsigned long long)verify1[0],
+			       (unsigned long long)verify2[2]);
+		}
+		return 0;
 	}
 }
 
