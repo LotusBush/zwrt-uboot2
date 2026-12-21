@@ -249,6 +249,12 @@ static int idm_poll_rx(struct zx279132_idm_ring *ring, unsigned int hw_port,
 		}
 		len = packet ? zx279132_idm_decode_rx(READ_ONCE(desc->len_flags),
 						   hw_port) : -ENOMSG;
+		if (packet)
+			printf("[RX132] q=%u count=%u cons=%u dma=%08x lf=%04x src=%02x out=%02x len=%d\n",
+			       queue, zx279132_idm_rx_count(ring->regs, queue),
+			       ring->rx_cons[queue], dma,
+			       le16_to_cpu(READ_ONCE(desc->len_flags)),
+			       desc->sport_flags, desc->out_flags, len);
 		if (len < 0) {
 			idm_return_rx(ring, desc, queue, dma);
 			continue;

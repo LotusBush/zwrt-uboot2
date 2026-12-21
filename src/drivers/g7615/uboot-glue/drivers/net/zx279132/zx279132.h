@@ -59,14 +59,17 @@ static inline u32 zx279132_smmu0_eram_alloc(u32 *cursor, u32 depth)
 #define ZX279132_IDM_CPU_TX_FIRST       1U
 #define ZX279132_IDM_RX_QUEUES          24U
 #define ZX279132_IDM_RX_RING_SIZE       2048U
-#define ZX279132_IDM_CPU_RX_QUEUES     16U
+#define ZX279132_IDM_CPU_RX_QUEUES     ZX279132_IDM_RX_QUEUES
 #define ZX279132_IDM_BP_RING_SIZE       4096U
 #define ZX279132_IDM_RX_BUFFER_COUNT    2048U
 #define ZX279132_IDM_RX_BUFFER_STRIDE   0x940U
 #define ZX279132_IDM_TX_DOORBELL_SHIFT  17
 #define ZX279132_IDM_TX_CONTROL         0x00400000U
 #define ZX279132_TX_SELECTOR            0x0fU
-#define ZX279132_CPU_TX_QUEUE           1U
+/* ZX279132 LAN reference uses IDM CPU TX ring 0: doorbell 0x080,
+ * completion 0x084. ZX279133's CPU_TX_FIRST=1 queue map does not apply.
+ */
+#define ZX279132_CPU_TX_QUEUE           0U
 #define ZX279132_TX_FRAME_MIN           60U
 #define ZX279132_TX_FRAME_MAX           1518U
 #define ZX279132_SMAC_BASE(i)           (0x40000UL * ((i) + 1U))

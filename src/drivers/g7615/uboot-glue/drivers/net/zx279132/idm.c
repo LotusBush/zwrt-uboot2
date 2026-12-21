@@ -22,7 +22,6 @@ void zx279132_idm_set_m4(int v) { g_tx_m4 = v; }
 int zx279132_idm_get_m4(void) { return g_tx_m4; }
 
 #define ZX_IDM_RX_LENGTH	GENMASK(13, 0)
-#define ZX_IDM_RX_BAD_FLAGS	(BIT(14) | BIT(15))
 #define ZX_IDM_RX_SOURCE_SHIFT	16
 #define ZX_IDM_RX_SOURCE_MASK	0x3f
 
@@ -62,12 +61,10 @@ int zx279132_idm_decode_rx(__le32 flags, unsigned int hw_port)
 	u32 word = le32_to_cpu(flags);
 	unsigned int len = word & ZX_IDM_RX_LENGTH;
 
-	/* ZWRT never drops a frame because its source port differs from the
-	 * receiving CPU queue: source only selects the destination netdev.
-	 * With a single netif all valid frames must be accepted, otherwise
-	 * broadcast ARP from the other LAN ports is discarded here. */
-	if (word & ZX_IDM_RX_BAD_FLAGS)
-		return -EBADMSG;
+	/* ZX279132 RX len_flags uses bits 0..13 for length, bit 14 for
+	 * jumbo and bit 15 for OMCI. These two flags are not error bits.
+	 * Match the RX ABI in immortalwrt-wen zx279132_napi_poll(). */
+	(void)hw_port;
 	if (len < ETH_HLEN || len > ZX279132_TX_FRAME_MAX)
 		return -EMSGSIZE;
 	return len;
