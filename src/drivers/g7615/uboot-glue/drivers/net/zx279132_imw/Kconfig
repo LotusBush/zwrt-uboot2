@@ -5,3 +5,10 @@ config ZX279132_IMW
 	  Clean U-Boot port of the immortalwrt-wen ZX279132 wired Ethernet driver.
 	  Uses the native 62-instruction PPU program and native IDM buffer model;
 	  it does not use the ZWRT mcode/route framework.
+
+config ZX279132_MDIO
+	bool "ZTE ZX279132 standalone MDIO bus"
+	depends on DM_MDIO && PHYLIB
+	help
+	  Standalone MDIO bus driver used by the immortalwrt-wen native
+	  ZX279132 Ethernet driver to talk to the internal PHYs.

@@ -114,6 +114,7 @@ obj-y += mscc_eswitch/
 obj-y += phy/
 obj-y += qe/
 obj-y += ti/
-obj-y += zx279133/
-obj-y += zx279132/
+# G7615 (ZX279132) network: only the immortalwrt-wen native driver + its
+# standalone MDIO bus. The old ZWRT mcode/route framework was removed.
+obj-$(CONFIG_ZX279132_MDIO) += zx279132/mdio.o
 obj-y += zx279132_imw/
