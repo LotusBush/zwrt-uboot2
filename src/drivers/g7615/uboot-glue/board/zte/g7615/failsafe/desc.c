@@ -41,7 +41,7 @@ static const struct rtk_board_desc g7615_desc = {
 	.name = "STAR G7615",
 	.version = "2026.12",
 	.variant = &g7615_variant,
-	.reset_pin = 0,		/* gpio0.0, active low */
+	.reset_pin = 26,	/* gpio1.10 (16+10), active low; G7615 reset key */
 	.reset_active_low = true,
 };
 
