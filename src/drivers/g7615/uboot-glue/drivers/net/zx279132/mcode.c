@@ -599,6 +599,7 @@ int zx279132_ppu_read_block(void __iomem *pps, u32 pc, u64 inst[4])
  */
 #define ZX279132_PPU_SQM_D07_PC		10800U
 #define ZX279132_PPU_PC2334_ORIG	0x050640e680008524ULL
+#define ZX279132_PPU_PC2334_HOOK	0x0108048f95180520ULL
 #define ZX279132_PPU_PC806_ORIG		0x029062e7c0036020ULL
 
 static int ppu_sqm_ext_prepare(void __iomem *pps, const u8 *image)
@@ -613,6 +614,7 @@ static int ppu_sqm_ext_prepare(void __iomem *pps, const u8 *image)
 		0x0000000000000000ULL, /* 10806: pad */
 		0x0000000000000000ULL, /* 10807: pad */
 	};
+	int ret;
 
 	/* ZWRT gate: PC2334 and PC806 must be the expected ORIG instructions. */
 	if (get_unaligned_be64(image + MCODE_HEADER + 2334 * 8) !=
@@ -622,7 +624,26 @@ static int ppu_sqm_ext_prepare(void __iomem *pps, const u8 *image)
 	    ZX279132_PPU_PC806_ORIG)
 		return 0;
 
-	return ppu_write_verified(pps, ZX279132_PPU_SQM_D07_PC, sqm_ext_prog);
+	{
+		u64 block[4];
+
+		/* The D-07 code is inert until CPU-TX's PC 2334 path calls it.
+		 * Mirror ZWRT 406: preserve the live block and replace only slot 2.
+		 */
+		ret = zx279132_ppu_read_block(pps, 2332, block);
+		if (ret)
+			return ret;
+		if (block[2] != ZX279132_PPU_PC2334_ORIG &&
+		    block[2] != ZX279132_PPU_PC2334_HOOK)
+			return -ESTALE;
+
+		ret = ppu_write_verified(pps, ZX279132_PPU_SQM_D07_PC,
+					 sqm_ext_prog);
+		if (ret)
+			return ret;
+		block[2] = ZX279132_PPU_PC2334_HOOK;
+		return ppu_write_verified(pps, 2332, block);
+	}
 }
 
 /* Caller owns the verified image and has blocked packet admission. */
