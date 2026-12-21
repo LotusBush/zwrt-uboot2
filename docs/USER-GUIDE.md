@@ -10,7 +10,7 @@
 | SG350H | `sg350h_micro_ram.uImage` | `sg350h_loader_slot.bin` | GitHub/Gitea Releases |
 | G7615 | `g7615_micro_ram.uImage` | `g7615_loader_slot.bin`（开发中） | `http://10.16.1.10:8090/g7615-*/` |
 
-内存版只跑 RAM 不写 flash；写入版刷进 loader 分区（SG350H 0x200000；G7615 kernel1 前 2 MiB 0x1700000）。
+内存版只跑 RAM 不写 flash；写入版刷进 loader 分区（SG350H 0x200000；G7615 others 分区尾部 0x301000）。
 
 ## SG350H（ZX279133）
 
