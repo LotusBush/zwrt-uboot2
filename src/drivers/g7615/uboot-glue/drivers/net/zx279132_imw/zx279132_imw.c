@@ -191,12 +191,12 @@ static inline void nppt_w(struct zx_imw_eth *eth, u32 off, u32 val)
 
 static inline u32 idm_r(struct zx_imw_eth *eth, u32 off)
 {
-	return readl(eth->idm + off);
+	return readl(eth->nppt + NPPT_IDM_BASE + off);
 }
 
 static inline void idm_w(struct zx_imw_eth *eth, u32 off, u32 val)
 {
-	writel(val, eth->idm + off);
+	writel(val, eth->nppt + NPPT_IDM_BASE + off);
 }
 
 static inline void set_clr_bits(void __iomem *reg, u32 set, u32 clr)
@@ -799,6 +799,12 @@ static int imw_send(struct zx_imw_eth *eth, const void *packet, int length,
 			       le32_to_cpu(desc->buf_pa), le16_to_cpu(desc->len_type),
 			       desc->inport_flags, desc->outport_ctrl,
 			       le32_to_cpu(desc->omci_ctrl));
+	} else {
+		printf("[IMW-TX] timeout len=%d np_port=%u prod=%u done_reg=%04x expected=%04x desc=%08x/%04x/%02x/%02x\n",
+		       length, np_port, eth->tx_prod,
+		       idm_r(eth, IDM_CPU_TX_DONE) & 0xffffU, expected & 0xffffU,
+		       le32_to_cpu(desc->buf_pa), le16_to_cpu(desc->len_type),
+		       desc->inport_flags, desc->outport_ctrl);
 	}
 	return ret;
 }
@@ -1032,7 +1038,6 @@ static int imw_parent_probe(struct udevice *dev)
 	eth->rx_pool_va = map_sysmem(G7615_SEDDR_BASE, G7615_SEDDR_SIZE);
 	if (!eth->idm_va || !eth->rx_pool_va)
 		return -ENOMEM;
-	eth->idm = eth->idm_va;
 	g_eth = eth;
 	printf("[IMW] probe: nppt=%p pps=%p topcrm=%p gephy=%p\n",
 	       eth->nppt, eth->pps, eth->topcrm, eth->gephy);
