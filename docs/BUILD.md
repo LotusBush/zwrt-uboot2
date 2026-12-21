@@ -1,61 +1,92 @@
-# 构建
+# 构建（统一体系）
+
+> 2026-12-21 定稿。一机型一套自包含 overlay + 统一脚本 + 全机型回归门槛。
+> 任何机型改动后必须跑 `scripts/build-all.sh`，两机型同时 EXIT=0 才算过。
 
 ## 前置
 
-- 上游 U-Boot 2026.07 源码树
+- 上游 U-Boot 2026.07 源码树：`micro/u-boot/`（本地完整树，gitignored）
 - 工具链：`aarch64-openwrt-linux-gcc` 14.3（OpenWrt toolchain）
-- PPU 镜像：`zx279133-npu.bin`（来自 ZWRT 固件树）——通过 `SG350H_PPU_FILE` 传入（嵌入 board/star/sg350h/ppu-image.S）
-- 本仓库 `src/drivers/sg350h/uboot-glue/` 叠加到 U-Boot 树（路径一一对应）
+  - 默认路径：`/home/work/zx21973x/Project/openwrt/ZWRT-mainline/staging_dir`
+  - 可用环境变量 `ZXT_TOOLCHAIN_ROOT` 覆盖
+- PPU 镜像：`zx279133-npu.bin`（来自 ZWRT 固件树），默认路径见 `scripts/lib/models.sh`
+  - 可用 `ZXT_PPU_FILE` 覆盖
+- 工作目录：`/home/work/zx21973x/temp`（`ZXT_WORK`），产物目录 `ZXT_FIRMWARE`
 
-## 1. 叠加源码
-
-把 `src/drivers/sg350h/uboot-glue/` 里的文件按路径拷进 U-Boot 源码树（同路径覆盖/新增）。
-`micro/u-boot/` 为本地完整源码树（gitignored）。
-
-## 2. 编译
+## 一键构建与回归
 
 ```sh
-export PATH=<toolchain>/bin:$PATH
-unset CC
-export CROSS_COMPILE=aarch64-openwrt-linux-
-export ARCH=arm
+# 单个机型（含同步 overlay、注册行守卫、编译、打包）
+scripts/build.sh sg350h
+scripts/build.sh g7615
 
-cd micro/u-boot
-make sg350h_ram_defconfig O=<build_dir>
-make olddefconfig O=<build_dir>
-make -j50 SG350H_PPU_FILE=<path>/zx279133-npu.bin O=<build_dir>
+# 全机型回归门槛（发布前必做）：任一机型失败即整体失败
+scripts/build-all.sh
+
+# 发布带时间戳的 release 到 $ZXT_FIRMWARE
+scripts/build.sh g7615 --release
 ```
 
-产物：`<build_dir>/u-boot.bin`、`<build_dir>/u-boot.dtb`（约 790 KiB 的 uImage）。
+产物：
+- `ZXT_WORK/out-<model>/<image>`（如 `out-g7615/g7615_micro_ram.uImage`）
+- `ZXT_WORK/out-<model>/SHA256SUMS`
+- `--release` 时复制到 `$ZXT_FIRMWARE/<model>-<image_name>-<YYYYMMDD>/`
 
-## 3. 内存版镜像（sg350h_micro_ram.uImage）
+## 目录结构（一机型一套）
 
-```sh
-<build>/tools/mkimage -A arm64 -O u-boot -T standalone -C none \
-  -a 0x93000000 -e 0x93000000 -n "sg350h-micro" \
-  -d <build>/u-boot.bin sg350h_micro_ram.uImage
+```
+src/drivers/
+├── sg350h/uboot-glue/    # SG350H overlay（自包含，路径与 U-Boot 树一一对应）
+└── g7615/uboot-glue/     # G7615 overlay（自包含）
+scripts/
+├── lib/models.sh        # 机型注册表（唯一需要为新机型加一行的地方）
+├── build.sh             # 统一入口：<model> [--release]
+└── build-all.sh         # 全机型回归
+docs/
+├── MODELS.md            # 多机型隔离规则
+├── ARCHITECTURE.md / BOOT-CHAIN.md
+├── BUILD.md             # 本文
+├── BUILD-SYSTEM.md      # 体系设计、加新机型流程、故障排查
+├── USER-GUIDE.md        # 使用手册（各机型启动/菜单/Web 命令）
+├── G7615.md / G7615-NETWORK-REWRITE-LESSON.md
+└── FIRST-FLASH.md / CHANGELOG.md
 ```
 
-## 4. 写入版 loader（sg350h_loader_slot.bin）
+## 注册行守卫（防止一个机型破坏另一个）
 
-ZTE slot（0x1e0 字节厂商头 + FIT）封装：
+`build.sh` 在同步 overlay 后、编译前强制检查以下注册行都存在：
 
-1. `mkimage -f loader.its loader.fit`，其中：
-   - kernel-1 = u-boot.bin，load/entry 0x93000000，type kernel，arch arm64，compression none，crc32
-   - fdt-1 = u-boot.dtb，type flat_dt，crc32
-   - configurations default = conf@00080002
-2. `python3 <ZWRT>/target/linux/zte/mkfw/zte-onu-mkfw.py loader.fit sg350h_loader_slot.bin -v V1.0.0 -p "SG350H micro U-Boot"`
+- `drivers/net/Makefile`：`zx279133`、`zx279132_imw`
+- `drivers/net/Kconfig`：`zx279133`、`zx279132_imw`
+- `arch/arm/Kconfig`：`ARCH_ZX279132`、`ARCH_ZX279133`
 
-## 5. ZWRT 固件（必须自编译）
+缺任一行立即失败，避免"改 G7615 把 SG350H 编译搞坏"这类事故。
+共享文件只允许加注册行，绝不允许改另一机型的板级/驱动逻辑（见 `MODELS.md`）。
 
-**官方 ZWRT 固件不兼容**：其 DTS `ubiconcat0` 从 `0x200000` 起 32 MiB，会把 loader 区当 UBI 擦写，覆盖 zwrt-uboot2。
-需按 `docs/BOOT-CHAIN.md` 的「ZWRT 固件兼容性」改 `zx279133-star-sg350h.dts`（新增 loader@0x200000 2 MiB read-only、
-ubiconcat0@0x400000 0x1e00000、ubi concat 0xd100000、spi 同步），然后在 ZWRT-mainline 按官方流程编译
-（`./scripts/feeds update -a && ./scripts/feeds install -a && make defconfig && make download -j16 && make -j50`），
-产出 `zwrt-sg350h-sysupgrade.bin`。
+## 各机型参数（注册表）
 
-## 6. 校验（发布前必做）
+| 机型 | SoC | defconfig | 加载地址 | 镜像名 | PPU 变量 |
+|---|---|---|---|---|---|
+| SG350H | ZX279133 | `sg350h_ram_defconfig` | `0x93000000` | `sg350h_micro_ram.uImage` | `SG350H_PPU_FILE` |
+| G7615 | ZX279132 | `g7615_ram_defconfig` | `0x88000000`（避开 `woe_reserved`） | `g7615_micro_ram.uImage` | `G7615_PPU_FILE` |
 
-- 编译 EXIT=0，且新代码在 `build_dir/.../linux-...` / `u-boot.bin` 中可见
-- `sg350h_micro_ram.uImage` 的 sha256 与上一版不同
-- loader 头：`xxd -l 16` = `99999999 44444444 55555555 aaaaaaaa`，`xxd -s 0x1e0` = `d00dfeed`
+## 写入版 loader 与 ZWRT 固件（机型专属）
+
+### SG350H
+
+- loader slot：`mkimage -f loader.its loader.fit` → `zte-onu-mkfw.py` 封 ZTE slot（详见旧版 BUILD 流程，仍有效）。
+- ZWRT 固件：官方版会覆盖 loader，必须用改过 DTS 的自编译版（见 `BOOT-CHAIN.md`）。
+
+### G7615
+
+- 控制入口：u-boot 分区明文 env 块（0x280000，128 KiB，CRC32 LE）；只改这块，其余不动。
+- 引导：kernel2 固定偏移 `0x04700000` 的 raw 64-bit FIT → `bootm 0x88000000#conf@132SG`（硬约束，见 `G7615.md`）。
+- loader slot / env 工具 / Web 恢复：G7615 专属，按 `G7615.md` 分区布局另写（进行中）。
+
+## 发布前校验清单
+
+1. `scripts/build-all.sh` → `REGRESSION OK`
+2. 新代码在 `build_dir/u-boot.bin` 可见（对比字节，仅时间戳差异可接受）
+3. 镜像 sha256 与上一版不同
+4. 加载地址不在 DTS `reserved-memory` 内（G7615 禁用 `0x93000000`）
+5. 实机 TFTP 出现 `done` + `Bytes transferred`，`bootm` 进入 `ZXIC>` 或菜单

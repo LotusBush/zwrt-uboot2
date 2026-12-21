@@ -1,4 +1,6 @@
 #!/bin/bash
+# DEPRECATED 2026-12-21: use scripts/build.sh g7615 (has registration-line guard
+# and is covered by scripts/build-all.sh regression). Kept for reference only.
 set -e
 export PATH=/home/work/zx21973x/Project/openwrt/ZWRT-mainline/staging_dir/host/bin:/home/work/zx21973x/Project/openwrt/ZWRT-mainline/staging_dir/toolchain-aarch64_cortex-a53_gcc-14.3.0_musl/bin:$PATH
 unset CC

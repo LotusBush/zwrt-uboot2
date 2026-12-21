@@ -1,5 +1,9 @@
 # 多机型组织与隔离规则（2026-12-20 定稿）
 
+> **构建体系**：统一入口 `scripts/build.sh <model>`、全机型回归 `scripts/build-all.sh`、
+> 机型注册表 `scripts/lib/models.sh`、加新机型 SOP 与故障排查见 [BUILD-SYSTEM.md](BUILD-SYSTEM.md)，
+> 构建前置与发布门槛见 [BUILD.md](BUILD.md)，普通用户操作见 [USER-GUIDE.md](USER-GUIDE.md)。
+
 ## 结论（先看这个）
 
 本项目体量小，机型之间**引导方式、Web 恢复、分区写入逻辑都不同**，没有值得抽取的"公共框架"：
