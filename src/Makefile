@@ -9,7 +9,7 @@ CFLAGS := -Os -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie
 ZCFLAGS := $(CFLAGS) -include zlib/zlib_pre.h
 LDFLAGS := -nostdlib -static -T boot.ld
 
-OBJS := start.o hw.o main.o fit.o gunzip.o zlib/inflate.o zlib/inftrees.o zlib/inffast.o zlib/zutil.o
+OBJS := start.o hw.o main.o fit.o gunzip.o board.o flash.o zlib/inflate.o zlib/inftrees.o zlib/inffast.o zlib/zutil.o
 
 all: loader.uImage
 

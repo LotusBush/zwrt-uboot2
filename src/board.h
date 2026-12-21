@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/* Board abstraction: everything that differs per device lives here.
+ * The framework core (start.S/hw.c/fit.c/net.c/menu) must not hardcode any
+ * board-specific address, key, LED, or control mechanism. */
+#ifndef _LOADER_BOARD_H
+#define _LOADER_BOARD_H
+#include <stdint.h>
+
+struct loader_board {
+	const char *name;
+
+	/* FIT image location (raw 64-bit FIT in a flash partition) */
+	uint32_t fit_phys;        /* physical flash offset of kernel FIT */
+	uint32_t fit_max_size;    /* max FIT bytes to read */
+
+	/* Optional env-block control mechanism.
+	 * ONLY ZTE- manufactured encrypted-boot devices (e.g. G7615 OEM)
+	 * have this plaintext env block that the stock encrypted U-Boot reads.
+	 * Third-party-manufactured ZTE devices have NO such block -> set
+	 * has_env_block = 0 and the framework skips it entirely. */
+	int      has_env_block;
+	uint32_t env_phys;        /* e.g. 0x280000 */
+	uint32_t env_size;        /* e.g. 0x20000  */
+	const uint8_t *env_template;
+	uint32_t env_template_len;/* e.g. 809 (CRC32 already embedded) */
+};
+
+/* Active board, selected at build time via -DBOARD_xxx */
+const struct loader_board *board_get(void);
+
+#endif

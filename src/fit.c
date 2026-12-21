@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include "hw.h"
 #include "fit.h"
+#include "board.h"
 
 #define FDT_MAGIC 0xd00dfeedU
 #define FDT_BEGIN_NODE 1
@@ -132,13 +133,14 @@ int fit_boot(void)
 	const uint8_t *v, *cfg, *conf_node, *images, *img;
 	char confname[64], kname[64], fname[64];
 	unsigned long klen, dlen;
+	const struct loader_board *bd = board_get();
 
 	/* Read raw FIT from physical block 0x3b8 (0x7700000) — first 256KB to
 	 * get FDT metadata, then the rest based on totalsize. */
-	bprintf("[BOOT] reading FIT from 0x7700000...\n");
+	bprintf("[BOOT] reading FIT from 0x%x...\n", bd->fit_phys);
 	v = NULL;
 	{
-		uint32_t blk = 0x7700000U / NAND_BLOCK_SIZE;
+		uint32_t blk = bd->fit_phys / NAND_BLOCK_SIZE;
 		uint32_t pg, npg = 128; /* 256 KiB */
 		for (pg = 0; pg < npg; pg++) {
 			if (nand_read_page(blk + pg / NAND_PAGES_PER_BLK,
@@ -162,7 +164,7 @@ int fit_boot(void)
 	if (total > 128 * NAND_PAGE_SIZE) {
 		uint32_t pg = 128, npg = (total + NAND_PAGE_SIZE - 1) / NAND_PAGE_SIZE;
 		for (; pg < npg; pg++) {
-			if (nand_read_page(0x7700000U/NAND_BLOCK_SIZE + pg/NAND_PAGES_PER_BLK,
+			if (nand_read_page(bd->fit_phys/NAND_BLOCK_SIZE + pg/NAND_PAGES_PER_BLK,
 			                   pg % NAND_PAGES_PER_BLK,
 			                   fit + pg * NAND_PAGE_SIZE) != 0)
 				return -1;

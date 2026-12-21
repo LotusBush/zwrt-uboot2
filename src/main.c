@@ -1,51 +1,15 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /* g7615-loader: standalone recovery/boot loader (full framework). */
 #include "hw.h"
-#include "g7615_env_template.h"
 #include "fit.h"
-
-#define ENV_BLK   20U   /* 0x280000 / 0x20000 */
-#define ENV_PAGES 64U   /* 128 KiB */
+#include "board.h"
+#include "flash.h"
 
 static uint32_t g_once = 0x474c4f41U;
 
-/* Write byte-exact r19 env template: 0xff fill + 809-byte embedded template
- * (CRC32 at template[0..3] = 0x314ba83b). This makes the NEXT boot also
- * enter this loader. NO env_save() rebuild — that produced the wrong (2). */
-static int env_write_template(void)
+static void print_menu(const struct loader_board *bd)
 {
-	static uint8_t blk[NAND_PAGE_SIZE];
-	uint32_t p;
-	int ret;
-	for (p = 0; p < ENV_PAGES; p++) {
-		uint32_t off = p * NAND_PAGE_SIZE;
-		bw_memset(blk, 0xff, NAND_PAGE_SIZE);
-		if (off < G7615_ENV_TEMPLATE_LEN) {
-			uint32_t n = NAND_PAGE_SIZE;
-			if (n > G7615_ENV_TEMPLATE_LEN - off)
-				n = G7615_ENV_TEMPLATE_LEN - off;
-			bw_memcpy(blk, g7615_env_template + off, n);
-		}
-		ret = nand_write_page(ENV_BLK, p, blk);
-		if (ret) { bprintf("[ENV] write fail p=%u ret=%d\n", p, ret); return ret; }
-	}
-	return 0;
-}
-
-static void env_persist(void)
-{
-	int ret = nand_erase_block(ENV_BLK);
-	bprintf("[ENV] erase blk=%u ret=%d\n", ENV_BLK, ret);
-	if (!ret) {
-		ret = env_write_template();
-		bprintf("[ENV] write template ret=%d crc=0x%08x\n",
-			ret, *(uint32_t *)g7615_env_template);
-	}
-}
-
-static void print_menu(void)
-{
-	bprintf("\n  G7615 Boot Menu  (ZX279132)\n");
+	bprintf("\n  %s Boot Menu\n", bd->name);
 	bprintf("  ========================================\n");
 	bprintf("    [0] Boot system\n");
 	bprintf("    [1] Web recovery\n");
@@ -83,10 +47,24 @@ int loader_main(int argc, char *const argv[])
 	bprintf("\n[G7615] loader (NAND ID=%02x %02x %02x %02x)\n",
 		id[0], id[1], id[2], id[3]);
 
-	/* Persist env for next boot, before any boot/web action. */
-	env_persist();
+	/* Persist env for next boot — ONLY on boards that have the ZTE OEM
+	 * plaintext env block. Third-party devices skip this entirely; the
+	 * generic flash_write_blob() logic is reusable if they ever need it. */
+	{
+		const struct loader_board *bd = board_get();
+		bprintf("[BOARD] %s\n", bd->name);
+		if (bd->has_env_block) {
+			int ret = flash_write_blob(bd->env_phys, bd->env_size,
+			                           bd->env_template, bd->env_template_len,
+			                           0xff);
+			bprintf("[ENV] write template ret=%d crc=0x%08x\n", ret,
+			        *(uint32_t *)bd->env_template);
+		} else {
+			bprintf("[ENV] board has no env block; skipped\n");
+		}
+	}
 
-	print_menu();
+	print_menu(board_get());
 	bprintf("  Auto boot in 5s...\n");
 	key = uart_getc_timeout(5000);
 	if (key >= '0' && key <= '3') sel = key - '0';
