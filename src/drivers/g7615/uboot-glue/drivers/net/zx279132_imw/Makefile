@@ -1,0 +1,1 @@
+obj-$(CONFIG_ZX279132_IMW) += zx279132_imw.o

@@ -116,3 +116,4 @@ obj-y += qe/
 obj-y += ti/
 obj-y += zx279133/
 obj-y += zx279132/
+obj-y += zx279132_imw/

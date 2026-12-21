@@ -1,4 +1,5 @@
 source "drivers/net/zx279132/Kconfig"
+source "drivers/net/zx279132_imw/Kconfig"
 source "drivers/net/zx279133/Kconfig"
 config ETH
 	def_bool y

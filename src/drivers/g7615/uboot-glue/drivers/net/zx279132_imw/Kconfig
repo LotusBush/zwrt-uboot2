@@ -1,0 +1,7 @@
+config ZX279132_IMW
+	bool "ZTE ZX279132 immortalwrt-wen native Ethernet"
+	depends on TARGET_G7615 && DM_ETH && PHYLIB && DM_MDIO && OF_CONTROL
+	help
+	  Clean U-Boot port of the immortalwrt-wen ZX279132 wired Ethernet driver.
+	  Uses the native 62-instruction PPU program and native IDM buffer model;
+	  it does not use the ZWRT mcode/route framework.

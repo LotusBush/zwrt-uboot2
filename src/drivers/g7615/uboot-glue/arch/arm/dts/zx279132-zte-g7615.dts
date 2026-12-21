@@ -145,23 +145,15 @@
 	};
 
 	nppt: ethernet-controller@19000000 {
-		compatible = "zte,zx279132-nppt";
-		reg = <0 0x19000000 0 0x1000000>, <0 0x18000000 0 0x1000000>,
-		      <0 0x10e10000 0 0x60>, <0 0x10e00078 0 0x8>;
-		reg-names = "nppt", "pps", "topcrm", "idm-cci";
-		memory-region = <&bmu_reserved>, <&hash_reserved>,
-				<&idm_reserved>, <&seddr_reserved>;
-		memory-region-names = "bmu", "se-hash", "idm", "se-ddr";
-		/* ZWRT zx279132-xgpon-onu.dtsi: G7615 is direct-multi-port with
-		 * primary hw port 6 (PON); LAN TX outport uses primary_hw_port. */
-		zte,direct-multi-port;
-		zte,primary-xmac = <1>;
-		zte,primary-hw-port = <6>;
+		compatible = "zte,zx279132-imw-eth";
+		reg = <0 0x19000000 0 0x400000>, <0 0x18000000 0 0x200000>,
+		      <0 0x10e10000 0 0x1000>, <0 0x15400000 0 0x500000>;
+		reg-names = "nppt", "pps", "topcrm", "gephy";
 		#address-cells = <1>;
 		#size-cells = <0>;
 
 		lan2: ethernet@1 {
-			compatible = "zte,zx279132-internal-ge";
+			compatible = "zte,zx279132-imw-port";
 			reg = <1>;
 			label = "lan2";
 			phy-mode = "gmii";
@@ -169,7 +161,7 @@
 		};
 
 		lan3: ethernet@2 {
-			compatible = "zte,zx279132-internal-ge";
+			compatible = "zte,zx279132-imw-port";
 			reg = <2>;
 			label = "lan3";
 			phy-mode = "gmii";
@@ -177,7 +169,7 @@
 		};
 
 		lan4: ethernet@3 {
-			compatible = "zte,zx279132-internal-ge";
+			compatible = "zte,zx279132-imw-port";
 			reg = <3>;
 			label = "lan4";
 			phy-mode = "gmii";
