@@ -41,7 +41,7 @@ def main():
     out.append("bootcmd=" + BOOTCMD)
     out.append(".flags=bootcmd:sr")   # AFTER bootcmd
     # rebuild
-    new = bytearray(ENV_SIZE)   # 0x00 padded like stock
+    new = bytearray(b'\xff' * ENV_SIZE)   # 0xff padded like BootWeb
     w = 4
     for e in out:
         b = e.encode("latin1") + b"\0"
