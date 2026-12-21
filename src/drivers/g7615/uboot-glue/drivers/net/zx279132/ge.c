@@ -291,6 +291,8 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 	u32 smac_ready_before, smac_ready_after, smac_ready_late;
 	u32 smac_en_before, smac_en_after, smac_en_late;
 	u32 smac_frames_before, smac_frames_after, smac_frames_late;
+	u32 all_frames_before[4], all_frames_after[4], all_frames_late[4];
+	unsigned int mac_i;
 	void __iomem *smac = shared->cfg.base +
 		ZX279132_SMAC_BASE(port->profile->smac_idx);
 	static const u32 boundary_regs[6] = {
@@ -312,6 +314,9 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 	smac_en_before = readl(shared->cfg.base +
 		ZX279132_SMAC_SOPC_SEND_ENABLE(port->profile->smac_idx));
 	smac_frames_before = readl(smac + 0x0718);
+	for (mac_i = 0; mac_i < 4; mac_i++)
+		all_frames_before[mac_i] = readl(shared->cfg.base +
+			ZX279132_SMAC_BASE(mac_i) + 0x0718);
 	zx_ge_ppu_me_snapshot(shared->cfg.pps, ppu_in_before, ppu_out_before);
 	{
 		unsigned int i;
@@ -327,6 +332,9 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 	smac_en_after = readl(shared->cfg.base +
 		ZX279132_SMAC_SOPC_SEND_ENABLE(port->profile->smac_idx));
 	smac_frames_after = readl(smac + 0x0718);
+	for (mac_i = 0; mac_i < 4; mac_i++)
+		all_frames_after[mac_i] = readl(shared->cfg.base +
+			ZX279132_SMAC_BASE(mac_i) + 0x0718);
 	{
 		unsigned int i;
 
@@ -349,6 +357,9 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 	smac_en_late = readl(shared->cfg.base +
 		ZX279132_SMAC_SOPC_SEND_ENABLE(port->profile->smac_idx));
 	smac_frames_late = readl(smac + 0x0718);
+	for (mac_i = 0; mac_i < 4; mac_i++)
+		all_frames_late[mac_i] = readl(shared->cfg.base +
+			ZX279132_SMAC_BASE(mac_i) + 0x0718);
 	if (dbg_tx_try <= 12) {
 		unsigned int me;
 		bool changed = false;
@@ -380,6 +391,11 @@ static int zx_ge_send(struct udevice *dev, void *packet, int length)
 		       port->profile->smac_idx, smac_ready_before, smac_ready_after,
 		       smac_ready_late, smac_en_before, smac_en_after, smac_en_late,
 		       smac_frames_before, smac_frames_after, smac_frames_late);
+		printf("[SMAC-ALL] f0=%u/%u/%u f1=%u/%u/%u f2=%u/%u/%u f3=%u/%u/%u\n",
+		       all_frames_before[0], all_frames_after[0], all_frames_late[0],
+		       all_frames_before[1], all_frames_after[1], all_frames_late[1],
+		       all_frames_before[2], all_frames_after[2], all_frames_late[2],
+		       all_frames_before[3], all_frames_after[3], all_frames_late[3]);
 	}
 	if (!ret) {
 		void __iomem *smac = shared->cfg.base + ZX279132_SMAC_BASE(port->profile->smac_idx);
