@@ -286,10 +286,11 @@ void zx_boot_menu(void)
 	int held = 0;
 	int key, arrow;
 
-	/* The stock G7615 bootloader rewrites bootcmd on cold boot, so our
-	 * env (bootcmd -> loader + .flags=bootcmd:sr) has to be restored on
-	 * every loader start, otherwise only one boot reaches us. */
-	g7615_env_set_bootcmd();
+	/* Do NOT rewrite the stock U-Boot env here: the env is written once
+	 * from the stock U-Boot shell (or the web update-U-Boot path) in the
+	 * exact BootWeb layout (bootcmd -> bootcmd_orig -> .flags, 0xff fill,
+	 * double-NUL terminator). A loader-side rewrite would fight the stock
+	 * do_settings and re-order/overwrite that block. */
 
 	mdelay(ZX_KEY_SETTLE_MS);
 	if (rtk_board_reset_held()) {
