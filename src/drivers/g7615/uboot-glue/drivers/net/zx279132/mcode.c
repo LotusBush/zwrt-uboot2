@@ -600,6 +600,7 @@ int zx279132_ppu_read_block(void __iomem *pps, u32 pc, u64 inst[4])
 #define ZX279132_PPU_SQM_D07_PC		10800U
 #define ZX279132_PPU_PC2334_ORIG	0x050640e680008524ULL
 #define ZX279132_PPU_PC2334_HOOK	0x0108048f95180520ULL
+#define ZX279132_PPU_PC289_ORIG	0x029064efc0000020ULL
 #define ZX279132_PPU_PC806_ORIG		0x029062e7c0036020ULL
 
 static int ppu_sqm_ext_prepare(void __iomem *pps, const u8 *image)
@@ -625,11 +626,21 @@ static int ppu_sqm_ext_prepare(void __iomem *pps, const u8 *image)
 		return 0;
 
 	{
-		u64 block[4];
+		u64 block[4], block288[4], block804[4];
 
-		/* The D-07 code is inert until CPU-TX's PC 2334 path calls it.
-		 * Mirror ZWRT 406: preserve the live block and replace only slot 2.
+		/* Match ZWRT 406: D-07 SPR bits overlap retired OEM tunnel branches.
+		 * Preserve each four-instruction block, including our PC807 trampoline.
 		 */
+		ret = zx279132_ppu_read_block(pps, 288, block288);
+		if (ret)
+			return ret;
+		if (block288[1] != ZX279132_PPU_PC289_ORIG && block288[1] != 0)
+			return -ESTALE;
+		ret = zx279132_ppu_read_block(pps, 804, block804);
+		if (ret)
+			return ret;
+		if (block804[2] != ZX279132_PPU_PC806_ORIG && block804[2] != 0)
+			return -ESTALE;
 		ret = zx279132_ppu_read_block(pps, 2332, block);
 		if (ret)
 			return ret;
@@ -639,6 +650,14 @@ static int ppu_sqm_ext_prepare(void __iomem *pps, const u8 *image)
 
 		ret = ppu_write_verified(pps, ZX279132_PPU_SQM_D07_PC,
 					 sqm_ext_prog);
+		if (ret)
+			return ret;
+		block288[1] = 0;
+		ret = ppu_write_verified(pps, 288, block288);
+		if (ret)
+			return ret;
+		block804[2] = 0;
+		ret = ppu_write_verified(pps, 804, block804);
 		if (ret)
 			return ret;
 		block[2] = ZX279132_PPU_PC2334_HOOK;
