@@ -24,7 +24,7 @@
  * never touched, matching the official ZWRT DTS (others read-only). */
 #define G7615_LOADER_OFF	0x320000
 #define G7615_LOADER_LEN	0x1e0000
-#define G7615_ENV_BOOTCMD	"nand read 0x88000000 0x320000 0x1e0000; bootm 0x88000000; run bootcmd_orig"
+#define G7615_ENV_BOOTCMD	"mw.l 0x8c000000 0; nand read 0x8e000000 0x320000 0x40000; bootm 0x8e000000; setenv bootargs; bootm 0x8c000000; run bootcmd_orig"
 
 static const struct rtk_recovery_layout *layout(void)
 {
@@ -534,6 +534,7 @@ int g7615_env_set_bootcmd(void)
 					if (strstr(kvs[i].v, "0x1700000") ||
 					    strstr(kvs[i].v, "0x320000") ||
 					    strstr(kvs[i].v, "0x301000") ||
+					    strstr(kvs[i].v, "0x8e000000") ||
 					    strstr(kvs[i].v, "run bootcmd_orig"))
 						strcpy(kvs[nkv].v, G7615_OEM_BOOTCMD);
 					else
