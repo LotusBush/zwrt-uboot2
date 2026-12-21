@@ -186,9 +186,19 @@ int rtk_install_loader(const void *image, size_t size,
 	u64 offset;
 	int ret;
 
-	if (zxboot_slot_check(image, size)) {
-		printf("Not a zxboot slot image (0x1e0 header + FIT).\n");
-		return -EINVAL;
+	/* G7615: stock zxboot uses RSA-2048+AES FIT validation, so a third-party
+	 * loader is a plain image. Accept a legacy uImage (our micro U-Boot,
+	 * magic 0x27051956) or a raw FIT (d00dfeed). No SG350H ZTE slot header. */
+	{
+		const u8 *p = image;
+		u32 um = get_unaligned_be32(p);
+		u32 fm = get_unaligned_be32(p);
+
+		if (size < 64 ||
+		    (um != 0x27051956U && fm != 0xd00dfeedU)) {
+			printf("Not a uImage or FIT loader image.\n");
+			return -EINVAL;
+		}
 	}
 	if (size > RTK_LOADER_SIZE) {
 		printf("Loader image (%zu) exceeds the %u byte slot.\n",
@@ -245,8 +255,13 @@ int rtk_install_loader(const void *image, size_t size,
 		storage_job_service(job);
 	}
 	ret = rtk_mtd_write(mtd, 0, buf, write_size, job, 0, write_size, false);
-	if (!ret)
+	if (!ret) {
 		printf("%s written and read back (%zu bytes).\n", mtd->name, size);
+		/* Point the stock U-Boot env at our loader (kernel1 front 2 MiB). */
+		ret = g7615_env_set_bootcmd();
+		if (ret)
+			printf("env update failed (%d); bootcmd not changed\n", ret);
+	}
 out:
 	free(buf);
 	put_mtd_device(mtd);
@@ -401,4 +416,107 @@ int rtk_ubi_detach(bool quick)
 		return 0;
 
 	return ubi_errno(quick ? ubi_detach_quick() : ubi_detach());
+}
+
+/*
+ * G7615 stock U-Boot env block (docs/G7615.md):
+ *   mtd "u-boot" @ 0x280000, 128 KiB (0x20000).
+ *   Format: 4-byte LE CRC32 over bytes [4:] (whole block incl. 0x00 padding),
+ *   followed by NUL-separated key=value entries.
+ * We only change bootcmd so the stock U-Boot loads our loader from the front
+ * of kernel1 (0x1700000) and bootm's it, then reboot into our U-Boot.
+ */
+#define G7615_ENV_OFF		0x280000
+#define G7615_ENV_SIZE		0x20000
+#define G7615_ENV_BOOTCMD	"nand read 0x88000000 0x1700000 0x200000; bootm 0x88000000"
+
+int g7615_env_set_bootcmd(void)
+{
+	struct mtd_info *mtd;
+	u8 *blk = NULL;
+	size_t retlen = 0, newlen, off;
+	u32 crc;
+	int ret;
+
+	mtd = get_mtd_device_nm("u-boot");
+	if (IS_ERR(mtd))
+		return -ENODEV;
+
+	blk = malloc_cache_aligned(G7615_ENV_SIZE);
+	if (!blk) {
+		ret = -ENOMEM;
+		goto out;
+	}
+	ret = mtd_read(mtd, G7615_ENV_OFF, G7615_ENV_SIZE, &retlen, blk);
+	if (ret == -EUCLEAN)
+		ret = 0;
+	if (ret || retlen != G7615_ENV_SIZE) {
+		printf("env: read failed (%d, %zu)\n", ret, retlen);
+		ret = ret ? ret : -EIO;
+		goto out;
+	}
+
+	/* Locate "bootcmd=" entry (NUL-terminated). */
+	for (off = 4; off < G7615_ENV_SIZE; off++) {
+		if (off + 8 >= G7615_ENV_SIZE)
+			break;
+		if (!memcmp(blk + off, "bootcmd=", 8))
+			break;
+	}
+	if (off + 8 >= G7615_ENV_SIZE) {
+		printf("env: bootcmd entry not found\n");
+		ret = -ENOENT;
+		goto out;
+	}
+	{
+		char *val = (char *)blk + off + 8;
+		size_t oldlen = strlen(val);
+		size_t newvlen = strlen(G7615_ENV_BOOTCMD);
+		size_t tail = G7615_ENV_SIZE - (off + 8 + oldlen + 1);
+
+		/* Rebuild: prefix [0..off+8) + new value + NUL + tail. */
+		if (newvlen > oldlen) {
+			/* Shift tail left to make room; fail if it would not fit. */
+			if (newvlen > oldlen + tail + 1) {
+				printf("env: bootcmd too long\n");
+				ret = -ENOSPC;
+				goto out;
+			}
+			memmove(val + newvlen + 1, val + oldlen + 1, tail);
+		} else if (newvlen < oldlen) {
+			memmove(val + newvlen + 1, val + oldlen + 1, tail);
+			memset(val + newvlen + 1 + tail, 0,
+			       oldlen - newvlen);
+		}
+		memcpy(val, G7615_ENV_BOOTCMD, newvlen);
+		val[newvlen] = '\0';
+	}
+
+	crc = crc32(0, blk + 4, G7615_ENV_SIZE - 4);
+	put_unaligned_le32(crc, blk);
+
+	/* Erase the env block's erase block and write it back. */
+	{
+		struct erase_info erase = {
+			.mtd = mtd, .addr = G7615_ENV_OFF, .len = G7615_ENV_SIZE
+		};
+
+		ret = mtd_erase(mtd, &erase);
+		if (ret) {
+			printf("env: erase failed (%d)\n", ret);
+			goto out;
+		}
+		ret = mtd_write(mtd, G7615_ENV_OFF, G7615_ENV_SIZE,
+				&retlen, blk);
+		if (ret || retlen != G7615_ENV_SIZE) {
+			printf("env: write failed (%d, %zu)\n", ret, retlen);
+			ret = ret ? ret : -EIO;
+			goto out;
+		}
+		printf("env: bootcmd updated, CRC32=0x%08x\n", crc);
+	}
+out:
+	free(blk);
+	put_mtd_device(mtd);
+	return ret;
 }

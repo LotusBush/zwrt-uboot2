@@ -68,6 +68,7 @@ const struct rtk_recovery_layout *rtk_recovery_layout(void);
 int rtk_validate_loader(const void *image, size_t size);
 int rtk_install_boot(const void *image, size_t size,
 		     const struct storage_job *job);
+int g7615_env_set_bootcmd(void);
 int rtk_install_loader(const void *image, size_t size,
 		       const struct storage_job *job);
 int rtk_rebuild_ubi(const struct storage_job *job);
