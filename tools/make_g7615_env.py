@@ -48,6 +48,7 @@ def main():
         assert w + len(b) < ENV_SIZE
         new[w:w+len(b)] = b
         w += len(b)
+    new[w] = 0   # double-NUL terminator like BootWeb (env_buf[used_len++] = 0)
     crc = zlib.crc32(bytes(new[4:])) & 0xffffffff
     new[:4] = crc.to_bytes(4, "little")
     open(dst, "wb").write(new)
