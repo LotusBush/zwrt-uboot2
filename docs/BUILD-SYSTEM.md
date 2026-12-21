@@ -46,7 +46,8 @@
 |---|---|---|
 | `GUARD FAIL: zx279133 missing in drivers/net/Makefile` | 改 overlay 时删了别的机型注册行 | 按 `MODELS.md` 把 `obj-y += zx279133/` 加回 |
 | `ARCH_ZX279132` 重复定义 | 手工层重复添加 | `micro/u-boot/arch/arm/Kconfig` 只留一个 config 段 |
-| `TFTP error: trying to overwrite reserved memory` | 加载地址落在 DTS `reserved-memory` | 换非保留区（G7615 用 `0x88000000`） |
+| `TFTP error: trying to overwrite reserved memory` | TFTP 目标地址落在 DTS `reserved-memory` | TFTP 目标换非保留区（G7615 用 `0x88000000`） |
+| `Synchronous Abort` 在 `DRAM:` 后、Code 全零 | uImage load/entry 与已验证版本不一致 | load/entry 必须保持 `0x93000000`（G7615），TFTP 目标才用 `0x88000000` |
 | 改 A 机型后 B 机型编译失败 | 共享文件被机型私有改动污染 | 跑 `build-all.sh` 定位；只保留注册行 |
 | 网络不通但外面能 ping 进来 | U-Boot 网络调用时才启动 | 以 TFTP `done` + `Bytes transferred` 为准 |
 | 照 A 机型框架改 B 机型网络不通 | SoC 不同、框架不通用 | 照可跑参考项目从零重写（见 G7615 教训文档） |

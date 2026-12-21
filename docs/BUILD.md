@@ -68,7 +68,7 @@ docs/
 | 机型 | SoC | defconfig | 加载地址 | 镜像名 | PPU 变量 |
 |---|---|---|---|---|---|
 | SG350H | ZX279133 | `sg350h_ram_defconfig` | `0x93000000` | `sg350h_micro_ram.uImage` | `SG350H_PPU_FILE` |
-| G7615 | ZX279132 | `g7615_ram_defconfig` | `0x88000000`（避开 `woe_reserved`） | `g7615_micro_ram.uImage` | `G7615_PPU_FILE` |
+| G7615 | ZX279132 | `g7615_ram_defconfig` | `0x93000000`（uImage load/entry；TFTP 目标另用 `0x88000000`） | `g7615_micro_ram.uImage` | `G7615_PPU_FILE` |
 
 ## 写入版 loader 与 ZWRT 固件（机型专属）
 

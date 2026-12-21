@@ -47,8 +47,16 @@ G7615（ZX279132）的 U-Boot 网络**必须从零照 `immortalwrt-wen` 重写**
 DTS `reserved-memory` 里 `0x93000000` 是 `woe_reserved`，U-Boot 的 `tftp`
 会拒绝覆盖保留内存，报 `TFTP error: trying to overwrite reserved memory...`。
 G7615 保留区：`0x8f800000`、`0x91000000`、`0x93000000`、`0x95000000`、
-`0x96400000`、`0x97400000`、`0x9ef80000`。**用 `0x88000000`（非保留区）**。
-uImage 的 load/entry 也要打成 `0x88000000`。
+`0x96400000`、`0x97400000`、`0x9ef80000`。**TFTP 下载用 `0x88000000`（非保留区）**。
+
+**关键：TFTP 目标地址 ≠ uImage load/entry 地址**（2026-12-21 血泪教训）：
+- TFTP 目标必须是非保留区 `0x88000000`，否则报 `trying to overwrite reserved memory`。
+- 但 **uImage 的 load/entry 必须保持 `0x93000000`**（与成功 r2 一致）。`bootm` 会把
+  程序从 TFTP 目标搬到 load 地址执行。若把 load/entry 改成 `0x88000000`，bootm 后
+  在 `DRAM: 512 MiB` 处 `Synchronous Abort`（Code: 00000000）崩溃——同一份二进制，
+  只改 load/entry 就会崩。实测 r2(load=0x93000000) 正常、r5(load=0x88000000) 崩。
+- 注意区分：ZWRT 的 kernel2 FIT 是 `bootm 0x88000000#conf@132SG`（FIT 从 0x88000000
+  直接引导，这是 ZWRT 文档硬约束），与 U-Boot standalone 镜像的 load/entry 是两回事。
 
 ## 给下个设备的纪律
 

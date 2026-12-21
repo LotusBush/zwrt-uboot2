@@ -63,6 +63,29 @@ make -C "$ZXT_UBOOT_SRC" -j50 "$PPUVAR=$PPUFILE" O="$BUILD" >"$ZXT_WORK/$MODEL-b
 grep -q '^EXIT=0' "$ZXT_WORK/$MODEL-build.log" 2>/dev/null || true
 echo "build EXIT=0"
 
+# Symbol guard: catch implicit-declaration functions that -Wno-error swallows.
+echo "=== [$MODEL] symbol guard ==="
+NM="$ZXT_TOOLCHAIN_ROOT/toolchain-aarch64_cortex-a53_gcc-14.3.0_musl/bin/aarch64-openwrt-linux-nm"
+command -v "$NM" >/dev/null 2>&1 || NM=nm
+case "$MODEL" in
+    # Symbols that MUST be in the image: the model's network driver + core.
+    g7615) REQ_SYMS="imw_eth_send imw_eth_recv imw_parent_probe _u_boot_list_2_driver_2_zx279132_imw_eth" ;;
+    sg350h) REQ_SYMS="zx_uart_setbrg" ;;
+    *) REQ_SYMS="" ;;
+esac
+# If the boot menu/web is enabled, its entry points must be present too.
+if grep -q '^CONFIG_RTK_WEB_FAILSAFE=y' "$BUILD/.config" 2>/dev/null; then
+    REQ_SYMS="$REQ_SYMS zx_boot_menu"
+fi
+SYMTAB="$("$NM" "$BUILD/u-boot" 2>/dev/null || true)"
+for sym in $REQ_SYMS; do
+    grep -qw "$sym" <<< "$SYMTAB" || {
+        echo "SYMBOL GUARD FAIL: $sym missing from u-boot (implicit declaration?)" >&2
+        exit 1
+    }
+done
+echo "symbol guard OK"
+
 echo "=== [$MODEL] package image ==="
 OUT="${ZXT_WORK}/out-$MODEL"
 mkdir -p "$OUT"

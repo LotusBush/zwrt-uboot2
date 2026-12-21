@@ -53,8 +53,9 @@ tftp 0x88000000 g7615_micro_ram.uImage
 bootm 0x88000000
 ```
 
-注意：**必须用 `0x88000000`，不能用 `0x93000000`**（后者是 DTS `woe_reserved` 保留区，会报
-`TFTP error: trying to overwrite reserved memory`）。原厂 U-Boot 只有 `tftp`，没有 `tftpboot`。
+注意：**TFTP 目标用 `0x88000000`**（后者 `0x93000000` 是 DTS `woe_reserved` 保留区，会报
+`TFTP error: trying to overwrite reserved memory`）。但 **uImage 的 load/entry 是 `0x93000000`**，
+`bootm` 会自动把程序搬到那里执行，不要改。原厂 U-Boot 只有 `tftp`，没有 `tftpboot`。
 
 成功标志：`done` + `Bytes transferred = 417208 (65db8 hex)`，约 1.8 MiB/s，进入 `ZXIC>`。
 

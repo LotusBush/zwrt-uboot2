@@ -37,7 +37,8 @@ model_get() {
                 builddir)    echo "$ZXT_WORK/build-g7615" ;;
                 image)       echo "g7615_micro_ram.uImage" ;;
                 image_name)  echo "g7615-imw-native" ;;
-                loadaddr)    echo "0x88000000" ;;
+                loadaddr)    echo "0x93000000" ;;   # uImage load/entry MUST match known-good r2
+                tftpaddr)    echo "0x88000000" ;;   # TFTP target avoids woe_reserved
                 ppu)         echo "$ZXT_PPU_FILE" ;;
                 ppu_var)     echo "G7615_PPU_FILE" ;;
                 *) return 1 ;;

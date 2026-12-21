@@ -63,6 +63,76 @@ void denali_zx_restore(void);
 void zx_el3_irq_selftest(void);
 void zx_pio_probe(void);
 
+static const char *const zx_menu_items[] = {
+	"Boot system",
+	"Web recovery   (HTTP upload)",
+	"Command line   (U-Boot shell)",
+	"Reboot",
+};
+
+#define ZX_MENU_COUNT	ARRAY_SIZE(zx_menu_items)
+
+static void zx_menu_draw(int sel, int remain)
+{
+	int i;
+
+	printf("\033[2J\033[H");
+	printf("\n");
+	printf("  G7615 Boot Menu  (ZX279132)\n");
+	printf("  ========================================\n");
+	for (i = 0; i < ZX_MENU_COUNT; i++)
+		printf("  %c [%d] %s\n", i == sel ? '>' : ' ', i,
+		       zx_menu_items[i]);
+	printf("  ========================================\n");
+	if (remain >= 0)
+		printf("  Booting system in %d s  (press any key to stop)\n",
+		       remain);
+	else
+		printf("  UP/DOWN to move, ENTER to select (or press 0-3)\n");
+}
+
+/*
+ * Read one byte, return -1 on timeout.  While waiting for a key, keep
+ * watching the reset key so a two second press enters web recovery.
+ */
+static int zx_key_get(int timeout_ms, int *held_ms)
+{
+	ulong start = get_timer(0);
+
+	while (get_timer(start) < timeout_ms) {
+		if (tstc())
+			return getchar();
+		if (held_ms) {
+			if (rtk_board_reset_held()) {
+				*held_ms += 5;
+				if (*held_ms >= ZX_RESET_HOLD_MS)
+					return ZX_KEY_RESET;
+			} else {
+				*held_ms = 0;
+			}
+		}
+		mdelay(5);
+	}
+
+	return -1;
+}
+
+/* Parse an ESC [ A / ESC [ B sequence */
+static int zx_key_arrow(void)
+{
+	int c;
+
+	if (zx_key_get(100, NULL) != '[')
+		return 0;
+	c = zx_key_get(100, NULL);
+	if (c == 'A')
+		return ARROW_UP;
+	if (c == 'B')
+		return ARROW_DOWN;
+
+	return 0;
+}
+
 static int zx_boot_system(void)
 {
 	unsigned char *buf = (unsigned char *)G7615_FIT_LOAD;
