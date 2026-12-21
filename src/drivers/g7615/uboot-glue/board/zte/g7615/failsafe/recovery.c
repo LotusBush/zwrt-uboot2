@@ -433,6 +433,7 @@ int rtk_ubi_detach(bool quick)
 #define G7615_ENV_SIZE		0x20000
 #define G7615_ENV_BOOTCMD	"nand read 0x88000000 0x1700000 0x200000; bootm 0x88000000; run bootcmd_orig"
 #define G7615_OEM_BOOTCMD	"setenv bootargs console=$(console) swiotlb=128 root=/dev/mtdblock13 ro rootfstype=jffs2 pcie_pme=nomsi  vid=91 mem=$(memsize) patch=9ef80000;bootm 0x88000240#conf@132SG;"
+#define G7615_OEM_VERSIONINFO	"U-Boot V2.0.0P1N51 20240409201022 0x4700000 0x1 0x83 0x8f 0x540000"
 
 static int g7615_env_write_block(struct mtd_info *mtd, u8 *blk)
 {
@@ -522,6 +523,14 @@ int g7615_env_set_bootcmd(void)
 				break;
 			}
 		}
+	}
+	/* Force versioninfo back to the stock string: do_settings flips
+	 * the 0x83 status to 0x00 when it restores bootcmd, and with 0x00 it
+	 * stops honoring our bootcmd. Restoring 0x83 keeps the loader booting. */
+	for (i = 0; i < nkv; i++) {
+		if (!strcmp(kvs[i].k, "versioninfo"))
+			strncpy(kvs[i].v, G7615_OEM_VERSIONINFO,
+				sizeof(kvs[i].v) - 1);
 	}
 	/* Set bootcmd and .flags. */
 	{
