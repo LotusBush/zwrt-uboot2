@@ -262,19 +262,25 @@
 				};
 
 				partition@1900000 {
-					label = "ubiconcat0";
+					label = "oem_kernel1";
 					reg = <0x01900000 0x02e00000>;
 				};
 
 				partition@4700000 {
-					label = "kernel2";
-					/* ZWRT FIT (64-bit FIT, conf@132SG) */
+					label = "oem_kernel2";
 					reg = <0x04700000 0x03000000>;
 				};
 
 				partition@7700000 {
-					label = "ubiconcat1";
-					reg = <0x07700000 0x08800000>;
+					label = "kernel";
+					/* ZWRT 64-bit FIT (conf@132SG), raw d00dfeed @0 */
+					reg = <0x07700000 0x00800000>;
+				};
+
+				partition@7f00000 {
+					compatible = "linux,ubi";
+					label = "ubi";
+					reg = <0x07f00000 0x08000000>;
 				};
 
 				partition@ff00000 {

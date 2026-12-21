@@ -26,9 +26,9 @@ static const struct rtk_ubi_volume g7615_volumes[] = {
 const struct rtk_recovery_layout *rtk_recovery_layout(void)
 {
 	static const struct rtk_recovery_layout layout = {
-		.boot_mtd = "kernel1",
+		.boot_mtd = "kernel",
 		.loader_mtd = "loader",
-		.nand_dev = "nand0",
+		.nand_dev = "spi-nand0",
 		.boot = &g7615_boot,
 		.ubi_mtd = 7,
 		.flash_size = 0x10000000,

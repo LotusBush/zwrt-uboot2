@@ -38,15 +38,20 @@ extern u32 zx_saved_vbar0, zx_saved_vbar400;
 #define ZX_KEY_SETTLE_MS	50
 #define ZX_RESET_HOLD_MS	2000
 /*
- * G7615 hard constraints (docs/G7615.md, ZWRT docs/ttl-flash-g7615.md):
- *  - kernel2 is fixed at 0x04700000, 48 MiB, and holds a raw 64-bit FIT.
+ * G7615 hard constraints (ZWRT zte_g7615 sysupgrade image, verified):
+ *  - ZWRT's FIT lives in the "kernel" MTD partition at 0x07700000 (8 MiB),
+ *    as a RAW 64-bit FIT (d00dfeed at offset 0, totalsize ~7.2 MiB,
+ *    configuration node conf@132SG). ZWRT writes kernel -> "kernel" MTD
+ *    and rootfs -> shared "ubi" (dynamic rootfs/rootfs_data) at 0x07f00000.
  *  - bootm must use #conf@132SG; 32-bit FIT from other ZX279133 models
  *    causes "do_sync exception" on this SoC.
- *  - the FIT is loaded at 0x88000000 (same address ZWRT uses for its
- *    initramfs.itb), NOT behind a ZTE slot header.
+ *  - the FIT is loaded at 0x88000000 (same address ZWRT uses), NOT behind
+ *    a ZTE slot header.
+ *  - our loader occupies kernel1 front 2 MiB (0x1700000); ZWRT's kernel
+ *    partition (0x07700000) does not overlap it.
  */
-#define G7615_KERNEL2_OFF	0x04700000
-#define G7615_KERNEL2_SIZE	0x03000000
+#define G7615_KERNEL_OFF	0x07700000
+#define G7615_KERNEL_SIZE	0x00800000
 #define G7615_FIT_LOAD		0x88000000UL
 #define G7615_FIT_CONF		"#conf@132SG"
 
@@ -160,15 +165,15 @@ static int zx_boot_system(void)
 	}
 
 	/* Read the first page to get the FIT total size. */
-	ret = zx_nand_read(mtd, G7615_KERNEL2_OFF, buf, mtd->writesize);
+	ret = zx_nand_read(mtd, G7615_KERNEL_OFF, buf, mtd->writesize);
 	if (ret) {
 		printf("  [BOOT] read kernel2 @0x%x failed (%d)\n",
-		       G7615_KERNEL2_OFF, ret);
+		       G7615_KERNEL_OFF, ret);
 		return ret;
 	}
 	if (memcmp(buf, fit_magic, sizeof(fit_magic))) {
 		printf("  [BOOT] kernel2 @0x%x is not a raw FIT:\n",
-		       G7615_KERNEL2_OFF);
+		       G7615_KERNEL_OFF);
 		printf("  ");
 		for (int i = 0; i < 16; i++)
 			printf(" %02x", buf[i]);
@@ -177,21 +182,21 @@ static int zx_boot_system(void)
 	}
 
 	total = fdt_totalsize(buf);
-	if (total < 0x100 || total > G7615_KERNEL2_SIZE) {
+	if (total < 0x100 || total > G7615_KERNEL_SIZE) {
 		printf("  [BOOT] FIT size %u looks wrong\n", total);
 		return -EINVAL;
 	}
 	len = ALIGN(total, mtd->writesize);
 	printf("  [BOOT] kernel2 FIT @0x%x: %u bytes, load 0x%lx\n",
-	       G7615_KERNEL2_OFF, total, G7615_FIT_LOAD);
+	       G7615_KERNEL_OFF, total, G7615_FIT_LOAD);
 
 	for (done = mtd->writesize; done < len; done += chunk) {
 		chunk = min_t(u32, len - done, 1024 * 1024);
-		ret = zx_nand_read(mtd, G7615_KERNEL2_OFF + done, buf + done,
+		ret = zx_nand_read(mtd, G7615_KERNEL_OFF + done, buf + done,
 				   chunk);
 		if (ret) {
 			printf("  [BOOT] FIT read failed at 0x%x (%d)\n",
-			       G7615_KERNEL2_OFF + done, ret);
+			       G7615_KERNEL_OFF + done, ret);
 			return ret;
 		}
 		putc('.');
