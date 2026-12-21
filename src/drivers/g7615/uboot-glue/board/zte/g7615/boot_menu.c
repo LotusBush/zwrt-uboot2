@@ -31,6 +31,7 @@ extern u32 zx_saved_vbar0, zx_saved_vbar400;
 #include <time.h>
 #include "boot_menu.h"
 #include "failsafe/failsafe.h"
+#include "failsafe/recovery.h"
 #include "failsafe/led.h"
 #include "failsafe/storage.h"
 
@@ -282,6 +283,11 @@ void zx_boot_menu(void)
 	int remain = ZX_MENU_TIMEOUT_SEC;
 	int held = 0;
 	int key, arrow;
+
+	/* The stock G7615 bootloader rewrites bootcmd on cold boot, so our
+	 * env (bootcmd -> loader + .flags=bootcmd:sr) has to be restored on
+	 * every loader start, otherwise only one boot reaches us. */
+	g7615_env_set_bootcmd();
 
 	mdelay(ZX_KEY_SETTLE_MS);
 	if (rtk_board_reset_held()) {

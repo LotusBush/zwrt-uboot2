@@ -518,6 +518,24 @@ int g7615_env_set_bootcmd(void)
 			}
 		}
 	}
+	/* Skip the write if bootcmd and .flags are already correct. */
+	{
+		int bc = -1, fl = -1, ok;
+
+		for (i = 0; i < nkv; i++) {
+			if (!strcmp(kvs[i].k, "bootcmd"))
+				bc = i;
+			if (!strcmp(kvs[i].k, ".flags"))
+				fl = i;
+		}
+		ok = (bc >= 0 && fl >= 0 && fl > bc &&
+		      !strcmp(kvs[bc].v, G7615_ENV_BOOTCMD) &&
+		      !strcmp(kvs[fl].v, "bootcmd:sr"));
+		if (ok) {
+			ret = 0;
+			goto out;
+		}
+	}
 	/* Set bootcmd and .flags. */
 	{
 		int bc = -1, fl = -1;
