@@ -37,6 +37,9 @@ def main():
     old_bootcmd = next((e.split("=",1)[1] for e in entries if e.startswith("bootcmd=")), "")
     # drop existing bootcmd / bootcmd_orig / .flags
     out = [e for e in entries if not (e.startswith("bootcmd=") or e.startswith("bootcmd_orig=") or e.startswith(".flags="))]
+    if not any(e.startswith("ethrotate=") for e in out):
+        idx = next((i for i, e in enumerate(out) if e.startswith("ethaddr=")), len(out) - 1)
+        out.insert(idx + 1, "ethrotate=no")
     out.append("bootcmd=" + BOOTCMD)
     out.append("bootcmd_orig=" + old_bootcmd)
     out.append(".flags=bootcmd:sr")   # AFTER bootcmd
