@@ -11,8 +11,8 @@
 - SG350H（ZX279133）：原厂 U-Boot 按 `others` 的 `BootImageNum` 选槽；loader 在 0x200000；
   Web 恢复写 loader/kernel1/UBI（`ubiconcat0` + `ubiconcat1`）。
 - G7615（ZX279132）：原厂 U-Boot 按 u-boot 分区内的明文 env 块（0x280000）的 `bootcmd` 控制；
-  loader 在 kernel1 前 2 MiB（0x1700000）；loader 引导 kernel2（0x4700000）的 ZWRT FIT；
-  Web 恢复的分区写入逻辑另写。
+  loader 在 others 分区尾部空白区（0x301000 起，页 0 保留 BootImageNum 文本，kernel1 不动）；
+  loader 引导 kernel 分区（0x7700000）的 ZWRT FIT（conf@132SG）；Web 恢复的分区写入逻辑另写。
 
 所以：**不做公共框架抽取**。每个机型一套自包含实现；新机型复制一套骨架，再按本机型改。
 唯一共用的是上游 U-Boot 本体，以及 Kconfig/Makefile 的**注册行**（只加行，不改别的机型逻辑）。
