@@ -115,10 +115,23 @@ static const uint8_t *fdt_path(struct fdt *f, const char *path)
 	return cur;
 }
 
-static void jump_kernel(uintptr_t entry, uintptr_t fdt)
+/* Read a FIT load/entry address (4-byte or 8-byte cell). */
+static uintptr_t fdt_addr(const uint8_t *v, uint32_t ln, uintptr_t def)
+{
+	if (!v) return def;
+	if (ln == 8) {
+		uint32_t hi = be32(v), lo = be32(v + 4);
+		if (hi) return 0; /* >4 GiB not supported */
+		return lo;
+	}
+	if (ln == 4) return be32(v);
+	return def;
+}
+
+static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 {
 	dcache_clean_range((void *)FIT_BUF_ADDR, FIT_MAX_SIZE);
-	dcache_clean_range((void *)KERNEL_LOAD_ADDR, KERNEL_MAX_SIZE);
+	dcache_clean_range((void *)load, KERNEL_MAX_SIZE);
 	dcache_clean_range((void *)fdt, 0x20000);
 	__asm__ volatile("ic	iallu\n\tdsb\tsy\n\tisb\n\t"
 	                 "mov x0, %0\n\tbr %1\n\t"
@@ -172,11 +185,25 @@ static int fit_boot_from_mem(uint8_t *fit)
 	if (!img) { bprintf("[BOOT] kernel image %s not found\n", kname); return -1; }
 	v = node_prop(&f, img, "data", &ln);
 	if (!v) { bprintf("[BOOT] no kernel data\n"); return -1; }
-	klen = KERNEL_MAX_SIZE;
-	if (gunzip_inflate(v, ln, (uint8_t *)KERNEL_LOAD_ADDR, &klen) != 0) {
-		bprintf("[BOOT] kernel inflate failed\n"); return -1;
+	{
+		uint32_t kdata_len = ln;
+		const uint8_t *lv = node_prop(&f, img, "load", &ln);
+		uintptr_t load = fdt_addr(lv, lv ? ln : 0, KERNEL_LOAD_ADDR);
+		const uint8_t *ev = node_prop(&f, img, "entry", &ln);
+		uintptr_t entry = fdt_addr(ev, ev ? ln : 0, load);
+		if (!load || !entry) {
+			bprintf("[BOOT] bad load/entry in FIT\n"); return -1;
+		}
+		klen = KERNEL_MAX_SIZE;
+		if (gunzip_inflate(v, kdata_len, (uint8_t *)load, &klen) != 0) {
+			bprintf("[BOOT] kernel inflate failed\n"); return -1;
+		}
+		bprintf("[BOOT] kernel inflated %lu bytes @0x%x\n", klen, (unsigned)load);
+		bprintf("[BOOT] jumping to kernel @0x%x, fdt @0x%x\n",
+		        (unsigned)entry, FDT_LOAD_ADDR);
+		jump_kernel(entry, load, FDT_LOAD_ADDR);
+		return 0; /* not reached */
 	}
-	bprintf("[BOOT] kernel inflated %lu bytes @0x%x\n", klen, KERNEL_LOAD_ADDR);
 
 	/* fdt data */
 	img = node_child(&f, images, fname);
@@ -187,10 +214,6 @@ static int fit_boot_from_mem(uint8_t *fit)
 	dlen = ln;
 	bprintf("[BOOT] fdt %lu bytes @0x%x\n", dlen, FDT_LOAD_ADDR);
 
-	bprintf("[BOOT] jumping to kernel @0x%x, fdt @0x%x\n",
-	        KERNEL_LOAD_ADDR, FDT_LOAD_ADDR);
-	jump_kernel(KERNEL_LOAD_ADDR, FDT_LOAD_ADDR);
-	return 0; /* not reached */
 }
 
 /* Extract the fdt subimage blob (offset/len) from a raw FIT. */
