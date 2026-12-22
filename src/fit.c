@@ -229,37 +229,32 @@ int fit_extract_fdt(const uint8_t *fit, uint32_t fit_len, uint32_t *off_out, uin
 	return 0;
 }
 
+/* Conservative layout: check whether a valid raw FIT exists at the single
+ * fixed boot address (board.fit_phys = 0x7700000). */
+int fit_has_system(void)
+{
+	uint8_t *fit = (uint8_t *)FIT_BUF_ADDR;
+	const struct loader_board *bd = board_get();
+	uint32_t m, t;
+
+	if (nand_read_page(bd->fit_phys / NAND_BLOCK_SIZE, 0, fit) != 0)
+		return 0;
+	m = be32(fit);
+	t = be32(fit + 4);
+	return (m == FDT_MAGIC && t >= 64 && t <= bd->fit_max_size);
+}
+
 int fit_boot(void)
 {
 	uint8_t *fit = (uint8_t *)FIT_BUF_ADDR;
 	const struct loader_board *bd = board_get();
-	uint32_t fit_phys = 0;
-	int i;
+	uint32_t fit_phys = bd->fit_phys;
+	uint32_t total, pg, npg;
 
-	/* Probe candidate kernel slots (kernel1/kernel2): boot from the first
-	 * that holds a valid raw FIT (d00dfeed). */
-	for (i = 0; i < bd->nr_kern_slots; i++) {
-		uint32_t off = bd->kern_slots[i];
-		if (nand_read_page(off / NAND_BLOCK_SIZE, 0, fit) != 0)
-			continue;
-		{
-			uint32_t m = be32(fit), t = be32(fit + 4);
-			bprintf("[BOOT] probe 0x%x: magic=%08x size=%u\n", off, m, t);
-			if (m == FDT_MAGIC && t >= 64 && t <= FIT_MAX_SIZE &&
-			    t <= bd->kern_slot_size[i]) {
-				fit_phys = off;
-				break;
-			}
-		}
-	}
-	if (!fit_phys) {
-		bprintf("[BOOT] no FIT kernel in any slot\n");
-		return -1;
-	}
 	bprintf("[BOOT] reading FIT from 0x%x...\n", fit_phys);
 	{
 		uint32_t blk = fit_phys / NAND_BLOCK_SIZE;
-		uint32_t pg, npg = 128;
+		npg = 128; /* 256 KiB first pass */
 		for (pg = 0; pg < npg; pg++) {
 			if (nand_read_page(blk + pg / NAND_PAGES_PER_BLK,
 			                   pg % NAND_PAGES_PER_BLK,
@@ -269,20 +264,23 @@ int fit_boot(void)
 			}
 		}
 	}
-	{
-		uint32_t total = be32(fit + 4);
-		if (be32(fit) != FDT_MAGIC || total < 64 || total > FIT_MAX_SIZE) {
-			bprintf("[BOOT] bad FIT header\n");
-			return -1;
-		}
-		if (total > 128 * NAND_PAGE_SIZE) {
-			uint32_t pg = 128, npg = (total + NAND_PAGE_SIZE - 1) / NAND_PAGE_SIZE;
-			for (; pg < npg; pg++) {
-				if (nand_read_page(fit_phys / NAND_BLOCK_SIZE + pg / NAND_PAGES_PER_BLK,
-				                   pg % NAND_PAGES_PER_BLK,
-				                   fit + pg * NAND_PAGE_SIZE) != 0)
-					return -1;
-			}
+	if (be32(fit) != FDT_MAGIC) {
+		bprintf("[BOOT] no FIT at 0x%x: %08x\n", fit_phys, be32(fit));
+		return -1;
+	}
+	total = be32(fit + 4);
+	if (total < 64 || total > bd->fit_max_size) {
+		bprintf("[BOOT] bad FIT size %u\n", total);
+		return -1;
+	}
+	if (total > 128 * NAND_PAGE_SIZE) {
+		uint32_t blk = fit_phys / NAND_BLOCK_SIZE;
+		for (pg = 128, npg = (total + NAND_PAGE_SIZE - 1) / NAND_PAGE_SIZE;
+		     pg < npg; pg++) {
+			if (nand_read_page(blk + pg / NAND_PAGES_PER_BLK,
+			                   pg % NAND_PAGES_PER_BLK,
+			                   fit + pg * NAND_PAGE_SIZE) != 0)
+				return -1;
 		}
 	}
 	return fit_boot_from_mem(fit);

@@ -73,16 +73,19 @@ G7615（ZX279132，ZTE 原厂加密引导）的 loader 是靠**覆写原厂 U-Bo
 
 ### 3.3 动态适配
 
-- **启动**：`fit_boot()` 依次探测 `kernel1`/`kernel2`，首个页头为 FIT magic
-  `d00dfeed` 且大小合法的槽位即被引导。
+- **启动（固定地址，不做多槽探测）**：按保守布局固定从 `0x7700000`
+  （`board.fit_phys`）读取裸 FIT。启动时先 `fit_has_system()` 检查该地址：
+  若无有效 FIT（magic `d00dfeed` + 大小合法），**不进菜单、不 halt，直接进入
+  Web 恢复模式**（`http://192.168.0.1/`）。此前探测 `kernel1`/`kernel2` 的逻辑
+  建立在破坏原厂分区的基础上，已取消。
 - **sysupgrade**：解析固件 kernel FIT 的 fdt → `compatible="linux,ubi"` 得到 UBI
   范围，`label` 以 `kernel` 开头且非 UBI 的分区得到内核槽；按该布局写入，再过门控。
 - **ubi-rebuild**：读当前 kernel FIT 的 DTB 得 UBI 范围，按该范围重建。
 - **ram**：上传的镜像直接当 FIT 引导（`fit_boot_ram()`），不写 flash。
 
-换布局（例如 ZWRT 官方 8M kernel + 128M UBI、immortalwrt-wen 布局、或
-kernel2 放内核 / kernel1 并入 UBI 的自定布局）时，只要固件 DTB 正确标注
-`read-only`，门控自动生效，无需改 loader 代码。
+刷写/UBI 范围仍按固件 DTB 动态解析（配合 `read-only` 门控），但启动地址固定
+`0x7700000`：要换新布局须同步修改 `board.c` 的 `fit_phys`，并把内核 FIT 放在
+该地址。
 
 ## 4. 退路操作流程
 

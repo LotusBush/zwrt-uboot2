@@ -11,6 +11,7 @@
 /* Read raw FIT from NAND kernel partition into FIT_BUF_ADDR, parse default
  * config, inflate kernel to KERNEL_LOAD_ADDR, copy fdt to FDT_LOAD_ADDR,
  * then jump to kernel (never returns on success). Returns -1 on error. */
+int fit_has_system(void);
 int fit_boot(void);
 int fit_boot_ram(void *fit_addr);
 int fit_extract_fdt(const uint8_t *fit, uint32_t fit_len, uint32_t *off_out, uint32_t *len_out);

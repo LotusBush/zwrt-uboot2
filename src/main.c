@@ -61,8 +61,10 @@ static void run_mode(int sel)
 	switch (sel) {
 	case 0:
 		bprintf("\n[BOOT] Boot system\n");
-		if (fit_boot() != 0)
-			bprintf("[BOOT] boot failed\n");
+		if (fit_boot() != 0) {
+			bprintf("[BOOT] 0x7700000 无有效系统，直接进入 Web 恢复模式\n");
+			run_mode(1);
+		}
 		break;
 	case 1: {
 		uint8_t mac[6];
@@ -110,6 +112,12 @@ int loader_main(int argc, char *const argv[])
 		} else {
 			bprintf("[ENV] board has no env block; skipped\n");
 		}
+	}
+
+	if (!fit_has_system()) {
+		bprintf("[BOOT] 0x7700000 未检测到 FIT 系统，直接进入 Web 恢复模式\n");
+		run_mode(1);
+		return 0;
 	}
 
 	menu_draw(sel, remain);

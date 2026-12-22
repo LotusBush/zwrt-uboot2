@@ -16,11 +16,10 @@ static const struct loader_board board_g7615_oem = {
 	.flash_size  = 0x10000000UL,
 	.loader_phys = 0x00320000UL,
 	.loader_max  = 0x001e0000UL,
-	/* Boot/FIT probe order: OEM kernel1, OEM kernel2, ZWRT official kernel.
-	 * First slot holding a valid raw FIT (d00dfeed) wins. */
-	.kern_slots  = { 0x01700000UL, 0x04700000UL, 0x07700000UL },
-	.kern_slot_size = { 0x03000000UL, 0x03000000UL, 0x00800000UL },
-	.nr_kern_slots = 3,
+	/* Conservative layout: single fixed boot kernel slot @ 0x7700000 */
+	.kern_slots  = { 0x07700000UL },
+	.kern_slot_size = { 0x00800000UL },
+	.nr_kern_slots = 1,
 };
 
 /* Template for a third-party-manufactured ZTE device (NO env block):
