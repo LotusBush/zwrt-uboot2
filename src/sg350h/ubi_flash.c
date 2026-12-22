@@ -446,7 +446,10 @@ void ubi_get_status(int *ubi_ready, int *fw_ok, uint32_t *bad_cnt,
 			f_ok = 1;
 
 		{
-			uint8_t dbg[8];
+			/* nand_read_page writes a full NAND page (2048 B): the old
+			 * dbg[8] smashed 2 KiB of caller stack (crashes in
+			 * bootweb_server_run / h_status). */
+			static uint8_t dbg[NAND_PAGE_SIZE];
 			bw_memset(dbg, 0, sizeof(dbg));
 			if (nand_read_page(ubi_phys_blk(0), 0, dbg) != 0)
 				bw_memset(dbg, 0, sizeof(dbg));
