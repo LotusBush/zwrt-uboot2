@@ -117,8 +117,11 @@ int loader_main(int argc, char *const argv[])
 		        (unsigned long long)((el >> 2) & 3U));
 	}
 	{ extern void loader_fault_init(void); loader_fault_init(); }
+	bprintf("[SG350H] fault vectors ready\n");
 	{ extern void loader_mmu_enable(void); loader_mmu_enable(); }
+	bprintf("[SG350H] mmu enabled\n");
 	timer_init();
+	bprintf("[SG350H] timer init done\n");
 	{ uint64_t t; extern uint64_t get_time_ms(void); t = get_time_ms();
 	  bprintf("[SG350H] t=%llu ms: timer ready\n", (unsigned long long)t); }
 	if (nand_init(id) != 0) { bprintf("[SG350H] NAND init FAILED\n"); return -1; }

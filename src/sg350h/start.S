@@ -235,7 +235,7 @@ loader_mmu_enable:
 	cmp	x0, #2
 	b.eq	2f
 	/* EL1 */
-	ldr	x3, =0x200803119
+	ldr	x3, =0x200803519
 	msr	mair_el1, x2
 	msr	tcr_el1, x3
 	msr	ttbr0_el1, x1
@@ -246,9 +246,12 @@ loader_mmu_enable:
 	orr	x4, x4, x5
 	msr	sctlr_el1, x4
 	isb
+	tlbi	vmalle1
+	dsb	sy
+	isb
 	ret
 2:	/* EL2 */
-	ldr	x3, =0x200803119
+	ldr	x3, =0x200803519
 	msr	mair_el2, x2
 	msr	tcr_el2, x3
 	msr	ttbr0_el2, x1
