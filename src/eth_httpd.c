@@ -391,6 +391,7 @@ static void phy_poll_once(void)
 					bprintf("[BootWeb] LAN%d link up (%s %s)\n", i + 1,
 						spd == 2 ? "1000M" : (spd == 1 ? "100M" : "10M"),
 						dpx ? "full" : "half");
+					send_gratuitous_arp(i);
 				}
 			} else {
 				sw_w(SW_SMAC_PORT((uint32_t)i),
@@ -806,6 +807,7 @@ static void handle_icmp(int port, const uint8_t *eth_src, uint32_t src_ip,
 	uint16_t csum;
 	if (icmp_len < 8 || icmp_len > sizeof(buf) || icmp[0] != 8 || icmp[1] != 0)
 		return;
+	bprintf("[ICMP] rx echo from 0x%08x port=%d\n", src_ip, port);
 	bw_memcpy(buf, icmp, icmp_len);
 	buf[0] = 0; /* Echo Reply */
 	buf[2] = 0;
@@ -814,6 +816,7 @@ static void handle_icmp(int port, const uint8_t *eth_src, uint32_t src_ip,
 	buf[2] = (uint8_t)(csum >> 8);
 	buf[3] = (uint8_t)csum;
 	send_ipv4_pkt(port, eth_src, dst_ip, src_ip, 1, buf, icmp_len);
+	bprintf("[ICMP] tx reply\n");
 }
 
 static void handle_dhcp(int port, const uint8_t *udp, uint32_t udp_len)
