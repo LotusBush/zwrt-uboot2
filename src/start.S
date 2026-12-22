@@ -188,7 +188,8 @@ g7615_el2_cont:
 	msr	sctlr_el1, x6
 	mov	x6, sp
 	msr	sp_el1, x6
-	mrs	x6, vbar_el2
+	adrp	x6, el1_diag_vectors
+	add	x6, x6, :lo12:el1_diag_vectors
 	msr	vbar_el1, x6
 	mov	x6, #(1 << 31)		/* HCR_HOST_NVHE_FLAGS on A53: RW only, HCD=0 */
 	msr	hcr_el2, x6
@@ -222,3 +223,44 @@ el1_tramp:
 	mov	w12, #'K'
 	str	w12, [x11, #0x04]
 	br	x9
+
+/* ---- EL1 diagnostic exception vectors (silent-hang triage) -------------
+ * If the kernel faults at EL1 we must not use the EL3 vectors (they read
+ * esr_el3, which traps again when executed at EL1 -> invisible infinite
+ * loop).  Print esr/elr/far and stop.
+ */
+	.section .text, "ax"
+	.global el1_diag_vectors
+	.align 11
+el1_diag_vectors:
+	.irp n,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
+	.align 7
+	mov	x16, #\n
+	b	el1_fault_common
+	.endr
+
+	.align 7
+el1_fault_common:
+	adrp	x17, el1_fault_stack_top
+	add	x17, x17, :lo12:el1_fault_stack_top
+	mov	sp, x17
+	adrp	x0, .Lel1_fault_fmt
+	add	x0, x0, :lo12:.Lel1_fault_fmt
+	mov	x1, x16
+	mrs	x2, esr_el1
+	mrs	x3, elr_el1
+	mrs	x4, far_el1
+	mrs	x5, spsr_el1
+	bl	bprintf
+2:	wfi
+	b	2b
+
+	.section .rodata, "a"
+.Lel1_fault_fmt:
+	.asciz "[EL1!] vec=%lu esr=0x%lx elr=0x%lx far=0x%lx spsr=0x%lx\n"
+
+	.section .bss
+	.align 4
+el1_fault_stack:
+	.space 2048
+el1_fault_stack_top:

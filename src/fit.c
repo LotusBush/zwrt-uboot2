@@ -130,6 +130,7 @@ static uintptr_t fdt_addr(const uint8_t *v, uint32_t ln, uintptr_t def)
 
 static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 {
+	extern void boot_kernel_el1(uintptr_t fdt, uintptr_t entry);
 	extern void el3_exception_vectors(void);
 	uint64_t el, scr, vbar;
 	__asm__ volatile("mrs %0, CurrentEL" : "=r"(el));
@@ -142,30 +143,11 @@ static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 	dcache_clean_range((void *)load, KERNEL_MAX_SIZE);
 	dcache_clean_range((void *)fdt, 0x20000);
 	if (((el >> 2) & 3U) == 3U) {
-		/* EL2 boot with our vectors in BOTH vbar_el3 and vbar_el2, so any
-		 * early EL2 exception is trapped by el3_unhandled and prints '!'. */
-		__asm__ volatile(
-			"mov x0, %0\n\t"
-			"mov x1, %1\n\t"
-			"msr vbar_el3, %2\n\t"
-			"msr vbar_el2, %2\n\t"
-			"msr cptr_el3, xzr\n\t"
-			"mov x6, #0x33ff\n\t"
-			"msr cptr_el2, x6\n\t"
-			"msr cntvoff_el2, xzr\n\t"
-			"ldr x6, =0x30c50830\n\t"
-			"msr sctlr_el2, x6\n\t"
-			"mov x6, sp\n\t"
-			"msr sp_el2, x6\n\t"
-			"mov x6, #0x531\n\t"
-			"msr scr_el3, x6\n\t"
-			"mov x6, #0x3c9\n\t"
-			"msr spsr_el3, x6\n\t"
-			"msr elr_el3, x1\n\t"
-			"dsb sy\n\tisb\n\t"
-			"eret\n\t"
-			: : "r"(fdt), "r"(entry), "r"(el3_exception_vectors)
-			: "x0", "x1", "x6", "memory");
+		/* Install our complete PSCI vectors at EL3 and drop to EL1
+		 * (same scheme as SG350H U-Boot: EL3 stays resident, kernel
+		 * runs at EL1 and SMCs to EL3). */
+		__asm__ volatile("msr vbar_el3, %0" : : "r"(el3_exception_vectors) : "memory");
+		boot_kernel_el1(fdt, entry);
 	} else {
 		__asm__ volatile("ic	iallu\n\tdsb\tsy\n\tisb\n\t"
 		                 "mov x0, %0\n\tbr %1\n\t"
