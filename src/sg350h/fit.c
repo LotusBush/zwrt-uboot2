@@ -131,26 +131,35 @@ static uintptr_t fdt_addr(const uint8_t *v, uint32_t ln, uintptr_t def)
 static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 {
 	extern void boot_kernel_el1(uintptr_t fdt, uintptr_t entry);
+	extern void boot_kernel_from_el2(uintptr_t fdt, uintptr_t entry);
 	extern void el3_exception_vectors(void);
-	uint64_t el, scr, vbar;
+	uint64_t el, scr = 0, vbar = 0;
+	uint32_t cur;
 	__asm__ volatile("mrs %0, CurrentEL" : "=r"(el));
-	__asm__ volatile("mrs %0, SCR_EL3" : "=r"(scr));
-	__asm__ volatile("mrs %0, VBAR_EL3" : "=r"(vbar));
-	bprintf("[BOOT] CurrentEL=EL%llu SCR_EL3=0x%llx VBAR_EL3=0x%llx\n",
-	        (unsigned long long)((el >> 2) & 3U),
-	        (unsigned long long)scr, (unsigned long long)vbar);
+	cur = (uint32_t)((el >> 2) & 3U);
+	if (cur == 3U) {
+		__asm__ volatile("mrs %0, SCR_EL3" : "=r"(scr));
+		__asm__ volatile("mrs %0, VBAR_EL3" : "=r"(vbar));
+	}
+	bprintf("[BOOT] CurrentEL=EL%u SCR_EL3=0x%llx VBAR_EL3=0x%llx\n",
+	        cur, (unsigned long long)scr, (unsigned long long)vbar);
 	dcache_clean_range((void *)FIT_BUF_ADDR, FIT_MAX_SIZE);
 	dcache_clean_range((void *)load, KERNEL_MAX_SIZE);
 	dcache_clean_range((void *)fdt, 0x20000);
-	if (((el >> 2) & 3U) == 3U) {
+	if (cur == 3U) {
 		/* Install our complete PSCI vectors at EL3 and drop to EL1
 		 * (same scheme as SG350H U-Boot: EL3 stays resident, kernel
 		 * runs at EL1 and SMCs to EL3). */
 		__asm__ volatile("msr vbar_el3, %0" : : "r"(el3_exception_vectors) : "memory");
 		boot_kernel_el1(fdt, entry);
+	} else if (cur == 2U) {
+		/* zxboot left its EL3 PSCI monitor resident; just drop
+		 * EL2 -> EL1 like U-Boot's armv8_switch_to_el1 and enter the
+		 * kernel at EL1 (SMCs go straight to zxboot's EL3). */
+		boot_kernel_from_el2(fdt, entry);
 	} else {
 		__asm__ volatile("ic	iallu\n\tdsb\tsy\n\tisb\n\t"
-		                 "mov x0, %0\n\tbr %1\n\t"
+		                 "mov x0, %0\n\tmov x1, xzr\n\tmov x2, xzr\n\tmov x3, xzr\n\tbr %1\n\t"
 		                 : : "r"(fdt), "r"(entry) : "memory");
 	}
 }

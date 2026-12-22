@@ -205,6 +205,48 @@ g7615_el2_cont:
 	isb
 	eret
 
+/* EL2 -> EL1 handover when the loader itself was entered at EL2 by vendor
+ * U-Boot (which owns the EL3 PSCI monitor).  No EL3 register touched.
+ * x0 = fdt pointer, x1 = kernel entry. */
+	.section .text.boot, "ax"
+	.global boot_kernel_from_el2
+boot_kernel_from_el2:
+	mov	x9, x1
+	mov	x10, x0
+	mrs	x6, cnthctl_el2
+	orr	x6, x6, #3
+	msr	cnthctl_el2, x6
+	msr	cntvoff_el2, xzr
+	mrs	x6, midr_el1
+	msr	vpidr_el2, x6
+	mrs	x6, mpidr_el1
+	msr	vmpidr_el2, x6
+	mov	x6, #0x33ff
+	msr	cptr_el2, x6
+	msr	hstr_el2, xzr
+	mov	x6, #(3 << 20)
+	msr	cpacr_el1, x6
+	ldr	x6, =0x30d00800
+	msr	sctlr_el1, x6
+	mov	x6, sp
+	msr	sp_el1, x6
+	adrp	x6, el1_diag_vectors
+	add	x6, x6, :lo12:el1_diag_vectors
+	msr	vbar_el1, x6
+	mov	x6, #(1 << 31)
+	msr	hcr_el2, x6
+	adr	x6, el1_tramp
+	msr	elr_el2, x6
+	mov	x6, #0x3c5
+	msr	spsr_el2, x6
+	mov	x0, x10
+	mov	x1, xzr
+	mov	x2, xzr
+	mov	x3, xzr
+	dsb	sy
+	isb
+	eret
+
 /* EL1 trampoline: mark 'K' then jump to the kernel entry in x9. */
 	.section .text, "ax"
 	.global el1_tramp
