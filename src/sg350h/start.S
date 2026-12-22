@@ -205,9 +205,77 @@ g7615_el2_cont:
 	isb
 	eret
 
-/* EL2 -> EL1 handover when the loader itself was entered at EL2 by vendor
- * U-Boot (which owns the EL3 PSCI monitor).  No EL3 register touched.
- * x0 = fdt pointer, x1 = kernel entry. */
+
+/* Enable a minimal identity-mapped MMU + D-cache so the loader's large
+ * memsets (SE hash 16 MiB, SE-DDR 32 MiB) and zlib kernel inflate run at
+ * cached speed instead of ~2 MB/s device-memory speed.  Works at whatever
+ * EL the previous stage entered us in (zxboot usually leaves us at EL2). */
+	.section .text, "ax"
+	.global loader_mmu_enable
+loader_mmu_enable:
+	mrs	x0, CurrentEL
+	lsr	x0, x0, #2
+	adrp	x1, loader_l1_ttb
+	add	x1, x1, :lo12:loader_l1_ttb
+	mov	x2, #0
+	mov	x3, #512
+1:	str	x2, [x1], #8
+	subs	x3, x3, #1
+	b.ne	1b
+	sub	x1, x1, #4096
+	/* L1 index 0 (0x00000000-0x3fffffff): device nGnRnE, attr0 */
+	mov	x2, #0x401
+	str	x2, [x1]
+	/* L1 index 2 (0x80000000-0xbfffffff): normal WB, attr1 */
+	ldr	x2, =0x80000405
+	str	x2, [x1, #16]
+	mov	x2, #0x00ff			/* MAIR: attr0=0x00, attr1=0xff */
+	cmp	x0, #3
+	b.eq	3f
+	cmp	x0, #2
+	b.eq	2f
+	/* EL1 */
+	ldr	x3, =0x200803119
+	msr	mair_el1, x2
+	msr	tcr_el1, x3
+	msr	ttbr0_el1, x1
+	dsb	sy
+	isb
+	mrs	x4, sctlr_el1
+	orr	x4, x4, #0x1005
+	msr	sctlr_el1, x4
+	isb
+	ret
+2:	/* EL2 */
+	ldr	x3, =0x200803119
+	msr	mair_el2, x2
+	msr	tcr_el2, x3
+	msr	ttbr0_el2, x1
+	dsb	sy
+	isb
+	mrs	x4, sctlr_el2
+	orr	x4, x4, #0x1005
+	msr	sctlr_el2, x4
+	isb
+	ret
+3:	/* EL3: PS field at [20:16] instead of IPS at [34:32] */
+	ldr	x3, =0x23119
+	msr	mair_el3, x2
+	msr	tcr_el3, x3
+	msr	ttbr0_el3, x1
+	dsb	sy
+	isb
+	mrs	x4, sctlr_el3
+	orr	x4, x4, #0x1005
+	msr	sctlr_el3, x4
+	isb
+	ret
+
+	.section .bss
+	.align 12
+loader_l1_ttb:
+	.space 4096
+
 	.section .text.boot, "ax"
 	.global boot_kernel_from_el2
 boot_kernel_from_el2:

@@ -166,7 +166,7 @@ static void phy_poll_once(void)
 
 static void sg350h_dma_publish(void *cpu, size_t size)
 {
-	(void)cpu; (void)size;
+	dcache_clean_range(cpu, size);
 	__asm__ volatile("dsb sy" ::: "memory");
 }
 

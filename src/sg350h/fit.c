@@ -146,6 +146,7 @@ static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 	dcache_clean_range((void *)FIT_BUF_ADDR, FIT_MAX_SIZE);
 	dcache_clean_range((void *)load, KERNEL_MAX_SIZE);
 	dcache_clean_range((void *)fdt, 0x20000);
+	dcache_clean_range((void *)0x93000000UL, 0x00200000UL);
 	if (cur == 3U) {
 		/* Install our complete PSCI vectors at EL3 and drop to EL1
 		 * (same scheme as SG350H U-Boot: EL3 stays resident, kernel
@@ -158,9 +159,17 @@ static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 		 * kernel at EL1 (SMCs go straight to zxboot's EL3). */
 		boot_kernel_from_el2(fdt, entry);
 	} else {
-		__asm__ volatile("ic	iallu\n\tdsb\tsy\n\tisb\n\t"
+		/* EL1: turn our loader MMU/cache back off before entering
+		 * the kernel (kernel expects MMU off at entry). */
+		__asm__ volatile("ldr x6, =0x30d00800\n\t"
+		                 "msr sctlr_el1, x6\n\t"
+		                 "tlbi vmalle1\n\t"
+		                 "dsb sy\n\t"
+		                 "ic iallu\n\t"
+		                 "dsb sy\n\t"
+		                 "isb\n\t"
 		                 "mov x0, %0\n\tmov x1, xzr\n\tmov x2, xzr\n\tmov x3, xzr\n\tbr %1\n\t"
-		                 : : "r"(fdt), "r"(entry) : "memory");
+		                 : : "r"(fdt), "r"(entry) : "x6", "memory");
 	}
 }
 
