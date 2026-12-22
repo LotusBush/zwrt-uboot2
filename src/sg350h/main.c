@@ -109,6 +109,12 @@ int loader_main(int argc, char *const argv[])
 	if (g_once != 0x474c4f41U) return 0;
 	g_once = 0;
 
+	{
+		uint64_t el;
+		__asm__ volatile("mrs %0, CurrentEL" : "=r"(el));
+		bprintf("\n[SG350H] entry at EL%llu\n",
+		        (unsigned long long)((el >> 2) & 3U));
+	}
 	{ extern void loader_fault_init(void); loader_fault_init(); }
 	timer_init();
 	if (nand_init(id) != 0) { bprintf("[SG350H] NAND init FAILED\n"); return -1; }

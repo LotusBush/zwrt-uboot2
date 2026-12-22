@@ -291,13 +291,32 @@ loader_fault_common:
 	stp	x2, x3, [sp, #-16]!
 	stp	x0, x1, [sp, #-16]!
 	stp	x29, x30, [sp, #-16]!
-	adrp	x0, .Lloader_fault_fmt
-	add	x0, x0, :lo12:.Lloader_fault_fmt
-	mov	x1, x16
+	mrs	x17, CurrentEL
+	lsr	x17, x17, #2
+	cmp	x17, #3
+	b.eq	.Llf_el3
+	cmp	x17, #2
+	b.eq	.Llf_el2
+	mrs	x2, esr_el1
+	mrs	x3, elr_el1
+	mrs	x4, far_el1
+	mrs	x5, spsr_el1
+	b	.Llf_got
+.Llf_el2:
+	mrs	x2, esr_el2
+	mrs	x3, elr_el2
+	mrs	x4, far_el2
+	mrs	x5, spsr_el2
+	b	.Llf_got
+.Llf_el3:
 	mrs	x2, esr_el3
 	mrs	x3, elr_el3
 	mrs	x4, far_el3
 	mrs	x5, spsr_el3
+.Llf_got:
+	adrp	x0, .Lloader_fault_fmt
+	add	x0, x0, :lo12:.Lloader_fault_fmt
+	mov	x1, x16
 	mov	x6, x18
 	ldr	x7, [sp, #64]		/* saved x6 reg value = orig x6 */
 	bl	bprintf
@@ -331,6 +350,20 @@ loader_fault_stack_top:
 loader_fault_init:
 	adrp	x0, loader_fault_vectors
 	add	x0, x0, :lo12:loader_fault_vectors
+	mrs	x1, CurrentEL
+	lsr	x1, x1, #2
+	cmp	x1, #3
+	b.eq	.Llfi_el3
+	cmp	x1, #2
+	b.eq	.Llfi_el2
+	msr	vbar_el1, x0
+	isb
+	ret
+.Llfi_el2:
+	msr	vbar_el2, x0
+	isb
+	ret
+.Llfi_el3:
 	msr	vbar_el3, x0
 	isb
 	ret
