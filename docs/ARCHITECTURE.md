@@ -1,19 +1,34 @@
-# g7615-loader 通用框架架构
+# 独立引导框架架构（多机型）
 
-裸机 standalone loader（无 U-Boot DM/env/cmd/shell），约 96KB。被原厂 U-Boot
+裸机 standalone loader（无 U-Boot DM/env/cmd/shell），约 108KB。被原厂 U-Boot
 `bootm` 加载，自己完成 FIT 解析→gzip 解压→跳转引导 ZWRT。
+
+## 多机型目录（2026-12-22 重构）
+
+```
+src/<model>/          一机型一套自包含实现（Makefile、start.S、驱动、fit、解压、菜单、Web、UBI）
+scripts/lib/models.sh 机型注册表（唯一全局注册点）
+scripts/build.sh      统一入口：scripts/build.sh <model> [--publish]
+scripts/build-all.sh  全机型回归
+docs/<MODEL>.md       机型事实
+```
+
+当前 `src/g7615/`（G7615 CT / ZX279132）已实现；`src/sg350h/` 待用新框架重做。
+机型隔离规则见 [MODELS.md](MODELS.md)，构建体系见 [BUILD-SYSTEM.md](BUILD-SYSTEM.md)。
+**机型之间不共享板级/驱动代码**，下层表格的文件均指 `src/<model>/` 下的文件。
 
 ## 分层
 
 | 层 | 文件 | 通用性 | 说明 |
 |---|---|---|---|
-| 骨架 | start.S / boot.ld / Makefile / mkimage_standalone.py | 通用 | 裸机入口、栈、cache 操作、打包 |
-| 芯片驱动 | hw.c/hw.h | 按 SoC 移植 | 串口/timer/NAND/GPIO/printf/crc/sha |
-| 引导 | fit.c/fit.h | 通用 | FDT 解析 + gzip inflate + 跳转 |
-| 解压 | gunzip.c + zlib/ | 通用 | U-Boot zlib 移植，静态内存池 |
-| flash 写入 | flash.c/flash.h | 通用 | 整块写模板 + 填 ff（写入逻辑可复用） |
-| 菜单/主流程 | main.c | 通用 | |
-| **board 配置** | board.c/board.h | **每设备一份** | 分区/FIT 地址/env 是否存在/模板 |
+| 骨架 | start.S / boot.ld / Makefile / mkimage_standalone.py | 每机型自带（同构） | 裸机入口、栈、cache 操作、打包 |
+| 芯片驱动 | hw.c/hw.h | 每机型私有 | 串口/timer/NAND/GPIO/printf/crc/sha |
+| 引导 | fit.c/fit.h | 每机型自带（同构） | FDT 解析 + gzip inflate + 跳转 |
+| 解压 | gunzip.c + zlib/ | 每机型自带（同构） | U-Boot zlib 移植，静态内存池 |
+| flash 写入 | flash.c/flash.h | 每机型自带（同构） | 整块写模板 + 填 ff（写入逻辑可复用） |
+| 菜单/主流程 | main.c | 每机型自带 | 文案/按键按机型 |
+| **board 配置** | board.c/board.h | **每机型一份** | 分区/FIT 地址/env 是否存在/模板 |
+| **板级驱动** | eth_httpd.c / eth_*.h / psci_*.c/.S / page.html / page_data.h | **每机型一份** | 网卡/HTTP/PSCI/Web 页面 |
 
 ## env 块不是通用层（重要）
 
@@ -26,17 +41,18 @@
 - 可复用的是 `flash_write_blob()` 这个**写入逻辑**（整块写模板+填ff+CRC内嵌），
   不是 env 块本身的概念。
 
-## 加新设备
+## 加新机型
 
-复制 board.c 里的 `board_generic` 模板，填 `fit_phys`/`fit_max_size`；
-若该设备有 env 块再填 `has_env_block`/`env_phys`/`env_size`/模板。
-硬件寄存器不同则替换 hw.c/hw.h 的底层驱动。框架核心不动。
+不是只改 board.c，而是把整套 `src/<model>/` 复制出来做机型私有实现（见
+[MODELS.md](MODELS.md) 的 SOP）：填 board/分区/驱动/网卡/菜单文案/Makefile
+`-DSOC_*`，再在 `scripts/lib/models.sh` 注册一段。
 
 ## 编译
 
 ```
-cd src && make                         # 默认 G7615 OEM（含 env）
-cd src && make CFLAGS="... -DBOARD_GENERIC"   # 第三方设备（无 env）
+scripts/build.sh g7615 [--publish]     # 统一入口
+scripts/build-all.sh                   # 全机型回归
+cd src/g7615 && make                   # 机型树内直接编译
 ```
 
 ## 刷写门控与退路红线

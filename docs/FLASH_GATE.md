@@ -62,8 +62,8 @@ G7615（ZX279132，ZTE 原厂加密引导）的 loader 是靠**覆写原厂 U-Bo
 
 相关代码：
 
-- `src/ubi_flash.c`：`su_parse_parts()`、`su_gate_range()`、`su_scan_dtb()`
-- `src/webapi.c`：`load_current_dtb()`、`gate_current()`、`find_current_ubi()`
+- `src/g7615/ubi_flash.c`：`su_parse_parts()`、`su_gate_range()`、`su_scan_dtb()`
+- `src/g7615/webapi.c`：`load_current_dtb()`、`gate_current()`、`find_current_ubi()`
 
 ### 3.2 各写入路径的门控来源
 
@@ -108,14 +108,14 @@ cd src && make                          # G7615 OEM（含 env 块控制）
 cd src && make CFLAGS="... -DBOARD_GENERIC"   # 第三方设备（无 env 块）
 ```
 
-镜像 `src/loader.uImage` 为裸机 standalone（uImage 封装），由原厂 U-Boot 通过
+镜像 `src/g7615/loader.uImage` 为裸机 standalone（uImage 封装），由原厂 U-Boot 通过
 `tftp 0x88000000 ...` + `bootm 0x88000000` 加载运行。
 
 ## 6. 依赖与来源
 
 - HTTP/Web 框架与静态页面来自 `https://github.com/lyq1996/rtl9617c-uboot`
-  （原 page.html 内嵌于 `src/page_data.h`，功能由 `/api/*` 实现，协议 3）。
-- FIT/DTB 解析与 gzip 解压来自 U-Boot zlib 移植（`src/zlib/`）。
+  （原 page.html 内嵌于 `src/g7615/page_data.h`，功能由 `/api/*` 实现，协议 3）。
+- FIT/DTB 解析与 gzip 解压来自 U-Boot zlib 移植（`src/g7615/zlib/`）。
 
 ## 7. Web 恢复模式启动时序（实机验证 2026-12-22）
 
@@ -133,6 +133,6 @@ cd src && make CFLAGS="... -DBOARD_GENERIC"   # 第三方设备（无 env 块）
 （192.168.0.1 -> 本 MAC）预热静态 IP 主机的 ARP 缓存。
 修复后连续测试两次均快速互通。
 
-注意：`SOC_ZX279132` 的网卡底层实现在 `src/eth_zx279132_hw.h`，
-`src/eth_httpd.c` 中 `#else` 分支的 `phy_poll_once`/`zx_eth_hw_init`/`eth_tx_send`
+注意：`SOC_ZX279132` 的网卡底层实现在 `src/g7615/eth_zx279132_hw.h`，
+`src/g7615/eth_httpd.c` 中 `#else` 分支的 `phy_poll_once`/`zx_eth_hw_init`/`eth_tx_send`
 不参与编译；Makefile 已加 `HEADERS := $(wildcard *.h)` 依赖，改头文件会自动重编。
