@@ -487,6 +487,8 @@ void soc_reset(void)
 #define D_CFG_LAST_DATA_BLOCK_SIZE 0x6c0
 #define D_CFG_NUM_DATA_BLOCKS	0x6d0
 
+#define D_DMA_ENABLE		0x700
+#define D_INTR__DMA_CMD_COMP	(1U << 2)
 #define D_INTR__PROGRAM_FAIL	(1U << 4)
 #define D_INTR__ERASE_FAIL	(1U << 5)
 #define D_INTR__PROGRAM_COMP	(1U << 7)
@@ -619,6 +621,11 @@ int nand_init(uint8_t id_out[4])
 	g_dn_geom_saved[8] = dn_reg_r(D_CFG_NUM_DATA_BLOCKS);
 	g_dn_geom_saved[9] = 0;
 
+	/* Match vendor driver: enable interrupt sources + global enable (we poll). */
+	dn_reg_w(D_INTR_STATUS(0), 0xffffffffU);
+	dn_reg_w(0x420, 0xffffffffU);
+	dn_reg_w(D_GLOBAL_INT_ENABLE, 1U);
+
 	for (i = 0; i < 4; i++)
 		id_out[i] = 0;
 	bprintf("[NAND] Denali page=%u oob=%u ppb=%u row3=%u ecc=%u/%u step=%u bytes=%u features=%08x\n",
@@ -746,7 +753,8 @@ int nand_erase_block(uint32_t block)
 int nand_write_page(uint32_t block, uint32_t page, const uint8_t *buf)
 {
 	uint32_t page_idx = block * g_dn_pages_per_blk + page;
-	uint32_t addr, i, st;
+	static uint8_t dma_buf[NAND_PAGE_SIZE] __attribute__((aligned(64)));
+	uint32_t addr, st, mode = DENALI_MAP10;
 
 	if (block >= NAND_TOTAL_BLOCKS || page >= g_dn_pages_per_blk)
 		return -1;
@@ -754,21 +762,30 @@ int nand_write_page(uint32_t block, uint32_t page, const uint8_t *buf)
 		bprintf("[NAND] REFUSE write on protected blk=%u pg=%u!\n", block, page);
 		return -1;
 	}
+	bw_memcpy(dma_buf, buf, NAND_PAGE_SIZE);
+	dcache_clean_range(dma_buf, NAND_PAGE_SIZE);
+	addr = (uint32_t)(uintptr_t)dma_buf;
 	dn_restore_geometry();
 	dn_reg_w(D_ECC_ENABLE, 1);
 	dn_reg_w(D_TRANSFER_SPARE_REG, 0);
+	dn_reg_w(D_DMA_ENABLE, 1);
+	(void)dn_reg_r(D_DMA_ENABLE);
 	dn_irq_clear();
-	addr = DENALI_MAP01 | page_idx;
-	{
-		const uint32_t *w = (const uint32_t *)buf;
-		for (i = 0; i < g_dn_page_size / 4U; i++)
-			dn_host_w(addr, w[i]);
-	}
-	st = dn_wait_irq(D_INTR__PROGRAM_COMP | D_INTR__PROGRAM_FAIL, 3000000U);
-	if (!(st & D_INTR__PROGRAM_COMP))
-		return -1;
+	/* Denali 32-bit DMA page program (same sequence as U-Boot's
+	 * denali_setup_dma32 + denali_data_xfer; MAP01 PIO times out here). */
+	dn_host_w(mode | page_idx, 0x2000U | (1U << 8) | 1U);
+	dn_host_w(mode | ((addr >> 16) << 8), 0x2200U);
+	dn_host_w(mode | ((addr & 0xffffU) << 8), 0x2300U);
+	dn_host_w(mode | 0x14000U, 0x2400U);
+	st = dn_wait_irq(D_INTR__DMA_CMD_COMP | D_INTR__INT_ACT |
+	                 D_INTR__PROGRAM_FAIL, 3000000U);
+	dn_reg_w(D_DMA_ENABLE, 0);
 	dn_reg_w(D_ECC_ENABLE, 0);
 	dn_reg_w(D_TRANSFER_SPARE_REG, 0);
+	if (!(st & (D_INTR__DMA_CMD_COMP | D_INTR__INT_ACT)))
+		return -1;
+	if (st & D_INTR__PROGRAM_FAIL)
+		return -1;
 	return 0;
 }
 

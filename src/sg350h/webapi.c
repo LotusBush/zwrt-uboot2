@@ -367,6 +367,28 @@ static int flash_loader(const uint8_t *img, uint32_t len)
 				return -4;
 		}
 	}
+	/* Read back and verify what actually landed in NAND. */
+	{
+		static uint8_t rb[NAND_PAGE_SIZE];
+		for (b = 0; b < nblk; b++) {
+			for (p = 0; p < NAND_PAGES_PER_BLK; p++) {
+				off = (b * NAND_PAGES_PER_BLK + p) * NAND_PAGE_SIZE;
+				bw_memset(pg, 0xff, NAND_PAGE_SIZE);
+				if (off < len) {
+					uint32_t n = NAND_PAGE_SIZE;
+					if (n > len - off) n = len - off;
+					bw_memcpy(pg, img + off, n);
+				}
+				if (nand_read_page(blk + b, p, rb) != 0)
+					return -5;
+				if (bw_memcmp(rb, pg, NAND_PAGE_SIZE) != 0) {
+					bprintf("[LOADER] readback mismatch blk=%u pg=%u\n",
+					        blk + b, p);
+					return -5;
+				}
+			}
+		}
+	}
 	return 0;
 }
 
