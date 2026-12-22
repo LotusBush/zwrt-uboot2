@@ -5,7 +5,7 @@ OBJCOPY := $(CROSS)objcopy
 
 CFLAGS := -Os -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie \
 	-mstrict-align -mgeneral-regs-only -ffixed-x18 -Wall -Wextra \
-	-Istub -Izlib -D__LITTLE_ENDIAN=1234
+	-Istub -Izlib -D__LITTLE_ENDIAN=1234 -DSOC_ZX279132
 ZCFLAGS := $(CFLAGS) -include zlib/zlib_pre.h
 LDFLAGS := -nostdlib -static -T boot.ld
 
