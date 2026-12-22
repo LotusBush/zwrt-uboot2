@@ -375,8 +375,7 @@ static void phy_poll_once(void)
 					smac_config_speed(i, spd, dpx);
 					g_phy_state[i] = key;
 					if (i >= 1)
-						bprintf("[BootWeb] t=%llu ms: LAN%d link up (%s %s)\n",
-							(unsigned long long)(get_time_ms() - g_web_t0),
+						bprintf("[BootWeb] LAN%d link up (%s %s)\n",
 							i + 1,
 							spd == 2 ? "1000M" : (spd == 1 ? "100M" : "10M"),
 							dpx ? "full" : "half");

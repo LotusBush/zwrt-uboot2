@@ -3,7 +3,6 @@
 #include "webapi.h"
 
 static uint8_t g_mac[6];
-static uint64_t g_web_t0 = 0;
 
 #define IP_ADDR_1_1	0xc0a80001U /* 192.168.0.1 */
 #define IP_DHCP_CLIENT	0xc0a80064U /* 192.168.0.100 */
@@ -770,8 +769,6 @@ static void send_ipv4_pkt(int port, const uint8_t dst_mac[6], uint32_t src_ip,
 }
 
 /* ---------- ARP / ICMP / DHCP ---------- */
-static int g_first_arp = 0, g_first_icmp = 0;
-
 static void handle_arp(int port, const uint8_t *pkt, uint32_t len)
 {
 	const uint8_t *arp = pkt + 14;
@@ -784,11 +781,6 @@ static void handle_arp(int port, const uint8_t *pkt, uint32_t len)
 	    arp[4] != 6 || arp[5] != 4 || be16_r(arp + 6) != 1)
 		return;
 	tpa = be32_r(arp + 24);
-	if (!g_first_arp && is_our_ip(tpa)) {
-		g_first_arp = 1;
-		bprintf("[BootWeb] t=%llu ms: first ARP req\n",
-		        (unsigned long long)(get_time_ms() - g_web_t0));
-	}
 	if (!is_our_ip(tpa))
 		return;
 	spa = be32_r(arp + 14);
@@ -813,11 +805,6 @@ static void handle_icmp(int port, const uint8_t *eth_src, uint32_t src_ip,
 	uint16_t csum;
 	if (icmp_len < 8 || icmp_len > sizeof(buf) || icmp[0] != 8 || icmp[1] != 0)
 		return;
-	if (!g_first_icmp) {
-		g_first_icmp = 1;
-		bprintf("[BootWeb] t=%llu ms: first ICMP echo\n",
-		        (unsigned long long)(get_time_ms() - g_web_t0));
-	}
 	bw_memcpy(buf, icmp, icmp_len);
 	buf[0] = 0; /* Echo Reply */
 	buf[2] = 0;
@@ -1619,7 +1606,6 @@ void web_request_exit(void)
 void bootweb_server_run(const uint8_t mac[6], const char *sn)
 {
 	uint64_t last_phy_ms = 0, last_led_ms = 0, last_tcp_ms = 0;
-	uint64_t t0;
 	int led_on = 1;
 
 	(void)sn;
@@ -1627,22 +1613,14 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 	bw_memset(g_conns, 0, sizeof(g_conns));
 	g_reboot_requested = 0;
 	g_web_exit_requested = 0;
-	g_first_arp = 0;
-	g_first_icmp = 0;
 	g_bkp_cached_mtd = -1;
 	g_bkp_cached_lidx = 0xffffffffU;
 	bw_memset(g_bkp_map_ready, 0, sizeof(g_bkp_map_ready));
 
-	t0 = get_time_ms();
-	g_web_t0 = t0;
 	bprintf("[BootWeb] Starting HTTP Recovery Server (http://192.168.0.1/)...\n");
 
 	ubi_get_status(NULL, NULL, NULL, NULL, NULL);
-	bprintf("[BootWeb] t=%llu ms: UBI status done\n",
-	        (unsigned long long)(get_time_ms() - t0));
 	zx_eth_hw_init(g_mac);
-	bprintf("[BootWeb] t=%llu ms: eth init done\n",
-	        (unsigned long long)(get_time_ms() - t0));
 	led_set(GPIO_LED_FAULT, 1);
 	led_set(GPIO_LED_POWER, 1);
 

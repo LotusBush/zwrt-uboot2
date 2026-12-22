@@ -112,3 +112,23 @@ cd src && make CFLAGS="... -DBOARD_GENERIC"   # 第三方设备（无 env 块）
 - HTTP/Web 框架与静态页面来自 `https://github.com/lyq1996/rtl9617c-uboot`
   （原 page.html 内嵌于 `src/page_data.h`，功能由 `/api/*` 实现，协议 3）。
 - FIT/DTB 解析与 gzip 解压来自 U-Boot zlib 移植（`src/zlib/`）。
+
+## 7. Web 恢复模式启动时序（实机验证 2026-12-22）
+
+阶段时间戳实测（G7615 OEM，静态 IP 192.168.0.100，LAN3）：
+
+- loader 启动到 UBI 状态扫描完成：约 641 ms
+- LAN3 link up：约 687 ms；eth 初始化完成：690 ms
+
+曾出现偶发 50 秒网络不通：我们这边 690 ms 已就绪，但 Windows 直到 53.5 s
+才发出首个 ARP 请求。根因是 OEM U-Boot 留下的 GEPHY 未处于 power-down 时，
+本地 PHY 寄存器会提前报 link up，而远端网卡尚未完成自协商。
+修复：`zx_eth_hw_init()` 末尾无条件对 4 个 GEPHY 清 PDOWN + 置 BMCR_ANRESTART
+（写 0x1200），延时 300 ms 再轮询，强制双方重新完成一次干净的链路训练；
+并配合 100 ms PHY 轮询、每轮 TCP 发送泵、link up 时主动发免费 ARP
+（192.168.0.1 -> 本 MAC）预热静态 IP 主机的 ARP 缓存。
+修复后连续测试两次均快速互通。
+
+注意：`SOC_ZX279132` 的网卡底层实现在 `src/eth_zx279132_hw.h`，
+`src/eth_httpd.c` 中 `#else` 分支的 `phy_poll_once`/`zx_eth_hw_init`/`eth_tx_send`
+不参与编译；Makefile 已加 `HEADERS := $(wildcard *.h)` 依赖，改头文件会自动重编。
