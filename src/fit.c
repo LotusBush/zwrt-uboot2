@@ -160,7 +160,7 @@ static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 				"msr sctlr_el2, x6\n\t"
 				"mov x6, sp\n\t"
 				"msr sp_el2, x6\n\t"
-				"msr vbar_el2, x5\n\t"
+				"msr vbar_el2, x2\n\t"
 				"mov x6, #0x531\n\t"
 				"msr scr_el3, x6\n\t"
 				"mov x6, #0x3c9\n\t"
