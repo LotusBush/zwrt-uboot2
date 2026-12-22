@@ -163,26 +163,32 @@ static void probe_install(uintptr_t load)
 	for (i = 0; i < n; i++) {
 		uintptr_t site = load + probe_sites[i].site_off;
 		uintptr_t target = load + probe_sites[i].target_off;
-		uintptr_t code = stub + (uintptr_t)i * 40;
+		uintptr_t code = stub + (uintptr_t)i * 64;
 		volatile uint32_t *p = (volatile uint32_t *)code;
 		int64_t dbl = (int64_t)(code - site) >> 2;
-		int64_t db  = (int64_t)(target - (code + 36)) >> 2;
+		int64_t db  = (int64_t)(target - (code + 48)) >> 2;
 
 		*(volatile uint32_t *)site = 0x94000000u | ((uint32_t)dbl & 0x03FFFFFFu);
-		p[0] = 0xA9BF47F0u; /* stp x16,x17,[sp,#-16]! */
-		p[1] = 0xD29A0010u; /* movz x16,#0xd000 */
-		p[2] = 0xF2A21A10u; /* movk x16,#0x10d0,lsl#16 */
-		p[3] = 0xB9401611u; /* ldr w17,[x16,#0x14] */
-		p[4] = 0x721B023Fu; /* tst w17,#0x20 */
-		p[5] = 0x54FFFFC1u; /* b.ne p[3] */
-		p[6] = 0x52800011u | ((uint32_t)probe_sites[i].tag << 5);
-		p[7] = 0xB9000611u; /* str w17,[x16,#4] */
+		/* Save x0-x3, x9/x10, x16/x17; x0=0x83000002, w1=tag; smc #0;
+		 * restore; tail-branch to the original bl target.  EL3 stub
+		 * prints the char, so it also works with the EL1 MMU on. */
+		p[0] = 0xA9BF07E0u; /* stp x0,x1,[sp,#-16]! */
+		p[1] = 0xA9BF0FE2u; /* stp x2,x3,[sp,#-16]! */
+		p[2] = 0xA9BF2BE9u; /* stp x9,x10,[sp,#-16]! */
+		p[3] = 0xA9BF47F0u; /* stp x16,x17,[sp,#-16]! */
+		p[4] = 0xD2800040u; /* movz x0,#2 */
+		p[5] = 0xF2B06000u; /* movk x0,#0x8300,lsl#16 */
+		p[6] = 0x52800001u | ((uint32_t)probe_sites[i].tag << 5);
+		p[7] = 0xD4000003u; /* smc #0 */
 		p[8] = 0xA8C147F0u; /* ldp x16,x17,[sp],#16 */
-		p[9] = 0x14000000u | ((uint32_t)db & 0x03FFFFFFu);
+		p[9] = 0xA8C12BE9u; /* ldp x9,x10,[sp],#16 */
+		p[10] = 0xA8C10FE2u; /* ldp x2,x3,[sp],#16 */
+		p[11] = 0xA8C107E0u; /* ldp x0,x1,[sp],#16 */
+		p[12] = 0x14000000u | ((uint32_t)db & 0x03FFFFFFu);
 	}
 	for (i = 0; i < n; i++)
 		dcache_clean_range((void *)(load + probe_sites[i].site_off), 4);
-	dcache_clean_range((void *)stub, n * 40);
+	dcache_clean_range((void *)stub, n * 64);
 }
 
 static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)

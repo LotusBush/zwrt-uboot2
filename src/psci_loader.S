@@ -102,6 +102,11 @@ el3_handle_sync:
 	b	el3_unhandled
 
 el3_handle_smc32:
+	/* Loader debug marker: w0=0x83000002, w1=char -> emit to UART0. */
+	mov	w9, #0x0002
+	movk	w9, #0x8300, lsl #16
+	cmp	w0, w9
+	b.eq	el3_dbg_char
 	ldr	w9, =0x8400001f
 	cmp	w0, w9
 	b.gt	el3_handle_svc
@@ -139,6 +144,19 @@ el3_handle_psci:
 
 el3_handle_svc:
 	mov	w0, #-1
+	eret
+
+	/* Debug marker from EL1: emit w1 (ASCII) on UART0 and return 0.
+	 * Runs at EL3 with EL3's own translation (loader mapping), so it
+	 * works both with EL1 MMU off and on.  Only x9/x10 are clobbered
+	 * (probe stub saves them). */
+el3_dbg_char:
+	ldr	x9, =0x10d0d000
+1:	ldr	w10, [x9, #0x14]
+	tst	w10, #0x20
+	b.ne	1b
+	str	w1, [x9, #0x04]
+	mov	w0, #0
 	eret
 
 	.section .rodata, "a"
