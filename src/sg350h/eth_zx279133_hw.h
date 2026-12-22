@@ -136,6 +136,12 @@ static void phy_poll_once(void)
 	}
 }
 
+static void sg350h_dma_publish(void *cpu, size_t size)
+{
+	(void)cpu; (void)size;
+	__asm__ volatile("dsb sy" ::: "memory");
+}
+
 static void zx_eth_hw_init(const uint8_t mac[6])
 {
 	const char *stage = NULL;
@@ -163,11 +169,11 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 	g_cfg.topcrm = (void *)TOPCRM_BASE;
 	g_cfg.cci = (void *)0x10e00078UL;
 	g_cfg.bmu.cpu = (void *)0x94000000UL; g_cfg.bmu.phys = 0x94000000UL;
-	g_cfg.bmu.size = 0x01400000UL; g_cfg.bmu.publish = NULL;
+	g_cfg.bmu.size = 0x01400000UL; g_cfg.bmu.publish = sg350h_dma_publish;
 	g_cfg.hash.cpu = (void *)0x95400000UL; g_cfg.hash.phys = 0x95400000UL;
-	g_cfg.hash.size = 0x01000000UL; g_cfg.hash.publish = NULL;
+	g_cfg.hash.size = 0x01000000UL; g_cfg.hash.publish = sg350h_dma_publish;
 	g_cfg.seddr.cpu = (void *)0x91000000UL; g_cfg.seddr.phys = 0x91000000UL;
-	g_cfg.seddr.size = 0x02000000UL; g_cfg.seddr.publish = NULL;
+	g_cfg.seddr.size = 0x02000000UL; g_cfg.seddr.publish = sg350h_dma_publish;
 	g_cfg.mcode = sg350h_ppu_start;
 	g_cfg.mcode_size = (size_t)(sg350h_ppu_end - sg350h_ppu_start);
 
