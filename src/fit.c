@@ -128,36 +128,8 @@ static uintptr_t fdt_addr(const uint8_t *v, uint32_t ln, uintptr_t def)
 	return def;
 }
 
-/* Scan DRAM for the vendor (OEM u-boot) PSCI vector table, verbatim from
- * SG350H boot_menu.c zx_scan_el3_vectors(): b at 0/0x20/0x40/0x3c0 and
- * 12 nops in between. The OEM PSCI handler serves the kernel's SMC calls. */
-static uintptr_t scan_vendor_psci_vectors(void)
-{
-	uintptr_t addr, pick = 0;
-	/* Keep addr + 0xf00 (p[0x3c0]) inside the 512 MiB DRAM window. */
-	for (addr = 0x9c000000UL; addr < 0x9ffff000UL; addr += 0x800) {
-		volatile uint32_t *p = (volatile uint32_t *)addr;
-		int k, nop = 0, psci = 1;
-		if ((p[0x00] & 0xfc000000) != 0x14000000 ||
-		    (p[0x20] & 0xfc000000) != 0x14000000 ||
-		    (p[0x40] & 0xfc000000) != 0x14000000 ||
-		    (p[0x3c0] & 0xfc000000) != 0x14000000)
-			psci = 0;
-		for (k = 3; k < 15; k++)
-			if (p[k * 0x20] == 0xd503201f)
-				nop++;
-		if (psci && nop == 12) {
-			bprintf("[BOOT] vendor psci-vectors @0x%lx\n", (unsigned long)addr);
-			if (!pick)
-				pick = addr;
-		}
-	}
-	return pick;
-}
-
 static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 {
-	extern void el3_exception_vectors(void);
 	uint64_t el, scr, vbar;
 	__asm__ volatile("mrs %0, CurrentEL" : "=r"(el));
 	__asm__ volatile("mrs %0, SCR_EL3" : "=r"(scr));
@@ -168,52 +140,38 @@ static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 	dcache_clean_range((void *)FIT_BUF_ADDR, FIT_MAX_SIZE);
 	dcache_clean_range((void *)load, KERNEL_MAX_SIZE);
 	dcache_clean_range((void *)fdt, 0x20000);
-	{
-		uintptr_t psci_vec = scan_vendor_psci_vectors();
-		bprintf("[BOOT] scan done, vendor psci_vec=0x%lx\n", (unsigned long)psci_vec);
-		if (psci_vec)
-			bprintf("[BOOT] switch vbar_el3 -> 0x%lx\n", (unsigned long)psci_vec);
-		if (((el >> 2) & 3U) == 3U) {
-			/* Boot the kernel at EL2 (proven to reach psci probing) and
-			 * let the OEM u-boot PSCI vectors serve its SMC calls,
-			 * exactly like SG350H (scan vendor psci-vectors, set
-			 * VBAR_EL3). VBAR_EL2 keeps the OEM vectors too. */
-			__asm__ volatile(
-				"mov x0, %0\n\t"
-				"mrs x5, vbar_el3\n\t"
-				"cbz %2, 1f\n\t"
-				"msr vbar_el3, %2\n\t"
-				"b 2f\n\t"
-				"1: msr vbar_el3, x5\n\t"
-				"2:\n\t"
-				"msr cptr_el3, xzr\n\t"
-				"mov x6, #0x33ff\n\t"
-				"msr cptr_el2, x6\n\t"
-				"msr cntvoff_el2, xzr\n\t"
-				"ldr x6, =0x30c50830\n\t"
-				"msr sctlr_el2, x6\n\t"
-				"mov x6, sp\n\t"
-				"msr sp_el2, x6\n\t"
-				"msr vbar_el2, x5\n\t"
-				"mov x6, #0x531\n\t"
-				"msr scr_el3, x6\n\t"
-				"mov x6, #0x3c9\n\t"
-				"msr spsr_el3, x6\n\t"
-				"msr elr_el3, %1\n\t"
-				"mov x1, xzr\n\t"
-				"mov x2, xzr\n\t"
-				"mov x3, xzr\n\t"
-				"dsb sy\n\tisb\n\t"
-				"eret\n\t"
-				: : "r"(fdt), "r"(entry), "r"(psci_vec)
-				: "x0", "x1", "x2", "x3", "x5", "x6", "memory");
-		} else {
-			__asm__ volatile("ic	iallu\n\tdsb\tsy\n\tisb\n\t"
-			                 "mov x0, %0\n\tbr %1\n\t"
-			                 : : "r"(fdt), "r"(entry) : "memory");
-		}
+	register uintptr_t x0 asm("x0") = fdt;
+	register uintptr_t x1 asm("x1") = entry;
+	if (((el >> 2) & 3U) == 3U) {
+		/* EL3 -> EL2, verbatim from U-Boot armv8_switch_to_el2_m():
+		 * CPTR/SCTLR_EL2 RES1, timer offset zero, migrate SP/VBAR,
+		 * non-secure EL2h with DAIF masked, then eret. */
+		__asm__ volatile(
+			"msr cptr_el3, xzr\n\t"
+			"mov x6, #0x33ff\n\t"
+			"msr cptr_el2, x6\n\t"
+			"msr cntvoff_el2, xzr\n\t"
+			"ldr x6, =0x30c50830\n\t"
+			"msr sctlr_el2, x6\n\t"
+			"mov x6, sp\n\t"
+			"msr sp_el2, x6\n\t"
+			"mrs x6, vbar_el3\n\t"
+			"msr vbar_el2, x6\n\t"
+			"mov x6, #0x531\n\t"
+			"msr scr_el3, x6\n\t"
+			"mov x6, #0x3c9\n\t"
+			"msr spsr_el3, x6\n\t"
+			"msr elr_el3, x1\n\t"
+			"dsb sy\n\tisb\n\t"
+			"eret\n\t"
+			: : "r"(x0), "r"(x1) : "memory");
+	} else {
+		__asm__ volatile("ic	iallu\n\tdsb\tsy\n\tisb\n\t"
+		                 "mov x0, %0\n\tbr %1\n\t"
+		                 : : "r"(fdt), "r"(entry) : "memory");
 	}
 }
+
 static int fit_boot_from_mem(uint8_t *fit)
 {
 	struct fdt f;
