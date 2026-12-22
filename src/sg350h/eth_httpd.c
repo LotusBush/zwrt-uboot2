@@ -1718,11 +1718,14 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 	        mmio_r32(0x14f09004UL), mmio_r32(0x14f09010UL));
 	for (;;) {
 		uint64_t now = get_time_ms();
+		uint64_t ta, tb, tc, td;
 		int i;
 
+		ta = now;
 		eth_poll_rx();
 		tx_reclaim();
-		now = get_time_ms();
+		tb = get_time_ms();
+		now = tb;
 
 		/* Pump TCP responses every loop so ACKs drain immediately;
 		 * only the 30s idle timeout check is throttled to 50ms. */
@@ -1738,12 +1741,25 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 		}
 		if (now - last_tcp_ms >= 50ULL)
 			last_tcp_ms = now;
+		tc = get_time_ms();
 
 		/* Poll PHY every 100ms instead of 500ms: avoids DHCP Discover
 		 * arriving before the SMAC port is enabled (1-2s retry delay). */
-		if (now - last_phy_ms >= 100ULL) {
-			last_phy_ms = now;
+		if (tc - last_phy_ms >= 100ULL) {
+			last_phy_ms = tc;
 			phy_poll_once();
+		}
+		td = get_time_ms();
+		if ((tb - ta) > 100ULL || (tc - tb) > 100ULL || (td - tc) > 100ULL) {
+			static uint32_t slow_dbg;
+			if (slow_dbg < 30U) {
+				slow_dbg++;
+				bprintf("[SLOW] t=%llu rx=%llu conn=%llu phy=%llu\n",
+				        (unsigned long long)td,
+				        (unsigned long long)(tb - ta),
+				        (unsigned long long)(tc - tb),
+				        (unsigned long long)(td - tc));
+			}
 		}
 
 		if (g_reboot_requested && now >= g_reboot_at_ms)
