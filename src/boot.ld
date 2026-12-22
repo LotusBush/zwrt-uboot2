@@ -13,6 +13,10 @@ SECTIONS
 		KEEP(*(.text.boot))
 	} > RAM
 
+	.text.vectors : ALIGN(0x800) {
+		KEEP(*(.text.vectors))
+	} > RAM
+
 	.text : ALIGN(8) {
 		*(.text .text.*)
 	} > RAM

@@ -134,3 +134,59 @@ read_cntpct:
 	isb
 	mrs	x0, cntpct_el0
 	ret
+
+/* Minimal EL3 exception vectors with PSCI SMC handler. Kernel boots at EL2
+ * and issues SMC to EL3 for PSCI_VERSION / CPU_ON / SYSTEM_RESET etc. */
+	.section .text.vectors, "ax"
+	.align 11
+	.global el3_vectors
+el3_vectors:
+	.macro VEC l
+	.align 7
+	b	\l
+	.endm
+	VEC el3_bad
+	VEC el3_bad
+	VEC el3_bad
+	VEC el3_bad
+	VEC el3_bad
+	VEC el3_bad
+	VEC el3_bad
+	VEC el3_bad
+	VEC el3_smc			/* lower EL AArch64 sync (SMC) */
+	VEC el3_bad
+	VEC el3_bad
+	VEC el3_bad
+	VEC el3_bad
+	VEC el3_bad
+	VEC el3_bad
+	VEC el3_bad
+
+	.align 2
+el3_smc:
+	mov	x5, x0
+	ldr	x6, =0x84000000		/* PSCI_VERSION */
+	cmp	x5, x6
+	b.eq	1f
+	ldr	x6, =0xc4000003		/* CPU_ON */
+	cmp	x5, x6
+	b.eq	2f
+	ldr	x6, =0x84000004		/* AFFINITY_INFO */
+	cmp	x5, x6
+	b.eq	2f
+	ldr	x6, =0xc4000004
+	cmp	x5, x6
+	b.eq	2f
+	ldr	x6, =0x8400000f		/* PSCI_FEATURES */
+	cmp	x5, x6
+	b.eq	2f
+	b	2f			/* SYSTEM_RESET/OFF etc: NI */
+1:
+	mov	x0, #0x20000		/* PSCI v0.2 */
+	eret
+2:
+	ldr	x0, =0xffffffa1		/* ARM_PSCI_RET_NI (-95) */
+	eret
+el3_bad:
+	wfe
+	b	el3_bad

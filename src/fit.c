@@ -131,12 +131,14 @@ static uintptr_t fdt_addr(const uint8_t *v, uint32_t ln, uintptr_t def)
 static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 {
 	uint64_t el, scr, vbar;
+	extern void el3_vectors(void);
 	__asm__ volatile("mrs %0, CurrentEL" : "=r"(el));
 	__asm__ volatile("mrs %0, SCR_EL3" : "=r"(scr));
 	__asm__ volatile("mrs %0, VBAR_EL3" : "=r"(vbar));
 	bprintf("[BOOT] CurrentEL=EL%llu SCR_EL3=0x%llx VBAR_EL3=0x%llx\n",
 	        (unsigned long long)((el >> 2) & 3U),
 	        (unsigned long long)scr, (unsigned long long)vbar);
+	(void)el3_vectors;
 	dcache_clean_range((void *)FIT_BUF_ADDR, FIT_MAX_SIZE);
 	dcache_clean_range((void *)load, KERNEL_MAX_SIZE);
 	dcache_clean_range((void *)fdt, 0x20000);
@@ -155,7 +157,8 @@ static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 			"msr sctlr_el2, x6\n\t"
 			"mov x6, sp\n\t"
 			"msr sp_el2, x6\n\t"
-			"mrs x6, vbar_el3\n\t"
+			"ldr x6, =el3_vectors\n\t"
+			"msr vbar_el3, x6\n\t"
 			"msr vbar_el2, x6\n\t"
 			"mov x6, #0x531\n\t"
 			"msr scr_el3, x6\n\t"
