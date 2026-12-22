@@ -75,7 +75,8 @@ G7615（ZX279132，ZTE 原厂加密引导）的 loader 是靠**覆写原厂 U-Bo
 
 - **启动（固定地址，不做多槽探测）**：按保守布局固定从 `0x7700000`
   （`board.fit_phys`）读取裸 FIT。启动时先 `fit_has_system()` 检查该地址：
-  若无有效 FIT（magic `d00dfeed` + 大小合法），**不进菜单、不 halt，直接进入
+  菜单与 5 秒倒计时照常显示；倒计时结束（或手动选 `[0] Boot system`）读取
+  `0x7700000`，若无有效 FIT（magic `d00dfeed` + 大小合法），**不 halt，直接进入
   Web 恢复模式**（`http://192.168.0.1/`）。此前探测 `kernel1`/`kernel2` 的逻辑
   建立在破坏原厂分区的基础上，已取消。
 - **sysupgrade**：解析固件 kernel FIT 的 fdt → `compatible="linux,ubi"` 得到 UBI
