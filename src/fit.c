@@ -166,10 +166,19 @@ static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 				"mov x6, #0x3c9\n\t"
 				"msr spsr_el3, x6\n\t"
 				"msr elr_el3, x1\n\t"
+				"ldr x11, =0x10d0d000\n\t"
+				"Vw%=: ldr w12, [x11, #0x14]\n\t"
+				"tst w12, #0x20\n\t"
+				"b.ne Vw%=\n\t"
+				"mov w12, #'V'\n\t"
+				"str w12, [x11, #0x04]\n\t"
+				"mov x1, xzr\n\t"
+				"mov x2, xzr\n\t"
+				"mov x3, xzr\n\t"
 				"dsb sy\n\tisb\n\t"
 				"eret\n\t"
 				: : "r"(x0), "r"(x1), "r"(el3_exception_vectors)
-				: "x5", "x6", "memory");
+				: "x5", "x6", "x11", "x12", "memory");
 		} else {
 			__asm__ volatile("ic	iallu\n\tdsb\tsy\n\tisb\n\t"
 			                 "mov x0, %0\n\tbr %1\n\t"

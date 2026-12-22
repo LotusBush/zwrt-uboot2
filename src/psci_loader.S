@@ -93,6 +93,17 @@ el3_unhandled:
 	.endm
 
 el3_handle_sync:
+	/* mark SMC arrival without clobbering x0-x17 (SMCCC) */
+	stp	x0, x1, [sp, #-16]!
+	stp	x9, x10, [sp, #-16]!
+	ldr	x9, =0x10d0d000
+1:	ldr	w10, [x9, #0x14]
+	tst	w10, #0x20
+	b.ne	1b
+	mov	w10, #'S'
+	str	w10, [x9, #0x04]
+	ldp	x9, x10, [sp], #16
+	ldp	x0, x1, [sp], #16
 	mrs	x9, esr_el3
 	ubfx	x9, x9, #26, #6
 	cmp	x9, #0x13
