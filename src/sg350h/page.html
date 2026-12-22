@@ -224,7 +224,7 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 <div class="settings-page"><div class="settings-section">
 <h3 class="settings-heading">精简系统镜像</h3>
 <div class="i w"><strong>提示</strong>
-<ul><li>镜像写入 loader 槽（mt3 前 2 MiB，0x200000 起，最大 <span data-dev="boot_bytes"></span>），必须是 <b>ZTE slot 格式</b>（0x99999999… 厂商头 + 0x1e0 + FIT），由原厂 zxboot 按 others 的 BootImageNum=0 直接引导</li><li>只擦写 loader 槽，不写 mtd1（原厂 u-boot/env）与 BootImageNum；kernel1、parameter tags、UBI 与校准均不受影响</li><li>loader 槽损坏时原厂 zxboot 找不到 ZTE slot 会落 kernel1 的 ZWRT（保留区兜底）</li></ul></div>
+<ul><li>镜像写入 <span data-dev="boot"></span>（<span data-dev="boot_bytes"></span>，mt3 前 2 MiB），为 zxboot 槽镜像（0x1e0 厂商头 + FIT，内含 micro U-Boot）</li><li>只擦写这 2 MiB：原厂 boot（mtd1）与 UBI（ubiconcat0 起点 0x400000）均不受影响</li></ul></div>
 <label class="file"><input id="ubootFile" type="file"><b>选择文件</b><span>未选择文件</span></label>
 </div></div>
 </div>
