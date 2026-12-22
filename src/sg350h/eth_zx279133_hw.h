@@ -12,6 +12,7 @@ static const uint8_t g_phy_hwport[BW_NR_PORTS] = { 2, 3, 4 };
 static const uint8_t g_phy_smac[BW_NR_PORTS] = { 1, 2, 3 };
 static int g_phy_state[BW_NR_PORTS];
 static uint64_t g_phy_restart_ms;
+uint32_t g_eth_rx_cnt, g_eth_tx_cnt;
 static uint8_t g_mac[6];
 
 extern const uint8_t sg350h_ppu_start[], sg350h_ppu_end[];
@@ -249,6 +250,7 @@ static void eth_tx_send(int port, const uint8_t *frame, uint32_t len)
 {
 	if (!g_eth_started)
 		return;
+	g_eth_tx_cnt++;
 	if (port >= 0 && port < BW_NR_PORTS) {
 		zx279133_idm_send(&g_ring, frame, len, g_phy_hwport[port]);
 		return;
@@ -278,6 +280,7 @@ static void eth_poll_rx(void)
 	len = zx279133_idm_recv(&g_ring, 0, &pkt);
 	if (len <= 0)
 		return;
+	g_eth_rx_cnt++;
 	src = (int)((le32_r(&g_ring.held->length_flags) >> 16) & 0x3f);
 	port = 0;
 	if (src == 3) port = 1;

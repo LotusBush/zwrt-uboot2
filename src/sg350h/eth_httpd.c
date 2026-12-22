@@ -1669,13 +1669,35 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 	if (g_ubi_dbg[0]) { web_log_add(g_ubi_dbg); web_log_add("\n"); }
 	zx_eth_hw_init(g_mac);
 
+	{
+	uint64_t last_dbg_ms = 0, last_wdt_ms = 0;
+	bprintf("[SG350H] MAC %02x:%02x:%02x:%02x:%02x:%02x WDT cfg=%08x status=%08x\n",
+	        g_mac[0], g_mac[1], g_mac[2], g_mac[3], g_mac[4], g_mac[5],
+	        mmio_r32(0x14f09004UL), mmio_r32(0x14f09010UL));
 	for (;;) {
 		uint64_t now = get_time_ms();
 		int i;
 
+		if (now - last_wdt_ms >= 500ULL) { last_wdt_ms = now; wdt_feed(); }
 		eth_poll_rx();
 		tx_reclaim();
 		now = get_time_ms();
+		if (now - last_dbg_ms >= 2000ULL) {
+			int bmsr, bmcr;
+			last_dbg_ms = now;
+			mdio_read_reg(12, 1);
+			bmsr = mdio_read_reg(12, 1);
+			bmcr = mdio_read_reg(12, 0);
+			bprintf("[DBG] rx=%u tx=%u st=%d,%d,%d bmsr12=%04x bmcr12=%04x idm=%u,%u,%u,%u txd=%u p=%d f=%d\n",
+			        g_eth_rx_cnt, g_eth_tx_cnt,
+			        g_phy_state[0], g_phy_state[1], g_phy_state[2],
+			        bmsr & 0xffff, bmcr & 0xffff,
+			        zx279133_idm_rx_count((void *)NPPT_BASE, 0),
+			        zx279133_idm_rx_count((void *)NPPT_BASE, 1),
+			        zx279133_idm_rx_count((void *)NPPT_BASE, 2),
+			        zx279133_idm_rx_count((void *)NPPT_BASE, 3),
+			        g_ring.tx_done & 0xffff, g_ring.paused, g_ring.faulted);
+		}
 
 		/* Pump TCP responses every loop so ACKs drain immediately;
 		 * only the 30s idle timeout check is throttled to 50ms. */
@@ -1705,5 +1727,6 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 			bprintf("[SG350H] Exiting HTTP Recovery Server, back to serial\n");
 			return;
 		}
+	}
 	}
 }

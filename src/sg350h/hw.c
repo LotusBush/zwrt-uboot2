@@ -434,6 +434,17 @@ void led_set(uint32_t pin, int on)
 	gpio_set_output(pin, on ? 0 : 1);
 }
 
+/* ZX279133 WDT0 feed (same register semantics as the old U-Boot reset code).
+ * zxboot / the previous OS can leave WDT0 armed; without feeding it the
+ * board resets itself after its timeout while we sit in the Web server. */
+void wdt_feed(void)
+{
+	uint32_t v;
+	mmio_w32(0x14f00034UL, mmio_r32(0x14f00034UL) | 0x3U);
+	v = mmio_r32(0x14f09018UL);
+	mmio_w32(0x14f09018UL, 0x12340000UL | (v ^ 0x3cU));
+}
+
 void soc_reset(void)
 {
 	bprintf("[SG350H] Rebooting SoC...\n");
