@@ -783,18 +783,6 @@ static void handle_arp(int port, const uint8_t *pkt, uint32_t len)
 		return;
 	tpa = be32_r(arp + 24);
 	spa = be32_r(arp + 14);
-	{
-		static uint32_t arp_dbg;
-		if (arp_dbg < 16U) {
-			arp_dbg++;
-			bprintf("[ARP] rx op=%u spa=%u.%u.%u.%u tpa=%u.%u.%u.%u len=%u\n",
-			        be16_r(arp + 6),
-			        (spa >> 24) & 255, (spa >> 16) & 255,
-			        (spa >> 8) & 255, spa & 255,
-			        (tpa >> 24) & 255, (tpa >> 16) & 255,
-			        (tpa >> 8) & 255, tpa & 255, len);
-		}
-	}
 	if (!is_our_ip(tpa))
 		return;
 
@@ -809,7 +797,6 @@ static void handle_arp(int port, const uint8_t *pkt, uint32_t len)
 	be32_w(reply + 38, spa);
 
 	eth_tx_send(port, reply, sizeof(reply));
-	bprintf("[ARP] reply LAN%d\n", port + 2);
 }
 
 static void handle_icmp(int port, const uint8_t *eth_src, uint32_t src_ip,
@@ -826,14 +813,6 @@ static void handle_icmp(int port, const uint8_t *eth_src, uint32_t src_ip,
 	csum = ip_csum(buf, icmp_len);
 	buf[2] = (uint8_t)(csum >> 8);
 	buf[3] = (uint8_t)csum;
-	{
-		static uint32_t icmp_dbg;
-		if (icmp_dbg < 12U) {
-			icmp_dbg++;
-			bprintf("[ICMP] echo len=%u t=%llu\n", icmp_len,
-			        (unsigned long long)get_time_ms());
-		}
-	}
 	send_ipv4_pkt(port, eth_src, dst_ip, src_ip, 1, buf, icmp_len);
 }
 

@@ -230,9 +230,15 @@ static int is_part_block_bad(uint32_t idx)
 	return s_bad_blk[idx] ? 1 : 0;
 }
 
+static uint8_t s_vol_cache_valid;
+static int s_vol_cache_n;
+static struct ubi_vol_entry s_vol_cache[16];
+static int ubi_list_volumes_scan(struct ubi_vol_entry *out, int max);
+
 void ubi_invalidate_cache(void)
 {
 	s_ubi_cache.valid = 0;
+	s_vol_cache_valid = 0;
 }
 
 static int scan_ubi_kernel_fast(uint32_t *k_vol_out, uint32_t *k_lebs_out)
@@ -925,6 +931,18 @@ int mtd8_flash_image(const uint8_t *img, size_t img_len, char *msg_buf, size_t m
 /* ---------- G7615 loader self-update (with 8 strict uImage safety checks) ---------- */
 int ubi_list_volumes(struct ubi_vol_entry *out, int max)
 {
+	if (s_vol_cache_valid) {
+		int k, m = s_vol_cache_n;
+		if (m > max) m = max;
+		for (k = 0; k < m; k++)
+			out[k] = s_vol_cache[k];
+		return m;
+	}
+	return ubi_list_volumes_scan(out, max);
+}
+
+static int ubi_list_volumes_scan(struct ubi_vol_entry *out, int max)
+{
 	static uint8_t pg[NAND_PAGE_SIZE];
 	static uint32_t vid_vol[UBI_PART_MAX_BLKS];
 	static uint32_t vid_lnum[UBI_PART_MAX_BLKS];
@@ -1009,6 +1027,13 @@ int ubi_list_volumes(struct ubi_vol_entry *out, int max)
 		out[n].dynamic = (rec[12] == UBI_VID_DYNAMIC);
 		out[n].used_bytes = maxlnum[i] * UBI_LEB_SIZE;
 		n++;
+	}
+	if (n > 0) {
+		int k;
+		s_vol_cache_n = n > 16 ? 16 : n;
+		for (k = 0; k < s_vol_cache_n; k++)
+			s_vol_cache[k] = out[k];
+		s_vol_cache_valid = 1;
 	}
 	return n;
 }
