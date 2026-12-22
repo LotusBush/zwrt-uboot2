@@ -4,8 +4,8 @@
 
 static uint8_t g_mac[6];
 
-#define IP_ADDR_1_1	0xc0a80101U /* 192.168.1.1 */
-#define IP_DHCP_CLIENT	0xc0a80164U /* 192.168.1.100 */
+#define IP_ADDR_1_1	0xc0a80001U /* 192.168.0.1 */
+#define IP_DHCP_CLIENT	0xc0a80064U /* 192.168.0.100 */
 
 static void process_eth_frame(int port, const uint8_t *pkt, uint32_t len);
 
@@ -1566,7 +1566,7 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 	g_bkp_cached_lidx = 0xffffffffU;
 	bw_memset(g_bkp_map_ready, 0, sizeof(g_bkp_map_ready));
 
-	bprintf("[BootWeb] Starting HTTP Recovery Server (http://192.168.1.1/)...\n");
+	bprintf("[BootWeb] Starting HTTP Recovery Server (http://192.168.0.1/)...\n");
 
 	ubi_get_status(NULL, NULL, NULL, NULL, NULL);
 	zx_eth_hw_init(g_mac);

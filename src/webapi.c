@@ -419,10 +419,10 @@ static int h_log(const char *path, struct web_resp *r)
 static int h_env(struct web_resp *r)
 {
 	struct jb j = { g_json, sizeof(g_json), 0 };
-	jb_printf(&j, "{\"httpd_ipaddr\":\"192.168.1.1\",\"httpd_netmask\":\"255.255.255.0\","
-	          "\"httpd_dhcp\":\"y\",\"httpd_dhcp_start\":\"192.168.1.100\","
-	          "\"httpd_dhcp_end\":\"192.168.1.199\",\"ipaddr\":\"192.168.1.1\","
-	          "\"netmask\":\"255.255.255.0\",\"serverip\":\"192.168.1.100\","
+	jb_printf(&j, "{\"httpd_ipaddr\":\"192.168.0.1\",\"httpd_netmask\":\"255.255.255.0\","
+	          "\"httpd_dhcp\":\"y\",\"httpd_dhcp_start\":\"192.168.0.100\","
+	          "\"httpd_dhcp_end\":\"192.168.0.199\",\"ipaddr\":\"192.168.0.1\","
+	          "\"netmask\":\"255.255.255.0\",\"serverip\":\"192.168.0.100\","
 	          "\"bootcmd\":\"\"}");
 	r->code = 200;
 	r->ctype = "application/json";

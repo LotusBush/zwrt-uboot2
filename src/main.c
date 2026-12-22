@@ -69,7 +69,7 @@ static void run_mode(int sel)
 		char sn[32];
 		extern void bootweb_server_run(const uint8_t mac[6], const char *sn);
 		bprintf("\n[WEB] Web recovery mode\n");
-		bprintf("[WEB] Connect a LAN port, open http://192.168.1.1/\n");
+		bprintf("[WEB] Connect a LAN port, open http://192.168.0.1/\n");
 		zxbw_get_identity(mac, sn);
 		bootweb_server_run(mac, sn);
 		break;
