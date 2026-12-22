@@ -448,7 +448,7 @@ static int h_info(struct web_resp *r)
 	jb_str(&j, "g7615-loader 2026.12");
 	jb_printf(&j, ",\"board\":{\"name\":");
 	jb_str(&j, bd->name);
-	jb_printf(&j, ",\"version\":\"2026.12\",\"ports\":\"3xGE (LAN2/3/4)\"}");
+	jb_printf(&j, ",\"version\":\"2026.12\",\"ports\":\"1x2.5GbE (LAN1) + 3x1GbE (LAN2/3/4)\"}");
 	jb_printf(&j, ",\"ram_bytes\":%u,\"flash_bytes\":%u,", 0x20000000U, bd->flash_size);
 	jb_printf(&j, "\"limits\":{\"chunk\":%u,\"ram_max\":%u,\"boot_bytes\":%u},",
 	          WEB_CHUNK, (uint32_t)WEB_STAGE_MAX, bd->loader_max);
