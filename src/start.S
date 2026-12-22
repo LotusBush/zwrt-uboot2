@@ -208,6 +208,13 @@ g7615_el2_cont:
 	.section .text, "ax"
 	.global el1_tramp
 el1_tramp:
+	stp	x0, x1, [sp, #-16]!
+	stp	x2, x3, [sp, #-16]!
+	stp	x9, x30, [sp, #-16]!
+	bl	el1_dump
+	ldp	x9, x30, [sp], #16
+	ldp	x2, x3, [sp], #16
+	ldp	x0, x1, [sp], #16
 	ldr	x11, =0x10d0d000
 1:	ldr	w12, [x11, #0x14]
 	tst	w12, #0x20

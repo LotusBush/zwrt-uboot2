@@ -77,3 +77,16 @@ int64_t psci_features(uint32_t fn)
 	(void)fn;
 	return ARM_PSCI_RET_NI;
 }
+
+extern int bprintf(const char *fmt, ...);
+
+void el1_dump(void)
+{
+	uint64_t el, sctlr, vbar;
+	__asm__ volatile("mrs %0, CurrentEL" : "=r"(el));
+	__asm__ volatile("mrs %0, SCTLR_EL1" : "=r"(sctlr));
+	__asm__ volatile("mrs %0, VBAR_EL1" : "=r"(vbar));
+	bprintf("[EL1] CurrentEL=%llu SCTLR_EL1=0x%llx VBAR_EL1=0x%llx\n",
+	        (unsigned long long)((el >> 2) & 3U),
+	        (unsigned long long)sctlr, (unsigned long long)vbar);
+}
