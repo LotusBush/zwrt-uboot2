@@ -798,6 +798,7 @@ static void handle_dhcp(int port, const uint8_t *udp, uint32_t udp_len)
 	uint32_t bootp_len, off = 240, opt_off;
 	uint8_t msg_type = 0, out_type;
 	uint8_t *d;
+	uint16_t flags;
 	uint16_t csum;
 	static const uint8_t bcast[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
 
@@ -832,6 +833,9 @@ static void handle_dhcp(int port, const uint8_t *udp, uint32_t udp_len)
 	else
 		return;
 
+	bprintf("[DHCP] rx msg=%u port=%d flags=0x%04x\n", msg_type, port,
+	        (unsigned)((bootp[10] << 8) | bootp[11]));
+	flags = (uint16_t)((bootp[10] << 8) | bootp[11]);
 	bw_memset(resp, 0, sizeof(resp));
 	d = resp + 8;
 	d[0] = 2; /* BOOTREPLY */
@@ -862,7 +866,10 @@ static void handle_dhcp(int port, const uint8_t *udp, uint32_t udp_len)
 		csum = l4_csum(IP_ADDR_1_1, 0xffffffffU, 17, resp, tot_udp);
 		resp[6] = (uint8_t)(csum >> 8);
 		resp[7] = (uint8_t)csum;
-		send_ipv4_pkt(port, bcast, IP_ADDR_1_1, 0xffffffffU, 17, resp, tot_udp);
+		/* RFC 2131: unicast to chaddr unless client set broadcast flag */
+		send_ipv4_pkt(port, (flags & 0x8000U) ? bcast : (bootp + 28),
+		              IP_ADDR_1_1, 0xffffffffU, 17, resp, tot_udp);
+		bprintf("[DHCP] tx msg=%u yiaddr=192.168.0.100\n", out_type);
 	}
 }
 
