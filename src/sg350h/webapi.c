@@ -755,7 +755,12 @@ static int h_job(const char *body, struct web_resp *r)
 		int ready = 0;
 		ubi_get_status(&ready, NULL, NULL, NULL, NULL);
 		job_new("ubi-attach");
-		job_done(ready ? 0 : -1, ready ? NULL : "UBI 未就绪");
+		if (ready) job_done(0, NULL);
+		else {
+			char eb[200];
+			bsnprintf(eb, sizeof(eb), "UBI 未就绪: %s", g_ubi_dbg[0] ? g_ubi_dbg : "no data");
+			job_done(-1, eb);
+		}
 		bsnprintf(g_json, sizeof(g_json), "{\"job\":%u}", g_job.id);
 		r->code = 200;
 		r->ctype = "application/json";

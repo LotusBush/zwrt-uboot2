@@ -22,6 +22,7 @@
 /* SG350H layout (zwrt-uboot2 loader layout): UBI = ubiconcat0 (30M @0x400000)
  * + ubiconcat1 (179M @0x4c00000) = 209 MiB on 1672 blocks.  Logical UBI block
  * index i maps to the physical block below (the two spans are not adjacent). */
+char g_ubi_dbg[200];
 static uint32_t g_ubi_start_blk;	/* 0 (logical) */
 static uint32_t g_ubi_nr_blks;
 static int g_ubi_region_done;
@@ -447,9 +448,11 @@ void ubi_get_status(int *ubi_ready, int *fw_ok, uint32_t *bad_cnt,
 			bw_memset(dbg, 0, sizeof(dbg));
 			if (nand_read_page(ubi_phys_blk(0), 0, dbg) != 0)
 				bw_memset(dbg, 0, sizeof(dbg));
-			bprintf("[UBI] good=%u bad=%u ec=%u seq=0x%x hits=%u ready=%d fw=%d kb=%u blk32=%02x%02x%02x%02x\n",
-			        good, bad, ec_valid, best_seq, best_hits, ready, f_ok,
-			        kbytes, dbg[0], dbg[1], dbg[2], dbg[3]);
+			bsnprintf(g_ubi_dbg, sizeof(g_ubi_dbg),
+			          "[UBI] good=%u bad=%u ec=%u seq=0x%x hits=%u ready=%d fw=%d kb=%u blk32=%02x%02x%02x%02x",
+			          good, bad, ec_valid, best_seq, best_hits, ready, f_ok,
+			          kbytes, dbg[0], dbg[1], dbg[2], dbg[3]);
+			bprintf("%s\n", g_ubi_dbg);
 		}
 		s_ubi_cache.ubi_ready = ready;
 		s_ubi_cache.fw_ok = f_ok;

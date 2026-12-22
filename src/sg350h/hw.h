@@ -170,6 +170,7 @@ void led_set(uint32_t pin, int on);
 void soc_reset(void);
 
 uint32_t crc32_ieee(const void *data, size_t len);
+extern char g_ubi_dbg[200];
 uint32_t crc32_ubi_raw(uint32_t init, const void *data, size_t len);
 void sha1_sum(const void *data, size_t len, uint8_t out[20]);
 
