@@ -587,13 +587,19 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 	/* Enable route clock */
 	nppt_w(0x4000U, 3U);
 
-	/* Wake internal GEPHYs only if BMCR_PDOWN (0x0800) is set */
+	/* Always clear PDOWN and restart autoneg on every GEPHY.
+	 * If OEM U-Boot left the PHY out of power-down, the local link bit
+	 * can report link up before the remote NIC has negotiated, causing
+	 * Windows to wait tens of seconds before sending its first frame.
+	 * Forcing ANRESTART (0x1200) creates a clean link-down->up training
+	 * on both sides so the host starts ARP immediately. */
 	for (i = 0; i < BW_NR_PORTS; i++) {
 		int bmcr = mdio_read_reg(g_phy_addr[i], 0x00);
-		if (bmcr >= 0 && (bmcr & 0x0800))
+		if (bmcr >= 0)
 			mdio_write_reg(g_phy_addr[i], 0x00,
 				       (uint16_t)(((uint32_t)bmcr & ~0x0800U) | 0x1200U));
 	}
+	mdelay(300);
 	phy_poll_once();
 }
 

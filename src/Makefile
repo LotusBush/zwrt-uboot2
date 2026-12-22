@@ -13,7 +13,9 @@ OBJS := start.o hw.o main.o fit.o gunzip.o board.o flash.o eth_httpd.o webapi.o 
 
 all: loader.uImage
 
-%.o: %.c hw.h
+HEADERS := $(wildcard *.h)
+
+%.o: %.c $(HEADERS)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 start.o: start.S
