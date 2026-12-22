@@ -15,7 +15,11 @@
 #define UPLOAD_BUF_ADDR		0x90000000UL
 #define UPLOAD_MAX_SIZE		(96UL * 1024 * 1024)
 #define RESTORE_MAX_SIZE	(112UL * 1024 * 1024)
-#define SYNTH_UBI_ADDR		0x96000000UL
+/* Must NOT overlap the ZX279133 DMA arenas: BMU 0x94000000+20M,
+ * SE-HASH 0x95400000+16M, IDM ring 0x96400000+12M.  0x96000000 was
+ * overwriting the IDM ring while building the sysupgrade UBI image
+ * -> network died right after flash.  Use free RAM above 0x97000000. */
+#define SYNTH_UBI_ADDR		0x98000000UL
 #define SYNTH_UBI_MAX_SIZE	(108UL * 1024 * 1024)
 
 /* SoC MMIO bases */
