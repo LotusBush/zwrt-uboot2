@@ -287,6 +287,9 @@ static void eth_poll_rx(void)
 	if (len <= 0)
 		return;
 	g_eth_rx_cnt++;
+	if (g_eth_rx_cnt == 1U)
+		bprintf("[NET] first RX at t=%llu ms (len=%d)\n",
+		        (unsigned long long)get_time_ms(), len);
 	src = (int)((le32_r(&g_ring.held->length_flags) >> 16) & 0x3f);
 	port = 0;
 	if (src == 3) port = 1;

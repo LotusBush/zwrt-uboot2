@@ -814,6 +814,14 @@ static void handle_icmp(int port, const uint8_t *eth_src, uint32_t src_ip,
 	buf[2] = (uint8_t)(csum >> 8);
 	buf[3] = (uint8_t)csum;
 	send_ipv4_pkt(port, eth_src, dst_ip, src_ip, 1, buf, icmp_len);
+	{
+		static uint32_t icmp_ok_dbg;
+		if (icmp_ok_dbg < 3U) {
+			icmp_ok_dbg++;
+			bprintf("[NET] ICMP reply at t=%llu ms\n",
+			        (unsigned long long)get_time_ms());
+		}
+	}
 }
 
 __attribute__((noinline))
