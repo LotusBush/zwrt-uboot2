@@ -11,6 +11,7 @@ static const uint8_t g_phy_addr[BW_NR_PORTS] = { 11, 12, 13 };
 static const uint8_t g_phy_hwport[BW_NR_PORTS] = { 2, 3, 4 };
 static const uint8_t g_phy_smac[BW_NR_PORTS] = { 1, 2, 3 };
 static int g_phy_state[BW_NR_PORTS];
+static uint64_t g_phy_restart_ms;
 static uint8_t g_mac[6];
 
 extern const uint8_t sg350h_ppu_start[], sg350h_ppu_end[];
@@ -141,7 +142,8 @@ static void phy_poll_once(void)
 		int bmsr, link, spd = 1000, dpx = 1;
 		mdio_read_reg(g_phy_addr[i], 0x01);
 		bmsr = mdio_read_reg(g_phy_addr[i], 0x01);
-		link = (bmsr >= 0) && (bmsr & 0x0004) && (bmsr & 0x0020);
+		link = (bmsr >= 0) && (bmsr & 0x0004) && (bmsr & 0x0020) &&
+		       (get_time_ms() - g_phy_restart_ms >= 300ULL);
 		if (!link) {
 			if (g_phy_state[i] != -1) {
 				g_phy_state[i] = -1;
@@ -188,6 +190,14 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 			mdio_write_reg(g_phy_addr[i], 0x00,
 			               (uint16_t)(((uint32_t)bmcr & ~0x0800U) | 0x1200U));
 	}
+	/* Restarting ANEG leaves BMSR link/ANEGCOMPLETE latched for a short
+	 * window; polling at once reports a false "link up" with stale
+	 * speed/duplex and the ARP announce is lost before the link is really
+	 * trained (random slow/never ping until ANEG finishes).  Wait for the
+	 * PHY to drop the old link state first, like the old driver's
+	 * zx_ge_phy_wait_link() then poll. */
+	mdelay(300);
+	g_phy_restart_ms = get_time_ms();
 
 	g_cfg.base = (void *)NPPT_BASE;
 	g_cfg.pps = (void *)PPS_BASE;
