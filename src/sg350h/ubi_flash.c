@@ -442,6 +442,15 @@ void ubi_get_status(int *ubi_ready, int *fw_ok, uint32_t *bad_cnt,
 		if (verify_kernel_fit_header(&kbytes) == 0)
 			f_ok = 1;
 
+		{
+			uint8_t dbg[8];
+			bw_memset(dbg, 0, sizeof(dbg));
+			if (nand_read_page(ubi_phys_blk(0), 0, dbg) != 0)
+				bw_memset(dbg, 0, sizeof(dbg));
+			bprintf("[UBI] good=%u bad=%u ec=%u seq=0x%x hits=%u ready=%d fw=%d kb=%u blk32=%02x%02x%02x%02x\n",
+			        good, bad, ec_valid, best_seq, best_hits, ready, f_ok,
+			        kbytes, dbg[0], dbg[1], dbg[2], dbg[3]);
+		}
 		s_ubi_cache.ubi_ready = ready;
 		s_ubi_cache.fw_ok = f_ok;
 		s_ubi_cache.bad_cnt = bad;
