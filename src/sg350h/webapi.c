@@ -485,7 +485,12 @@ static int h_status(struct web_resp *r)
 	int attached;
 
 	backup_poll();
-	ubi_get_status(&ubi_ready, NULL, NULL, NULL, NULL);
+	{
+		uint64_t t0 = get_time_ms();
+		ubi_get_status(&ubi_ready, NULL, NULL, NULL, NULL);
+		bprintf("[API] ubi_get_status %llu ms\n",
+		        (unsigned long long)(get_time_ms() - t0));
+	}
 	attached = ubi_ready;
 
 	jb_printf(&j, "{\"protocol\":%d,\"busy\":%s,\"job\":{\"id\":%u,\"op\":",
