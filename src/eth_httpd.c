@@ -1604,20 +1604,24 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 		tx_reclaim();
 		now = get_time_ms();
 
-		if (now - last_tcp_ms >= 50ULL) {
-			last_tcp_ms = now;
-			for (i = 0; i < TCP_SLOTS; i++) {
-				if (g_conns[i].state != TS_FREE) {
-					if (g_conns[i].resp_active)
-						tcp_pump_tx(&g_conns[i]);
-					if (now > g_conns[i].last_act_ms &&
-					    (now - g_conns[i].last_act_ms) > 30000ULL)
-						conn_free(&g_conns[i], 0);
-				}
+		/* Pump TCP responses every loop so ACKs drain immediately;
+		 * only the 30s idle timeout check is throttled to 50ms. */
+		for (i = 0; i < TCP_SLOTS; i++) {
+			if (g_conns[i].state != TS_FREE) {
+				if (g_conns[i].resp_active)
+					tcp_pump_tx(&g_conns[i]);
+				if (now - last_tcp_ms >= 50ULL &&
+				    now > g_conns[i].last_act_ms &&
+				    (now - g_conns[i].last_act_ms) > 30000ULL)
+					conn_free(&g_conns[i], 0);
 			}
 		}
+		if (now - last_tcp_ms >= 50ULL)
+			last_tcp_ms = now;
 
-		if (now - last_phy_ms >= 500ULL) {
+		/* Poll PHY every 100ms instead of 500ms: avoids DHCP Discover
+		 * arriving before the SMAC port is enabled (1-2s retry delay). */
+		if (now - last_phy_ms >= 100ULL) {
 			last_phy_ms = now;
 			phy_poll_once();
 		}
