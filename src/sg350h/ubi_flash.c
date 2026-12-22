@@ -423,7 +423,9 @@ void ubi_get_status(int *ubi_ready, int *fw_ok, uint32_t *bad_cnt,
 			}
 		}
 
-		if (best_hits > 0 && best_seq != 0 && g_ubi_nr_blks > 0) {
+		/* image_seq is only a hint: this ZWRT UBI has image_seq == 0 on
+		 * every PEB (ec=1669 all valid, seq=0).  Do not require != 0. */
+		if (best_hits > 0 && g_ubi_nr_blks > 0) {
 			uint32_t matches = 0;
 			for (i = 0; i < g_ubi_nr_blks; i++) {
 				if (ec_ok[i] && ec_seq[i] == best_seq)
