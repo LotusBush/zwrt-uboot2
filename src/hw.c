@@ -1422,7 +1422,7 @@ int hw_is_hx5_fm1pro(void)
 const char *hw_get_model_name(void)
 {
 	if (hw_is_g7615_ct())
-		return "G7615 CT (G7615第一代电信版)";
+		return "G7615 CT";
 	return hw_is_hx5_fm1pro() ? "HX5-FM1Pro (256MB)" : "ZXHN G7615 (256MB)";
 }
 
