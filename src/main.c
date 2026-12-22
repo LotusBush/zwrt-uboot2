@@ -64,9 +64,16 @@ static void run_mode(int sel)
 		if (fit_boot() != 0)
 			bprintf("[BOOT] boot failed\n");
 		break;
-	case 1:
-		bprintf("\n[WEB] Web recovery - not wired yet\n");
+	case 1: {
+		uint8_t mac[6];
+		char sn[32];
+		extern void bootweb_server_run(const uint8_t mac[6], const char *sn);
+		bprintf("\n[WEB] Web recovery mode\n");
+		bprintf("[WEB] Connect a LAN port, open http://192.168.1.1/\n");
+		zxbw_get_identity(mac, sn);
+		bootweb_server_run(mac, sn);
 		break;
+	}
 	case 2:
 		bprintf("\n[CMD] Command line - not wired yet\n");
 		break;
@@ -152,7 +159,3 @@ int loader_main(int argc, char *const argv[])
 	}
 	return 0;
 }
-
-/* Stubs: persistent state not used; force NAND-probe fallback. */
-int zxbw_load_state(struct zxbw_state *st) { (void)st; return -1; }
-int zxbw_save_state(const struct zxbw_state *st) { (void)st; return 0; }

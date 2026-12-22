@@ -13,6 +13,9 @@ static const struct loader_board board_g7615_oem = {
 	.env_size    = 0x00020000UL,
 	.env_template= g7615_env_template,
 	.env_template_len = G7615_ENV_TEMPLATE_LEN,
+	.flash_size  = 0x10000000UL,
+	.loader_phys = 0x00320000UL,
+	.loader_max  = 0x001e0000UL,
 };
 
 /* Template for a third-party-manufactured ZTE device (NO env block):

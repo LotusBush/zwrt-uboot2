@@ -1,0 +1,749 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/* Web recovery API — implements the original zx27913x-uboot2 failsafe
+ * protocol (v3) so the original page.html works on this standalone server. */
+#include "hw.h"
+#include "board.h"
+#include "webapi.h"
+#include "page_data.h"
+#include <stdarg.h>
+
+#define WEB_PROTOCOL   3
+#define WEB_CHUNK      (1024U * 1024U)
+#define WEB_STAGE_ADDR 0x91000000UL
+#define WEB_STAGE_MAX  (64UL * 1024 * 1024)
+#define WEB_CHUNK_ADDR 0x90000000UL   /* UPLOAD_BUF_ADDR */
+
+/* ---- state ---- */
+enum { JOB_IDLE, JOB_QUEUED, JOB_RUNNING, JOB_DONE };
+static const char *const job_state_names[] = {"idle", "queued", "running", "done"};
+static struct {
+	uint32_t id;
+	char op[24];
+	int state, code;
+	char error[192];
+	char phase[16];
+	uint32_t done, total;
+} g_job;
+static uint32_t g_job_ids;
+
+enum { WS_NONE, WS_OPEN, WS_FAILED, WS_DONE };
+static const char *const ws_state_names[] = {"none", "open", "failed", "done"};
+static struct {
+	uint32_t id;
+	char op[16];
+	char target[64];
+	int state;
+	uint32_t size, next, chunk;
+	char error[128];
+} g_w;
+static uint32_t g_w_ids;
+
+enum { BK_NONE, BK_READY, BK_STREAMING };
+static struct {
+	uint32_t id;
+	int state;
+	char name[64];
+	uint32_t size, sent;
+	int mtd_idx;
+} g_b;
+static uint32_t g_b_ids;
+
+static char g_log[8192];
+static uint32_t g_log_len, g_log_gen;
+
+static void log_reset(void) { g_log_len = 0; g_log_gen++; g_log[0] = 0; }
+static void log_add(const char *s)
+{
+	uint32_t n = bw_strlen(s);
+	if (g_log_len + n + 1 >= sizeof(g_log))
+		n = (uint32_t)(sizeof(g_log) - 1 - g_log_len);
+	if (n) {
+		bw_memcpy(g_log + g_log_len, s, n);
+		g_log_len += n;
+		g_log[g_log_len] = 0;
+	}
+}
+
+static void job_done(int code, const char *err)
+{
+	g_job.state = JOB_DONE;
+	g_job.code = code;
+	if (err) {
+		uint32_t n = bw_strlen(err);
+		if (n > sizeof(g_job.error) - 1) n = sizeof(g_job.error) - 1;
+		bw_memcpy(g_job.error, err, n);
+		g_job.error[n] = 0;
+	} else {
+		g_job.error[0] = 0;
+	}
+}
+
+static uint32_t job_new(const char *op)
+{
+	bw_memset(&g_job, 0, sizeof(g_job));
+	g_job.id = ++g_job_ids;
+	{
+		uint32_t n = bw_strlen(op);
+		if (n > sizeof(g_job.op) - 1) n = sizeof(g_job.op) - 1;
+		bw_memcpy(g_job.op, op, n);
+		g_job.op[n] = 0;
+	}
+	g_job.state = JOB_QUEUED;
+	return g_job.id;
+}
+
+
+static const char *my_strchr(const char *s, int c)
+{
+	while (*s) { if (*s == (char)c) return s; s++; }
+	return (c == 0) ? s : NULL;
+}
+static const char *my_strstr(const char *h, const char *n)
+{
+	uint32_t nl = bw_strlen(n);
+	if (!nl) return h;
+	while (*h) {
+		if (bw_strncmp(h, n, nl) == 0) return h;
+		h++;
+	}
+	return NULL;
+}
+
+/* ---- tiny JSON field extraction ---- */
+static const char *find_json_key(const char *s, const char *key)
+{
+	char pat[64];
+	uint32_t i = 0, k = 0;
+	while (key[k] && k < 60) { pat[i++] = key[k++]; }
+	pat[i] = 0;
+	{
+		const char *p = s;
+		while ((p = my_strstr(p, pat)) != NULL) {
+			const char *q = p + i;
+			while (*q == ' ' || *q == '\t') q++;
+			if (*q == '"') return p;
+			p += i;
+		}
+	}
+	return NULL;
+}
+
+static int json_get_str(const char *json, const char *key, char *out, int outsz)
+{
+	const char *p = find_json_key(json, key);
+	const char *q;
+	int n = 0;
+	if (!p) return -1;
+	p = my_strchr(p, ':');
+	if (!p) return -1;
+	p++;
+	while (*p == ' ' || *p == '\t') p++;
+	if (*p != '"') return -1;
+	p++;
+	while (*p && *p != '"' && n < outsz - 1) out[n++] = *p++;
+	out[n] = 0;
+	return 0;
+}
+
+static int json_get_u32(const char *json, const char *key, uint32_t *out)
+{
+	const char *p = find_json_key(json, key);
+	uint32_t v = 0;
+	if (!p) return -1;
+	p = my_strchr(p, ':');
+	if (!p) return -1;
+	p++;
+	while (*p == ' ' || *p == '\t') p++;
+	if (*p < '0' || *p > '9') return -1;
+	while (*p >= '0' && *p <= '9') { v = v * 10 + (uint32_t)(*p - '0'); p++; }
+	*out = v;
+	return 0;
+}
+
+/* ---- query helper ---- */
+static int query_u32(const char *path, const char *name, uint32_t *out)
+{
+	const char *q = my_strchr(path, '?');
+	char pat[32];
+	uint32_t i = 0;
+	while (name[i] && i < 28) { pat[i] = name[i]; i++; }
+	pat[i] = '='; pat[i + 1] = 0;
+	if (!q) return -1;
+	q = my_strstr(q, pat);
+	if (!q) return -1;
+	q += i + 1;
+	{
+		uint32_t v = 0;
+		int any = 0;
+		while (*q >= '0' && *q <= '9') { v = v * 10 + (uint32_t)(*q - '0'); q++; any = 1; }
+		if (!any) return -1;
+		*out = v;
+		return 0;
+	}
+}
+
+/* ---- JSON output builder ---- */
+struct jb { char *b; uint32_t cap, len; };
+static void jb_printf(struct jb *j, const char *fmt, ...)
+{
+	va_list ap;
+	int n;
+	if (j->len >= j->cap) return;
+	va_start(ap, fmt);
+	n = bvsnprintf(j->b + j->len, j->cap - j->len, fmt, ap);
+	va_end(ap);
+	if (n > 0) {
+		j->len += (uint32_t)n;
+		if (j->len >= j->cap) j->len = j->cap - 1;
+	}
+}
+static void jb_str(struct jb *j, const char *s)
+{
+	char esc[2];
+	if (!s) s = "";
+	jb_printf(j, "\"");
+	while (*s) {
+		if (*s == '"' || *s == '\\') {
+			esc[0] = '\\'; esc[1] = *s; esc[2] = 0;
+			jb_printf(j, "%s", esc);
+		} else if (*s == '\n') {
+			jb_printf(j, "\\n");
+		} else if (*s == '\r') {
+			jb_printf(j, "\\r");
+		} else {
+			esc[0] = *s; esc[1] = 0;
+			jb_printf(j, "%s", esc);
+		}
+		s++;
+	}
+	jb_printf(j, "\"");
+}
+
+static char g_json[16384];
+
+/* ---- storage helpers ---- */
+static int mtd_index_by_name(const char *name)
+{
+	uint32_t cnt = 0, i;
+	const struct mtd_info_entry *t = get_mtd_table(&cnt);
+	for (i = 0; i < cnt; i++)
+		if (bw_strcmp(t[i].name, name) == 0) return (int)i;
+	return -1;
+}
+
+/* Write loader image to the loader slot (block aligned, skip bad blocks). */
+static int flash_loader(const uint8_t *img, uint32_t len)
+{
+	const struct loader_board *bd = board_get();
+	uint32_t blk = bd->loader_phys / NAND_BLOCK_SIZE;
+	uint32_t nblk = (len + NAND_BLOCK_SIZE - 1) / NAND_BLOCK_SIZE;
+	static uint8_t pg[NAND_PAGE_SIZE];
+	uint32_t b, p, off;
+
+	if (len < 64 || len > bd->loader_max)
+		return -1;
+	for (b = 0; b < nblk; b++) {
+		if (nand_block_is_bad(blk + b))
+			return -2;
+		if (nand_erase_block(blk + b) != 0)
+			return -3;
+		for (p = 0; p < NAND_PAGES_PER_BLK; p++) {
+			off = (b * NAND_PAGES_PER_BLK + p) * NAND_PAGE_SIZE;
+			bw_memset(pg, 0xff, NAND_PAGE_SIZE);
+			if (off < len) {
+				uint32_t n = NAND_PAGE_SIZE;
+				if (n > len - off) n = len - off;
+				bw_memcpy(pg, img + off, n);
+			}
+			if (nand_write_page(blk + b, p, pg) != 0)
+				return -4;
+		}
+	}
+	return 0;
+}
+
+static int do_commit(void)
+{
+	char msg[160];
+	int rc = 0;
+	msg[0] = 0;
+
+	if (bw_strcmp(g_w.op, "uboot") == 0) {
+		rc = flash_loader((const uint8_t *)WEB_STAGE_ADDR, g_w.size);
+		if (rc) bsnprintf(msg, sizeof(msg), "写 loader 失败 (%d)", rc);
+		else bsnprintf(msg, sizeof(msg), "U-Boot 已写入 (%u 字节)", g_w.size);
+	} else if (bw_strcmp(g_w.op, "sysupgrade") == 0) {
+		rc = mtd8_flash_image((const uint8_t *)WEB_STAGE_ADDR, g_w.size,
+		                      msg, sizeof(msg));
+	} else if (bw_strcmp(g_w.op, "mtd") == 0) {
+		int idx = mtd_index_by_name(g_w.target);
+		if (idx < 0) {
+			rc = -1;
+			bsnprintf(msg, sizeof(msg), "没有分区 %s", g_w.target);
+		} else {
+			rc = mtd_restore_partition((uint32_t)idx,
+			                           (const uint8_t *)WEB_STAGE_ADDR,
+			                           g_w.size, msg, sizeof(msg));
+		}
+	} else if (bw_strcmp(g_w.op, "nand") == 0) {
+		rc = mtd_restore_partition(0, (const uint8_t *)WEB_STAGE_ADDR,
+		                           g_w.size, msg, sizeof(msg));
+	} else if (bw_strcmp(g_w.op, "ram") == 0) {
+		rc = -1;
+		bsnprintf(msg, sizeof(msg), "RAM 启动暂未实现");
+	} else {
+		rc = -1;
+		bsnprintf(msg, sizeof(msg), "不支持的写入类型 %s", g_w.op);
+	}
+	if (msg[0]) log_add(msg);
+	if (msg[0]) log_add("\n");
+	return rc ? -1 : 0;
+}
+
+/* ---- handlers ---- */
+static int h_status(struct web_resp *r)
+{
+	struct jb j = { g_json, sizeof(g_json), 0 };
+	int ubi_ready = 0;
+	int attached;
+
+	ubi_get_status(&ubi_ready, NULL, NULL, NULL, NULL);
+	attached = ubi_ready;
+
+	jb_printf(&j, "{\"protocol\":%d,\"busy\":%s,\"job\":{\"id\":%u,\"op\":",
+	          WEB_PROTOCOL,
+	          (g_job.state == JOB_QUEUED || g_job.state == JOB_RUNNING ||
+	           g_w.state == WS_OPEN || g_b.state == BK_READY) ? "true" : "false",
+	          g_job.id);
+	jb_str(&j, g_job.op);
+	jb_printf(&j, ",\"state\":\"%s\",\"code\":%d,\"error\":",
+	          job_state_names[g_job.state], g_job.code);
+	jb_str(&j, g_job.error);
+	jb_printf(&j, ",\"phase\":\"%s\",\"done\":%u,\"total\":%u},",
+	          g_job.phase, g_job.done, g_job.total);
+	jb_printf(&j, "\"write\":{\"id\":%u,\"op\":", g_w.id);
+	jb_str(&j, g_w.op);
+	jb_printf(&j, ",\"target\":");
+	jb_str(&j, g_w.target);
+	jb_printf(&j, ",\"state\":\"%s\",\"size\":%u,\"next\":%u,\"chunk\":%u,\"error\":",
+	          ws_state_names[g_w.state], g_w.size, g_w.next, g_w.chunk);
+	jb_str(&j, g_w.error);
+	jb_printf(&j, "},\"backup\":{\"id\":%u,\"state\":\"%s\",\"name\":",
+	          g_b.id, g_b.state == BK_READY ? "ready" : g_b.state == BK_STREAMING ? "streaming" : "none");
+	jb_str(&j, g_b.name);
+	jb_printf(&j, ",\"size\":%u,\"sent\":%u},\"ubi\":{\"attached\":%s,\"part\":\"ubi\",\"free\":0,\"volumes\":[]},",
+	          g_b.size, g_b.sent, attached ? "true" : "false");
+	jb_printf(&j, "\"log\":{\"gen\":%u,\"len\":%u,\"cut\":false}}",
+	          g_log_gen, g_log_len);
+
+	r->code = 200;
+	r->ctype = "application/json";
+	r->body = (const uint8_t *)g_json;
+	r->len = j.len;
+	return 1;
+}
+
+static int h_info(struct web_resp *r)
+{
+	struct jb j = { g_json, sizeof(g_json), 0 };
+	const struct loader_board *bd = board_get();
+	uint32_t cnt = 0, i;
+	const struct mtd_info_entry *t = get_mtd_table(&cnt);
+
+	jb_printf(&j, "{\"protocol\":%d,\"model\":", WEB_PROTOCOL);
+	jb_str(&j, hw_get_model_name());
+	jb_printf(&j, ",\"version\":");
+	jb_str(&j, "g7615-loader 2026.12");
+	jb_printf(&j, ",\"board\":{\"name\":");
+	jb_str(&j, bd->name);
+	jb_printf(&j, ",\"version\":\"2026.12\",\"ports\":\"3xGE (LAN2/3/4)\"}");
+	jb_printf(&j, ",\"ram_bytes\":%u,\"flash_bytes\":%u,", 0x20000000U, bd->flash_size);
+	jb_printf(&j, "\"limits\":{\"chunk\":%u,\"ram_max\":%u,\"boot_bytes\":%u},",
+	          WEB_CHUNK, (uint32_t)WEB_STAGE_MAX, bd->loader_max);
+	jb_printf(&j, "\"names\":{\"boot\":\"others\",\"nand\":\"spi-nand0\","
+	          "\"ubi\":\"ubi\",\"fit\":\"kernel\",\"overlay\":\"rootfs_data\"},");
+	jb_printf(&j, "\"mtd\":[");
+	for (i = 0; i < cnt; i++) {
+		jb_printf(&j, "%s{\"name\":", i ? "," : "");
+		jb_str(&j, t[i].name);
+		jb_printf(&j, ",\"size\":%u,\"erasesize\":%u,\"whole\":false}",
+		          t[i].size, NAND_BLOCK_SIZE);
+	}
+	jb_printf(&j, "],\"board_data\":[]}");
+
+	r->code = 200;
+	r->ctype = "application/json";
+	r->body = (const uint8_t *)g_json;
+	r->len = j.len;
+	return 1;
+}
+
+static int h_log(const char *path, struct web_resp *r)
+{
+	struct jb j = { g_json, sizeof(g_json), 0 };
+	uint32_t from = 0, n;
+	char piece[4097];
+
+	query_u32(path, "from", &from);
+	if (from > g_log_len) from = 0;
+	n = g_log_len - from;
+	if (n > 4096) n = 4096;
+	bw_memcpy(piece, g_log + from, n);
+	piece[n] = 0;
+
+	jb_printf(&j, "{\"gen\":%u,\"from\":%u,\"next\":%u,\"len\":%u,\"cut\":false,\"text\":",
+	          g_log_gen, from, from + n, g_log_len);
+	jb_str(&j, piece);
+	jb_printf(&j, "}");
+
+	r->code = 200;
+	r->ctype = "application/json";
+	r->body = (const uint8_t *)g_json;
+	r->len = j.len;
+	return 1;
+}
+
+static int h_env(struct web_resp *r)
+{
+	struct jb j = { g_json, sizeof(g_json), 0 };
+	jb_printf(&j, "{\"httpd_ipaddr\":\"192.168.1.1\",\"httpd_netmask\":\"255.255.255.0\","
+	          "\"httpd_dhcp\":\"y\",\"httpd_dhcp_start\":\"192.168.1.100\","
+	          "\"httpd_dhcp_end\":\"192.168.1.199\",\"ipaddr\":\"192.168.1.1\","
+	          "\"netmask\":\"255.255.255.0\",\"serverip\":\"192.168.1.100\","
+	          "\"bootcmd\":\"\"}");
+	r->code = 200;
+	r->ctype = "application/json";
+	r->body = (const uint8_t *)g_json;
+	r->len = j.len;
+	return 1;
+}
+
+static int h_write_open(const char *body, struct web_resp *r)
+{
+	char op[16] = "", target[64] = "";
+	uint32_t size = 0;
+
+	if (g_job.state == JOB_QUEUED || g_job.state == JOB_RUNNING ||
+	    g_w.state == WS_OPEN || g_b.state == BK_READY) {
+		r->code = 409;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)"{\"error\":\"busy\"}";
+		r->len = 15;
+		return 1;
+	}
+	if (json_get_str(body, "op", op, sizeof(op)) ||
+	    json_get_u32(body, "size", &size) || !size) {
+		r->code = 400;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)"{\"error\":\"invalid write request\"}";
+		r->len = 30;
+		return 1;
+	}
+	json_get_str(body, "target", target, sizeof(target));
+
+	if (bw_strcmp(op, "uboot") != 0 && bw_strcmp(op, "sysupgrade") != 0 &&
+	    bw_strcmp(op, "mtd") != 0 && bw_strcmp(op, "nand") != 0 &&
+	    bw_strcmp(op, "ram") != 0) {
+		r->code = 400;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)"{\"error\":\"unknown write op\"}";
+		r->len = 28;
+		return 1;
+	}
+	if (size > WEB_STAGE_MAX) {
+		r->code = 400;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)"{\"error\":\"image too large\"}";
+		r->len = 25;
+		return 1;
+	}
+
+	bw_memset(&g_w, 0, sizeof(g_w));
+	g_w.id = ++g_w_ids;
+	{
+		uint32_t n = bw_strlen(op);
+		if (n > sizeof(g_w.op) - 1) n = sizeof(g_w.op) - 1;
+		bw_memcpy(g_w.op, op, n);
+		g_w.op[n] = 0;
+	}
+	{
+		uint32_t n = bw_strlen(target);
+		if (n > sizeof(g_w.target) - 1) n = sizeof(g_w.target) - 1;
+		bw_memcpy(g_w.target, target, n);
+		g_w.target[n] = 0;
+	}
+	g_w.size = size;
+	g_w.chunk = WEB_CHUNK;
+	g_w.next = 0;
+	g_w.state = WS_OPEN;
+
+	/* a completed dummy job id so the page's waitJob() returns at once */
+	job_new("write-open");
+	job_done(0, NULL);
+
+	bsnprintf(g_json, sizeof(g_json), "{\"job\":%u,\"id\":%u,\"chunk\":%u}",
+	          g_job.id, g_w.id, g_w.chunk);
+	r->code = 202;
+	r->ctype = "application/json";
+	r->body = (const uint8_t *)g_json;
+	r->len = (uint32_t)bw_strlen(g_json);
+	return 1;
+}
+
+static int h_write_chunk(const char *path, const uint8_t *body, uint32_t body_len,
+                         struct web_resp *r)
+{
+	uint32_t off = 0, id = 0;
+	const char *p = path + 11; /* after "/api/write/" */
+
+	while (*p >= '0' && *p <= '9') { id = id * 10 + (uint32_t)(*p - '0'); p++; }
+	if (query_u32(path, "offset", &off) || !id) {
+		r->code = 400;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)"{\"error\":\"missing offset\"}";
+		r->len = 25;
+		return 1;
+	}
+	if (g_w.state != WS_OPEN || g_w.id != id) {
+		r->code = 409;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)"{\"error\":\"no such write session\"}";
+		r->len = 33;
+		return 1;
+	}
+	if (off != g_w.next || off + body_len > g_w.size) {
+		r->code = 400;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)"{\"error\":\"bad chunk offset\"}";
+		r->len = 30;
+		return 1;
+	}
+	bw_memcpy((void *)(WEB_STAGE_ADDR + off), body, body_len);
+	g_w.next += body_len;
+
+	bsnprintf(g_json, sizeof(g_json), "{\"job\":0}");
+	r->code = 200;
+	r->ctype = "application/json";
+	r->body = (const uint8_t *)g_json;
+	r->len = (uint32_t)bw_strlen(g_json);
+	return 1;
+}
+
+static int h_job(const char *body, struct web_resp *r)
+{
+	char op[24] = "";
+
+	if (json_get_str(body, "op", op, sizeof(op))) {
+		r->code = 400;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)"{\"error\":\"missing op\"}";
+		r->len = 21;
+		return 1;
+	}
+
+	if (bw_strcmp(op, "write-commit") == 0) {
+		uint32_t id = 0;
+		json_get_u32(body, "id", &id);
+		if (g_w.state != WS_OPEN || g_w.id != id) {
+			r->code = 409;
+			r->ctype = "application/json";
+			r->body = (const uint8_t *)"{\"error\":\"no such write session\"}";
+			r->len = 33;
+			return 1;
+		}
+		job_new("write-commit");
+		g_job.state = JOB_RUNNING;
+		{
+			int rc = do_commit();
+			job_done(rc ? -1 : 0, rc ? "commit failed" : NULL);
+			g_w.state = rc ? WS_FAILED : WS_DONE;
+		}
+		bsnprintf(g_json, sizeof(g_json), "{\"job\":%u}", g_job.id);
+		r->code = 200;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)g_json;
+		r->len = (uint32_t)bw_strlen(g_json);
+		return 1;
+	}
+	if (bw_strcmp(op, "write-abort") == 0) {
+		uint32_t id = 0;
+		json_get_u32(body, "id", &id);
+		if (g_w.id == id) g_w.state = WS_NONE;
+		job_new("write-abort");
+		job_done(0, NULL);
+		bsnprintf(g_json, sizeof(g_json), "{\"job\":%u}", g_job.id);
+		r->code = 200;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)g_json;
+		r->len = (uint32_t)bw_strlen(g_json);
+		return 1;
+	}
+	if (bw_strcmp(op, "backup-cancel") == 0) {
+		g_b.state = BK_NONE;
+		job_new("backup-cancel");
+		job_done(0, NULL);
+		bsnprintf(g_json, sizeof(g_json), "{\"job\":%u}", g_job.id);
+		r->code = 200;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)g_json;
+		r->len = (uint32_t)bw_strlen(g_json);
+		return 1;
+	}
+	if (bw_strcmp(op, "ubi-attach") == 0) {
+		int ready = 0;
+		ubi_get_status(&ready, NULL, NULL, NULL, NULL);
+		job_new("ubi-attach");
+		job_done(ready ? 0 : -1, ready ? NULL : "UBI 未就绪");
+		bsnprintf(g_json, sizeof(g_json), "{\"job\":%u}", g_job.id);
+		r->code = 200;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)g_json;
+		r->len = (uint32_t)bw_strlen(g_json);
+		return 1;
+	}
+	if (bw_strcmp(op, "ubi-rebuild") == 0) {
+		char msg[160];
+		int rc;
+		job_new("ubi-rebuild");
+		g_job.state = JOB_RUNNING;
+		rc = ubi_rebuild_partition(msg, sizeof(msg));
+		log_add(msg); log_add("\n");
+		job_done(rc ? -1 : 0, rc ? msg : NULL);
+		bsnprintf(g_json, sizeof(g_json), "{\"job\":%u}", g_job.id);
+		r->code = 200;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)g_json;
+		r->len = (uint32_t)bw_strlen(g_json);
+		return 1;
+	}
+	if (bw_strcmp(op, "reset") == 0) {
+		job_new("reset");
+		job_done(0, NULL);
+		bsnprintf(g_json, sizeof(g_json), "{\"job\":%u}", g_job.id);
+		r->code = 200;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)g_json;
+		r->len = (uint32_t)bw_strlen(g_json);
+		return 1;
+	}
+	if (bw_strcmp(op, "command") == 0) {
+		job_new("command");
+		job_done(-1, "命令行暂未实现");
+		bsnprintf(g_json, sizeof(g_json), "{\"job\":%u}", g_job.id);
+		r->code = 200;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)g_json;
+		r->len = (uint32_t)bw_strlen(g_json);
+		return 1;
+	}
+
+	r->code = 400;
+	r->ctype = "application/json";
+	r->body = (const uint8_t *)"{\"error\":\"unknown op\"}";
+	r->len = 22;
+	return 1;
+}
+
+static int h_backup_open(const char *body, struct web_resp *r)
+{
+	char kind[8] = "", target[64] = "";
+	int idx;
+
+	if (json_get_str(body, "kind", kind, sizeof(kind)) ||
+	    json_get_str(body, "target", target, sizeof(target))) {
+		r->code = 400;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)"{\"error\":\"invalid backup request\"}";
+		r->len = 31;
+		return 1;
+	}
+	if (bw_strcmp(kind, "mtd") != 0) {
+		r->code = 400;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)"{\"error\":\"only mtd backup supported now\"}";
+		r->len = 38;
+		return 1;
+	}
+	idx = mtd_index_by_name(target);
+	if (idx < 0) {
+		r->code = 404;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)"{\"error\":\"no such mtd\"}";
+		r->len = 23;
+		return 1;
+	}
+	bw_memset(&g_b, 0, sizeof(g_b));
+	g_b.id = ++g_b_ids;
+	g_b.mtd_idx = idx;
+	g_b.state = BK_READY;
+	g_b.size = web_prepare_mtd_backup(idx);
+	bsnprintf(g_b.name, sizeof(g_b.name), "%s.bin", target);
+
+	job_new("backup");
+	job_done(0, NULL);
+	bsnprintf(g_json, sizeof(g_json), "{\"job\":%u}", g_job.id);
+	r->code = 200;
+	r->ctype = "application/json";
+	r->body = (const uint8_t *)g_json;
+	r->len = (uint32_t)bw_strlen(g_json);
+	return 1;
+}
+
+static int h_backup_get(const char *path, struct web_resp *r)
+{
+	uint32_t id = 0;
+	const char *p = path + 12;
+	while (*p >= '0' && *p <= '9') { id = id * 10 + (uint32_t)(*p - '0'); p++; }
+	if (!id || g_b.state != BK_READY || g_b.id != id) {
+		r->code = 404;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)"{\"error\":\"no such backup\"}";
+		r->len = 25;
+		return 1;
+	}
+	r->code = 200;
+	r->ctype = "application/octet-stream";
+	r->extra_hdr = "Content-Disposition: attachment; filename=\"backup.bin\"\r\n";
+	r->body = NULL;
+	r->len = g_b.size;
+	r->stream_mtd = g_b.mtd_idx;
+	return 1;
+}
+
+/* ---- entry ---- */
+int webapi_handle(const char *method, const char *path,
+                  const uint8_t *body, uint32_t body_len,
+                  struct web_resp *r)
+{
+	bw_memset(r, 0, sizeof(*r));
+	r->stream_mtd = -1;
+
+	if (bw_strcmp(method, "GET") == 0 && bw_strcmp(path, "/") == 0) {
+		r->code = 200;
+		r->ctype = "text/html; charset=utf-8";
+		r->extra_hdr = "Content-Encoding: gzip\r\n";
+		r->body = page_html_gz;
+		r->len = PAGE_HTML_GZ_LEN;
+		return 1;
+	}
+	if (bw_strcmp(method, "GET") == 0) {
+		if (bw_strcmp(path, "/api/status") == 0) return h_status(r);
+		if (bw_strcmp(path, "/api/info") == 0) return h_info(r);
+		if (bw_strncmp(path, "/api/log", 8) == 0) return h_log(path, r);
+		if (bw_strcmp(path, "/api/env") == 0) return h_env(r);
+		if (bw_strncmp(path, "/api/backup/", 12) == 0) return h_backup_get(path, r);
+	}
+	if (bw_strcmp(method, "POST") == 0) {
+		char bcopy[2048];
+		uint32_t n = body_len < sizeof(bcopy) - 1 ? body_len : sizeof(bcopy) - 1;
+		bw_memcpy(bcopy, body, n);
+		bcopy[n] = 0;
+
+		if (bw_strncmp(path, "/api/write/", 11) == 0)
+			return h_write_chunk(path, body, body_len, r);
+		if (bw_strcmp(path, "/api/write") == 0) return h_write_open(bcopy, r);
+		if (bw_strcmp(path, "/api/job") == 0) return h_job(bcopy, r);
+		if (bw_strcmp(path, "/api/backup") == 0) return h_backup_open(bcopy, r);
+	}
+	return 0;
+}

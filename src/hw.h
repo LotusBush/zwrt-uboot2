@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdarg.h>
 
 /* Memory map */
 #define FIT_LOAD_ADDR		0x8c000000UL
@@ -297,6 +298,7 @@ void uart_puts(const char *s);
 void uart_flush(void);
 void bprintf(const char *fmt, ...);
 int bsnprintf(char *buf, size_t sz, const char *fmt, ...);
+int bvsnprintf(char *buf, size_t sz, const char *fmt, va_list ap);
 
 void gpio_init(void);
 int gpio_get(uint32_t pin);

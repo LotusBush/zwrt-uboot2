@@ -23,6 +23,11 @@ struct loader_board {
 	uint32_t env_size;        /* e.g. 0x20000  */
 	const uint8_t *env_template;
 	uint32_t env_template_len;/* e.g. 809 (CRC32 already embedded) */
+
+	/* Flash geometry + loader slot */
+	uint32_t flash_size;      /* total NAND bytes */
+	uint32_t loader_phys;     /* U-Boot loader slot offset */
+	uint32_t loader_max;      /* loader slot max bytes */
 };
 
 /* Active board, selected at build time via -DBOARD_xxx */

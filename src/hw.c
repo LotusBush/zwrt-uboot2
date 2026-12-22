@@ -282,6 +282,17 @@ int bsnprintf(char *buf, size_t sz, const char *fmt, ...)
 	return (int)ctx.len;
 }
 
+int bvsnprintf(char *buf, size_t sz, const char *fmt, va_list ap)
+{
+	struct out_ctx ctx = { buf, sz, 0 };
+	bvformat(&ctx, fmt, ap);
+	if (sz > 0) {
+		size_t nul = (ctx.len < sz) ? ctx.len : (sz - 1);
+		buf[nul] = '\0';
+	}
+	return (int)ctx.len;
+}
+
 /* ---------- GPIO & LEDs ---------- */
 #define GPIO_DIR(b)		(GPIO_BASE + ((b) * 0x40U) + 0x00U)
 #define GPIO_IN_VAL(b)		(GPIO_BASE + ((b) * 0x40U) + 0x14U)
