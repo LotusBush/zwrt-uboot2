@@ -272,7 +272,21 @@ loader_mmu_enable:
 	mrs	x27, CurrentEL
 	lsr	x27, x27, #2
 	DBGCHAR 'M'
-	bl	dcache_clean_inval_all_sw
+	/* If the previous stage already enabled the MMU, keep its tables. */
+	cmp	x27, #3
+	b.eq	71f
+	cmp	x27, #2
+	b.eq	72f
+	mrs	x4, sctlr_el1
+	b	70f
+71:	mrs	x4, sctlr_el3
+	b	70f
+72:	mrs	x4, sctlr_el2
+70:	tst	x4, #1
+	b.eq	73f
+	DBGCHAR 'S'
+	b	74f
+73:	bl	dcache_clean_inval_all_sw
 	DBGCHAR '1'
 	/* Turn off whatever MMU/caches the previous stage left on. */
 	cmp	x27, #3
@@ -370,7 +384,7 @@ loader_mmu_enable:
 	dsb	sy
 	isb
 	DBGCHAR '5'
-	ldp	x29, x30, [sp], #16
+74:	ldp	x29, x30, [sp], #16
 	ldp	x27, x28, [sp], #16
 	ldp	x25, x26, [sp], #16
 	ldp	x23, x24, [sp], #16

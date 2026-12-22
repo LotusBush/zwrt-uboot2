@@ -116,6 +116,16 @@ int loader_main(int argc, char *const argv[])
 		bprintf("\n[SG350H] entry at EL%llu\n",
 		        (unsigned long long)((el >> 2) & 3U));
 	}
+	{
+		uint64_t el, sctlr = 0;
+		__asm__ volatile("mrs %0, CurrentEL" : "=r"(el));
+		el = (el >> 2) & 3U;
+		if (el == 3) __asm__ volatile("mrs %0, SCTLR_EL3" : "=r"(sctlr));
+		else if (el == 2) __asm__ volatile("mrs %0, SCTLR_EL2" : "=r"(sctlr));
+		else __asm__ volatile("mrs %0, SCTLR_EL1" : "=r"(sctlr));
+		bprintf("[SG350H] SCTLR_EL%llu=0x%llx\n",
+		        (unsigned long long)el, (unsigned long long)sctlr);
+	}
 	{ extern void loader_fault_init(void); loader_fault_init(); }
 	bprintf("[SG350H] fault vectors ready\n");
 	{ extern void loader_mmu_enable(void); loader_mmu_enable(); }
