@@ -321,6 +321,28 @@ static void tx_reclaim(void)
 	}
 }
 
+static void eth_tx_send(int port, const uint8_t *frame, uint32_t len);
+
+/* Announce 192.168.0.1 -> our MAC on link-up so a static-IP host can ping
+ * immediately without waiting for ARP resolution / retries. */
+static void send_gratuitous_arp(int port)
+{
+	static const uint8_t bcast[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+	uint8_t frame[42];
+	bw_memcpy(frame, bcast, 6);
+	bw_memcpy(frame + 6, g_mac, 6);
+	frame[12] = 0x08; frame[13] = 0x06;
+	frame[14] = 0; frame[15] = 1;
+	frame[16] = 0x08; frame[17] = 0x00;
+	frame[18] = 6; frame[19] = 4;
+	frame[20] = 0; frame[21] = 1;
+	bw_memcpy(frame + 22, g_mac, 6);
+	be32_w(frame + 28, IP_ADDR_1_1);
+	bw_memcpy(frame + 32, bcast, 6);
+	be32_w(frame + 36, IP_ADDR_1_1);
+	eth_tx_send(port, frame, sizeof(frame));
+}
+
 static void phy_poll_once(void)
 {
 	int i;
@@ -357,6 +379,7 @@ static void phy_poll_once(void)
 							i + 1,
 							spd == 2 ? "1000M" : (spd == 1 ? "100M" : "10M"),
 							dpx ? "full" : "half");
+					send_gratuitous_arp(i);
 				}
 			} else {
 				mmio_w32(ZX32_SMAC_BASE(i),

@@ -781,7 +781,6 @@ static void handle_arp(int port, const uint8_t *pkt, uint32_t len)
 	    arp[4] != 6 || arp[5] != 4 || be16_r(arp + 6) != 1)
 		return;
 	tpa = be32_r(arp + 24);
-	bprintf("[ARP] rx req LAN%d tpa=0x%08x\n", port + 1, tpa);
 	if (!is_our_ip(tpa))
 		return;
 	spa = be32_r(arp + 14);
@@ -797,7 +796,6 @@ static void handle_arp(int port, const uint8_t *pkt, uint32_t len)
 	be32_w(reply + 38, spa);
 
 	eth_tx_send(port, reply, sizeof(reply));
-	bprintf("[ARP] tx reply LAN%d\n", port + 1);
 }
 
 static void handle_icmp(int port, const uint8_t *eth_src, uint32_t src_ip,
@@ -807,7 +805,6 @@ static void handle_icmp(int port, const uint8_t *eth_src, uint32_t src_ip,
 	uint16_t csum;
 	if (icmp_len < 8 || icmp_len > sizeof(buf) || icmp[0] != 8 || icmp[1] != 0)
 		return;
-	bprintf("[ICMP] rx echo from 0x%08x port=%d\n", src_ip, port);
 	bw_memcpy(buf, icmp, icmp_len);
 	buf[0] = 0; /* Echo Reply */
 	buf[2] = 0;
@@ -816,7 +813,6 @@ static void handle_icmp(int port, const uint8_t *eth_src, uint32_t src_ip,
 	buf[2] = (uint8_t)(csum >> 8);
 	buf[3] = (uint8_t)csum;
 	send_ipv4_pkt(port, eth_src, dst_ip, src_ip, 1, buf, icmp_len);
-	bprintf("[ICMP] tx reply\n");
 }
 
 static void handle_dhcp(int port, const uint8_t *udp, uint32_t udp_len)
@@ -861,8 +857,6 @@ static void handle_dhcp(int port, const uint8_t *udp, uint32_t udp_len)
 	else
 		return;
 
-	bprintf("[DHCP] rx msg=%u port=%d flags=0x%04x\n", msg_type, port,
-	        (unsigned)((bootp[10] << 8) | bootp[11]));
 	flags = (uint16_t)((bootp[10] << 8) | bootp[11]);
 	bw_memset(resp, 0, sizeof(resp));
 	d = resp + 8;
@@ -897,7 +891,6 @@ static void handle_dhcp(int port, const uint8_t *udp, uint32_t udp_len)
 		/* RFC 2131: unicast to chaddr unless client set broadcast flag */
 		send_ipv4_pkt(port, (flags & 0x8000U) ? bcast : (bootp + 28),
 		              IP_ADDR_1_1, 0xffffffffU, 17, resp, tot_udp);
-		bprintf("[DHCP] tx msg=%u yiaddr=192.168.0.100\n", out_type);
 	}
 }
 
