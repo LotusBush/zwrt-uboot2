@@ -1,6 +1,6 @@
 # g7615-loader 通用框架架构
 
-裸机 standalone loader（无 U-Boot DM/env/cmd/shell），约 26KB。被原厂 U-Boot
+裸机 standalone loader（无 U-Boot DM/env/cmd/shell），约 96KB。被原厂 U-Boot
 `bootm` 加载，自己完成 FIT 解析→gzip 解压→跳转引导 ZWRT。
 
 ## 分层
@@ -38,3 +38,9 @@
 cd src && make                         # 默认 G7615 OEM（含 env）
 cd src && make CFLAGS="... -DBOARD_GENERIC"   # 第三方设备（无 env）
 ```
+
+## 刷写门控与退路红线
+
+详见 [FLASH_GATE.md](FLASH_GATE.md)：仅固件 DTB 中未标 `read-only` 的分区可写
+（ZWRT 官方布局仅 `kernel@0x7700000` 8M 与 `ubi@0x7f00000` 128M），其余一律拒写，
+保证 env 覆写失败时原厂系统仍可免拆机兜底。

@@ -224,6 +224,67 @@ static void jb_str(struct jb *j, const char *s)
 static char g_json[16384];
 static void backup_poll(void);
 
+/* ---- firmware DTB + FLASH GATE ---- */
+static uint32_t wbe32(const uint8_t *p)
+{
+	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+	       ((uint32_t)p[2] << 8) | p[3];
+}
+
+/* Load the DTB of the currently installed kernel FIT (probe kernel slots). */
+static int load_current_dtb(uint8_t *dtb, uint32_t max, uint32_t *dtb_len)
+{
+	const struct loader_board *bd = board_get();
+	uint8_t *fit = (uint8_t *)0x88000000UL;
+	int i;
+
+	for (i = 0; i < bd->nr_kern_slots; i++) {
+		uint32_t o = bd->kern_slots[i];
+		uint32_t total, pg, npg;
+		if (nand_read_page(o / NAND_BLOCK_SIZE, 0, fit) != 0)
+			continue;
+		if (wbe32(fit) != 0xd00dfeedU)
+			continue;
+		total = wbe32(fit + 4);
+		if (total < 64 || total > bd->kern_slot_size[i])
+			continue;
+		npg = (total + NAND_PAGE_SIZE - 1) / NAND_PAGE_SIZE;
+		for (pg = 1; pg < npg; pg++) {
+			if (nand_read_page(o / NAND_BLOCK_SIZE + pg / NAND_PAGES_PER_BLK,
+			                   pg % NAND_PAGES_PER_BLK,
+			                   fit + pg * NAND_PAGE_SIZE) != 0)
+				break;
+		}
+		if (pg < npg)
+			continue;
+		{
+			uint32_t fo = 0, fl = 0;
+			if (fit_extract_fdt(fit, total, &fo, &fl) != 0)
+				continue;
+			if (fl > max)
+				fl = max;
+			bw_memcpy(dtb, fit + fo, fl);
+			*dtb_len = fl;
+			return 0;
+		}
+	}
+	return -1;
+}
+
+/* FLASH GATE (red line): only ranges inside non-read-only DTB partitions may
+ * be written. Fail closed if DTB cannot be parsed. */
+static int gate_current(uint32_t off, uint32_t size, char *msg, size_t msg_sz)
+{
+	static uint8_t dtb[0x8000];
+	uint32_t dl = 0;
+
+	if (load_current_dtb(dtb, sizeof(dtb), &dl) != 0) {
+		bsnprintf(msg, msg_sz, "门控: 读不到当前固件 DTB，拒绝写入");
+		return -1;
+	}
+	return su_gate_range(dtb, dl, off, size, msg, msg_sz);
+}
+
 /* ---- storage helpers ---- */
 static int mtd_index_by_name(const char *name)
 {
@@ -284,13 +345,25 @@ static int do_commit(void)
 			rc = -1;
 			bsnprintf(msg, sizeof(msg), "没有分区 %s", g_w.target);
 		} else {
-			rc = mtd_restore_partition((uint32_t)idx,
-			                           (const uint8_t *)WEB_STAGE_ADDR,
-			                           g_w.size, msg, sizeof(msg));
+			uint32_t cnt = 0;
+			const struct mtd_info_entry *t = get_mtd_table(&cnt);
+			if (gate_current(t[idx].offset, t[idx].size,
+			                 msg, sizeof(msg)) != 0) {
+				rc = -1;
+			} else {
+				rc = mtd_restore_partition((uint32_t)idx,
+				                           (const uint8_t *)WEB_STAGE_ADDR,
+				                           g_w.size, msg, sizeof(msg));
+			}
 		}
 	} else if (bw_strcmp(g_w.op, "nand") == 0) {
-		rc = mtd_restore_partition(0, (const uint8_t *)WEB_STAGE_ADDR,
-		                           g_w.size, msg, sizeof(msg));
+		/* whole-flash restore touches read-only partitions -> gate refuses */
+		if (gate_current(0, board_get()->flash_size, msg, sizeof(msg)) != 0) {
+			rc = -1;
+		} else {
+			rc = mtd_restore_partition(0, (const uint8_t *)WEB_STAGE_ADDR,
+			                           g_w.size, msg, sizeof(msg));
+		}
 	} else if (bw_strcmp(g_w.op, "ram") == 0) {
 		/* staged image at WEB_STAGE_ADDR: boot it directly */
 		rc = fit_boot_ram((void *)WEB_STAGE_ADDR);
@@ -549,47 +622,14 @@ static int h_write_chunk(const char *path, const uint8_t *body, uint32_t body_le
 }
 
 
-static uint32_t wbe32(const uint8_t *p)
-{
-	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
-	       ((uint32_t)p[2] << 8) | p[3];
-}
-
-/* Find the current kernel FIT (probe kernel slots) and read its DTB to get
- * the UBI partition range. Returns 0 on success. */
 static int find_current_ubi(uint32_t *ubi_off, uint32_t *ubi_size)
 {
-	const struct loader_board *bd = board_get();
-	uint8_t *fit = (uint8_t *)0x88000000UL;
-	int i;
+	static uint8_t dtb[0x8000];
+	uint32_t dl = 0, ko = 0, ks = 0;
 
-	for (i = 0; i < bd->nr_kern_slots; i++) {
-		uint32_t o = bd->kern_slots[i];
-		uint32_t total, pg, npg;
-		if (nand_read_page(o / NAND_BLOCK_SIZE, 0, fit) != 0)
-			continue;
-		if (wbe32(fit) != 0xd00dfeedU)
-			continue;
-		total = wbe32(fit + 4);
-		if (total < 64 || total > bd->kern_slot_size[i])
-			continue;
-		npg = (total + NAND_PAGE_SIZE - 1) / NAND_PAGE_SIZE;
-		for (pg = 1; pg < npg; pg++) {
-			if (nand_read_page(o / NAND_BLOCK_SIZE + pg / NAND_PAGES_PER_BLK,
-			                   pg % NAND_PAGES_PER_BLK,
-			                   fit + pg * NAND_PAGE_SIZE) != 0)
-				break;
-		}
-		if (pg < npg)
-			continue;
-		{
-			uint32_t fo = 0, fl = 0, ko = 0, ks = 0;
-			if (fit_extract_fdt(fit, total, &fo, &fl) == 0 &&
-			    su_scan_dtb(fit + fo, fl, &ko, &ks, ubi_off, ubi_size) == 0)
-				return 0;
-		}
-	}
-	return -1;
+	if (load_current_dtb(dtb, sizeof(dtb), &dl) != 0)
+		return -1;
+	return su_scan_dtb(dtb, dl, &ko, &ks, ubi_off, ubi_size);
 }
 
 static int h_job(const char *body, struct web_resp *r)
@@ -672,12 +712,16 @@ static int h_job(const char *body, struct web_resp *r)
 		g_job.state = JOB_RUNNING;
 		{
 			uint32_t uo = 0, us = 0;
-			if (find_current_ubi(&uo, &us) == 0 && uo >= 0x500000UL)
+			if (find_current_ubi(&uo, &us) == 0 &&
+			    gate_current(uo, us, msg, sizeof(msg)) == 0)
 				rc = ubi_rebuild_region(uo / NAND_BLOCK_SIZE,
 				                        us / NAND_BLOCK_SIZE,
 				                        msg, sizeof(msg));
-			else
-				rc = ubi_rebuild_partition(msg, sizeof(msg));
+			else {
+				rc = -1;
+				if (!msg[0])
+					bsnprintf(msg, sizeof(msg), "门控: 无法定位可写 UBI 分区");
+			}
 		}
 		log_add(msg); log_add("\n");
 		job_done(rc ? -1 : 0, rc ? msg : NULL);

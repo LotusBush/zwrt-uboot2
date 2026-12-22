@@ -2483,19 +2483,23 @@ static int su_be32(const uint8_t *p)
 	       ((uint32_t)p[2] << 8) | p[3];
 }
 
-/* Scan a DTB's /partitions for the UBI partition (compatible "linux,ubi")
- * and the kernel slot (label "kernel" or kernel1/kernel2 not the UBI one).
- * Returns 0 if both found. */
-int su_scan_dtb(const uint8_t *dtb, uint32_t dtb_len,
-                       uint32_t *kern_off, uint32_t *kern_size,
-                       uint32_t *ubi_off, uint32_t *ubi_size)
+struct su_part {
+	char     label[32];
+	uint32_t off;
+	uint32_t size;
+	int      ro;
+	int      is_ubi;
+};
+
+#define SU_MAX_PARTS 24
+
+/* Parse a DTB's /partitions node into a table. Returns count, or -1. */
+int su_parse_parts(const uint8_t *dtb, uint32_t dtb_len,
+                   struct su_part *out, int max)
 {
 	uint32_t off_dt, off_str, p, end;
-	int depth = 0, in_part = 0, part_depth = 0;
-	uint32_t addr = 0, size = 0;
-	char label[64];
-	int label_len = 0, is_ubi = 0;
-	int have_kern = 0, have_ubi = 0;
+	int depth = 0, in_part = 0, part_depth = 0, n = 0;
+	struct su_part cur;
 
 	if (dtb_len < 64 || su_be32(dtb) != FDT_MAGIC)
 		return -1;
@@ -2515,9 +2519,7 @@ int su_scan_dtb(const uint8_t *dtb, uint32_t dtb_len,
 			if (!in_part && bw_strncmp(nm, "partition@", 10) == 0) {
 				in_part = 1;
 				part_depth = depth;
-				label_len = 0;
-				is_ubi = 0;
-				addr = size = 0;
+				bw_memset(&cur, 0, sizeof(cur));
 			}
 			depth++;
 			p = (p + 4 + nl + 1 + 3) & ~3U;
@@ -2525,16 +2527,8 @@ int su_scan_dtb(const uint8_t *dtb, uint32_t dtb_len,
 			depth--;
 			if (in_part && depth == part_depth) {
 				in_part = 0;
-				if (is_ubi) {
-					*ubi_off = addr;
-					*ubi_size = size;
-					have_ubi = 1;
-				} else if (label_len > 0 &&
-				           bw_strncmp(label, "kernel", 6) == 0) {
-					*kern_off = addr;
-					*kern_size = size;
-					have_kern = 1;
-				}
+				if (cur.size && n < max)
+					out[n++] = cur;
 			}
 			p += 4;
 		} else if (t == FDT_PROP) {
@@ -2544,20 +2538,21 @@ int su_scan_dtb(const uint8_t *dtb, uint32_t dtb_len,
 			const char *pn = (const char *)dtb + off_str + noff;
 			if (in_part) {
 				if (bw_strcmp(pn, "label") == 0) {
-					uint32_t n = plen < 63 ? plen : 63;
-					bw_memcpy(label, val, n);
-					label[n] = 0;
-					label_len = (int)n;
+					uint32_t k = plen < 31 ? plen : 31;
+					bw_memcpy(cur.label, val, k);
+					cur.label[k] = 0;
 				} else if (bw_strcmp(pn, "compatible") == 0) {
 					if (bw_strstr((const char *)val, "linux,ubi"))
-						is_ubi = 1;
+						cur.is_ubi = 1;
+				} else if (bw_strcmp(pn, "read-only") == 0) {
+					cur.ro = 1;
 				} else if (bw_strcmp(pn, "reg") == 0) {
 					if (plen == 8) {
-						addr = su_be32(val);
-						size = su_be32(val + 4);
+						cur.off = su_be32(val);
+						cur.size = su_be32(val + 4);
 					} else if (plen >= 16) {
-						addr = su_be32(val + 4);
-						size = su_be32(val + 12);
+						cur.off = su_be32(val + 4);
+						cur.size = su_be32(val + 12);
 					}
 				}
 			}
@@ -2566,7 +2561,80 @@ int su_scan_dtb(const uint8_t *dtb, uint32_t dtb_len,
 			p += 4;
 		}
 	}
+	return n;
+}
+
+/* Scan a DTB's /partitions for the UBI partition (compatible "linux,ubi")
+ * and the kernel slot (label "kernel" or kernel1/kernel2 not the UBI one).
+ * Returns 0 if both found. */
+int su_scan_dtb(const uint8_t *dtb, uint32_t dtb_len,
+                       uint32_t *kern_off, uint32_t *kern_size,
+                       uint32_t *ubi_off, uint32_t *ubi_size)
+{
+	struct su_part parts[SU_MAX_PARTS];
+	int n = su_parse_parts(dtb, dtb_len, parts, SU_MAX_PARTS);
+	int i, have_kern = 0, have_ubi = 0;
+
+	if (n <= 0)
+		return -1;
+	for (i = 0; i < n; i++) {
+		if (parts[i].is_ubi) {
+			*ubi_off = parts[i].off;
+			*ubi_size = parts[i].size;
+			have_ubi = 1;
+		} else if (bw_strncmp(parts[i].label, "kernel", 6) == 0) {
+			*kern_off = parts[i].off;
+			*kern_size = parts[i].size;
+			have_kern = 1;
+		}
+	}
 	return (have_kern && have_ubi) ? 0 : -1;
+}
+
+/* FLASH GATE (red line): a write range is allowed ONLY if it lies entirely
+ * inside a DTB partition that is NOT marked read-only (e.g. kernel / ubi).
+ * Any overlap with a read-only partition is refused; if the DTB has no
+ * partition table at all the write is refused (fail closed).
+ * Returns 0 if allowed, -1 if refused (msg filled). */
+int su_gate_range(const uint8_t *dtb, uint32_t dtb_len,
+                  uint32_t off, uint32_t size, char *msg, size_t msg_sz)
+{
+	struct su_part parts[SU_MAX_PARTS];
+	int n = su_parse_parts(dtb, dtb_len, parts, SU_MAX_PARTS);
+	int i, ok = 0;
+	uint32_t end;
+
+	if (n <= 0) {
+		bsnprintf(msg, msg_sz, "门控: 无法解析固件分区表，拒绝写入");
+		return -1;
+	}
+	if (size == 0 || off > 0xffffffffU - size) {
+		bsnprintf(msg, msg_sz, "门控: 写入范围无效");
+		return -1;
+	}
+	end = off + size;
+	for (i = 0; i < n; i++) {
+		uint32_t ps = parts[i].off, pe = parts[i].off + parts[i].size;
+		/* overlap check */
+		if (off < pe && end > ps) {
+			if (parts[i].ro) {
+				bsnprintf(msg, msg_sz,
+				          "门控: 目标 0x%x+0x%x 触碰只读分区 %s (0x%x+0x%x)，拒绝写入",
+				          off, size, parts[i].label, parts[i].off, parts[i].size);
+				return -1;
+			}
+		}
+		/* fully contained in a writable partition? */
+		if (!parts[i].ro && off >= ps && end <= pe)
+			ok = 1;
+	}
+	if (!ok) {
+		bsnprintf(msg, msg_sz,
+		          "门控: 目标 0x%x+0x%x 不在任何可写分区内，拒绝写入",
+		          off, size);
+		return -1;
+	}
+	return 0;
 }
 
 /* Write a raw image into a NAND region starting at block `start_blk`,
@@ -2681,11 +2749,15 @@ int flash_sysupgrade_dynamic(const uint8_t *tar, size_t tar_len,
 	bprintf("[SU] DTB: kernel@0x%x(0x%x) ubi@0x%x(0x%x)\n",
 	        k_off, k_size, u_off, u_size);
 
-	/* 3. do not touch reserved area (u-boot/others/loader: < 0x500000) */
-	if (k_off < 0x500000UL || u_off < 0x500000UL) {
-		bsnprintf(msg_buf, msg_sz, "分区占用保留区，拒绝写入");
+	/* 3. FLASH GATE: only partitions not marked read-only in the firmware
+	 *    DTB may be written (ZWRT official: kernel 0x7700000 + ubi 0x7f00000).
+	 *    Everything else (u-boot, cal, oem_kernel1/2, bbt) is refused. */
+	if (su_gate_range(kern_ptr + fdt_off, fdt_len, k_off, k_size,
+	                  msg_buf, msg_sz) != 0)
 		return -1;
-	}
+	if (su_gate_range(kern_ptr + fdt_off, fdt_len, u_off, u_size,
+	                  msg_buf, msg_sz) != 0)
+		return -1;
 
 	/* 4. write kernel FIT raw to kernel slot */
 	if (kern_len > k_size) {
