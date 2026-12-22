@@ -804,10 +804,20 @@ static uint8_t g_env_blk[SG350H_ENV_SIZE];
 int sg350h_env_ensure_bootcmd(void)
 {
 	uint32_t blk = SG350H_ENV_PHYS / NAND_BLOCK_SIZE;
+	uint32_t bd_loader_blk = 0x04300000UL / NAND_BLOCK_SIZE;
 	uint32_t pg, off, wlen;
 	int have_bootcmd = 0, have_orig = 0, changed = 0;
 	uint8_t old_hdr[4];
+	uint8_t hdrpg[NAND_PAGE_SIZE];
 	uint32_t i;
+
+	/* Only point bootcmd at 0x4300000 when a valid uImage loader is
+	 * actually stored there (e.g. RAM-test boot before Web commit). */
+	if (nand_read_page(bd_loader_blk, 0, hdrpg) != 0 ||
+	    be32_r(hdrpg) != 0x27051956U) {
+		bprintf("[ENV] loader slot 0x4300000 empty; keep original bootcmd\n");
+		return 0;
+	}
 
 	for (pg = 0; pg < SG350H_ENV_SIZE / NAND_PAGE_SIZE; pg++) {
 		if (nand_read_page(blk, pg, g_env_blk + pg * NAND_PAGE_SIZE) != 0) {
