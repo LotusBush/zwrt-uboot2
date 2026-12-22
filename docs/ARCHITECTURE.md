@@ -44,3 +44,21 @@ cd src && make CFLAGS="... -DBOARD_GENERIC"   # 第三方设备（无 env）
 详见 [FLASH_GATE.md](FLASH_GATE.md)：仅固件 DTB 中未标 `read-only` 的分区可写
 （ZWRT 官方布局仅 `kernel@0x7700000` 8M 与 `ubi@0x7f00000` 128M），其余一律拒写，
 保证 env 覆写失败时原厂系统仍可免拆机兜底。
+
+## 内核引导交接（2026-12-22 实机打通）
+
+启动链：原厂 U-Boot → NAND loader 槽 `0x320000`（或 TFTP 内存版）→
+FIT@`0x7700000` → 解压内核到 `0x80200000` → EL3(PSCI 常驻)→EL2→EL1
+（SG350H 的 `CONFIG_ARMV8_SWITCH_TO_EL1` 方式，内核在 EL1 用 SMC 调我们的 EL3 PSCI）。
+
+要点（踩过的坑）：
+
+- **FDT 必须在 `jump_kernel()` 之前拷贝到 `FDT_LOAD_ADDR(0x83ff4000)`**。曾把
+  `fdt` 子镜像的拷贝代码留在 `jump_kernel()` 的 `return` 之后，成了死代码；内核
+  `early_init_dt_scan()` 判定 invalid dtb 后会在 `setup_machine_fdt()` 的
+  `while (cpu_relax())` 静默死循环（连 `Booting Linux` 都不打印）。
+- 早期无输出定位手段：`VBAR_EL1` 装 EL1 专用诊断向量（打印 `esr_el1/elr_el1/far_el1`
+  后停机；不能沿用会读 `esr_el3` 的 EL3 向量，那会在 EL1 二次自陷变静默）；
+  内核 `head.S`/`start_kernel` 各 `bl` 点可用 64 字节桩替换，桩内 `smc #0`
+  到 EL3 调试号 `0x83000002`（`w1`=字符）打印——MMU 打开后 UART 不在 idmap，
+  只能走 EL3 打印。
