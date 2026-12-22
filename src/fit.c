@@ -275,6 +275,15 @@ static int fit_boot_from_mem(uint8_t *fit)
 	images = fdt_path(&f, "/images");
 	if (!images) return -1;
 
+	/* fdt data: must be in place BEFORE the kernel starts */
+	img = node_child(&f, images, fname);
+	if (!img) { bprintf("[BOOT] fdt image %s not found\n", fname); return -1; }
+	v = node_prop(&f, img, "data", &ln);
+	if (!v) { bprintf("[BOOT] no fdt data\n"); return -1; }
+	dlen = ln;
+	bw_memcpy((void *)FDT_LOAD_ADDR, v, dlen < 0x20000 ? dlen : 0x20000);
+	bprintf("[BOOT] fdt %lu bytes @0x%x\n", dlen, FDT_LOAD_ADDR);
+
 	/* kernel data */
 	img = node_child(&f, images, kname);
 	if (!img) { bprintf("[BOOT] kernel image %s not found\n", kname); return -1; }
@@ -299,16 +308,6 @@ static int fit_boot_from_mem(uint8_t *fit)
 		jump_kernel(entry, load, FDT_LOAD_ADDR);
 		return 0; /* not reached */
 	}
-
-	/* fdt data */
-	img = node_child(&f, images, fname);
-	if (!img) { bprintf("[BOOT] fdt image %s not found\n", fname); return -1; }
-	v = node_prop(&f, img, "data", &ln);
-	if (!v) return -1;
-	bw_memcpy((void *)FDT_LOAD_ADDR, v, ln < 0x20000 ? ln : 0x20000);
-	dlen = ln;
-	bprintf("[BOOT] fdt %lu bytes @0x%x\n", dlen, FDT_LOAD_ADDR);
-
 }
 
 /* Extract the fdt subimage blob (offset/len) from a raw FIT. */
