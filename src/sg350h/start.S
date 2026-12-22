@@ -211,10 +211,87 @@ g7615_el2_cont:
  * cached speed instead of ~2 MB/s device-memory speed.  Works at whatever
  * EL the previous stage entered us in (zxboot usually leaves us at EL2). */
 	.section .text, "ax"
+	.global dcache_clean_inval_all_sw
+dcache_clean_inval_all_sw:
+	mrs	x10, clidr_el1
+	mov	x11, #0
+1:	add	x12, x11, x11, lsl #1
+	lsr	x12, x10, x12
+	and	x12, x12, #7
+	cbz	x12, 4f
+	lsl	x13, x11, #1
+	msr	csselr_el1, x13
+	isb
+	mrs	x14, ccsidr_el1
+	and	x15, x14, #7
+	add	x15, x15, #4
+	ubfx	x17, x14, #13, #15
+	ubfx	x18, x14, #3, #10
+	add	x22, x18, #1
+	clz	x23, x22
+	mov	x24, #63
+	sub	x24, x24, x23
+	add	x25, x24, x15
+	mov	x26, x17
+2:	mov	x19, x18
+3:	lsl	x20, x26, x25
+	lsl	x21, x19, x15
+	orr	x20, x20, x21
+	lsl	x21, x11, #1
+	orr	x20, x20, x21
+	dc	cisw, x20
+	subs	x19, x19, #1
+	b.ge	3b
+	subs	x26, x26, #1
+	b.ge	2b
+	add	x11, x11, #1
+	cmp	x11, #7
+	b.lt	1b
+4:	dsb	sy
+	isb
+	ret
+
+	.section .text, "ax"
 	.global loader_mmu_enable
 loader_mmu_enable:
+	stp	x19, x20, [sp, #-16]!
+	stp	x21, x22, [sp, #-16]!
+	stp	x23, x24, [sp, #-16]!
+	stp	x25, x26, [sp, #-16]!
+	stp	x29, x30, [sp, #-16]!
 	mrs	x0, CurrentEL
 	lsr	x0, x0, #2
+	/* Flush whatever caches the previous stage left on, then run with
+	 * MMU/caches off while we build the identity tables. */
+	bl	dcache_clean_inval_all_sw
+	cmp	x0, #3
+	b.eq	9f
+	cmp	x0, #2
+	b.eq	8f
+	mov	x5, #0x1005
+	mrs	x4, sctlr_el1
+	bic	x4, x4, x5
+	msr	sctlr_el1, x4
+	tlbi	vmalle1
+	dsb	sy
+	isb
+	b	10f
+8:	mov	x5, #0x1005
+	mrs	x4, sctlr_el2
+	bic	x4, x4, x5
+	msr	sctlr_el2, x4
+	tlbi	alle2
+	dsb	sy
+	isb
+	b	10f
+9:	mov	x5, #0x1005
+	mrs	x4, sctlr_el3
+	bic	x4, x4, x5
+	msr	sctlr_el3, x4
+	tlbi	alle3
+	dsb	sy
+	isb
+10:
 	adrp	x1, loader_l1_ttb
 	add	x1, x1, :lo12:loader_l1_ttb
 	mov	x2, #0
@@ -249,6 +326,11 @@ loader_mmu_enable:
 	tlbi	vmalle1
 	dsb	sy
 	isb
+	ldp	x29, x30, [sp], #16
+	ldp	x25, x26, [sp], #16
+	ldp	x23, x24, [sp], #16
+	ldp	x21, x22, [sp], #16
+	ldp	x19, x20, [sp], #16
 	ret
 2:	/* EL2 */
 	ldr	x3, =0x200803519
@@ -262,6 +344,11 @@ loader_mmu_enable:
 	orr	x4, x4, x5
 	msr	sctlr_el2, x4
 	isb
+	ldp	x29, x30, [sp], #16
+	ldp	x25, x26, [sp], #16
+	ldp	x23, x24, [sp], #16
+	ldp	x21, x22, [sp], #16
+	ldp	x19, x20, [sp], #16
 	ret
 3:	/* EL3: PS field at [20:16] instead of IPS at [34:32] */
 	ldr	x3, =0x23119
@@ -275,6 +362,11 @@ loader_mmu_enable:
 	orr	x4, x4, x5
 	msr	sctlr_el3, x4
 	isb
+	ldp	x29, x30, [sp], #16
+	ldp	x25, x26, [sp], #16
+	ldp	x23, x24, [sp], #16
+	ldp	x21, x22, [sp], #16
+	ldp	x19, x20, [sp], #16
 	ret
 
 	.section .bss
