@@ -192,7 +192,8 @@ g7615_el2_cont:
 	msr	vbar_el1, x6
 	mov	x6, #((1 << 31) | (1 << 29))	/* RW AArch64, HCD disabled */
 	msr	hcr_el2, x6
-	msr	elr_el2, x9
+	adr	x6, el1_tramp
+	msr	elr_el2, x6
 	mov	x6, #0x3c5		/* EL1h, DAIF masked */
 	msr	spsr_el2, x6
 	mov	x0, x10			/* dtb in x0 */
@@ -202,3 +203,15 @@ g7615_el2_cont:
 	dsb	sy
 	isb
 	eret
+
+/* EL1 trampoline: mark 'K' then jump to the kernel entry in x9. */
+	.section .text, "ax"
+	.global el1_tramp
+el1_tramp:
+	ldr	x11, =0x10d0d000
+1:	ldr	w12, [x11, #0x14]
+	tst	w12, #0x20
+	b.ne	1b
+	mov	w12, #'K'
+	str	w12, [x11, #0x04]
+	br	x9
