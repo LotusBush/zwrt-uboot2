@@ -164,6 +164,15 @@ el3_vectors:
 
 	.align 2
 el3_smc:
+	/* direct UART marker 'S' so we can see SMCs from the kernel */
+	ldr	x7, =0x10d0d000
+1:
+	ldr	w8, [x7, #0x14]
+	tbz	w8, #5, 2f
+	b	1b
+2:
+	mov	w8, #'S'
+	str	w8, [x7, #0x04]
 	mov	x5, x0
 	ldr	x6, =0x84000000		/* PSCI_VERSION */
 	cmp	x5, x6

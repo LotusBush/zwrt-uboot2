@@ -138,7 +138,8 @@ static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 	bprintf("[BOOT] CurrentEL=EL%llu SCR_EL3=0x%llx VBAR_EL3=0x%llx\n",
 	        (unsigned long long)((el >> 2) & 3U),
 	        (unsigned long long)scr, (unsigned long long)vbar);
-	(void)el3_vectors;
+	bprintf("[BOOT] installing EL3 vectors @0x%llx and eret to EL2\n",
+	        (unsigned long long)(uintptr_t)&el3_vectors);
 	dcache_clean_range((void *)FIT_BUF_ADDR, FIT_MAX_SIZE);
 	dcache_clean_range((void *)load, KERNEL_MAX_SIZE);
 	dcache_clean_range((void *)fdt, 0x20000);
