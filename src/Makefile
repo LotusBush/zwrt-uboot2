@@ -9,7 +9,7 @@ CFLAGS := -Os -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie
 ZCFLAGS := $(CFLAGS) -include zlib/zlib_pre.h
 LDFLAGS := -nostdlib -static -T boot.ld
 
-OBJS := start.o hw.o main.o fit.o gunzip.o board.o flash.o eth_httpd.o webapi.o ubi_flash.o zlib/inflate.o zlib/inftrees.o zlib/inffast.o zlib/zutil.o
+OBJS := start.o psci_loader.o psci_board.o hw.o main.o fit.o gunzip.o board.o flash.o eth_httpd.o webapi.o ubi_flash.o zlib/inflate.o zlib/inftrees.o zlib/inffast.o zlib/zutil.o
 
 all: loader.uImage
 
@@ -19,6 +19,9 @@ HEADERS := $(wildcard *.h)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 start.o: start.S
+	$(CC) $(CFLAGS) -c $< -o $@
+
+psci_loader.o: psci_loader.S
 	$(CC) $(CFLAGS) -c $< -o $@
 
 zlib/%.o: zlib/%.c

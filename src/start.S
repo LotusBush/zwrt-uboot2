@@ -136,61 +136,6 @@ read_cntpct:
 	mrs	x0, cntpct_el0
 	ret
 
-/* Minimal EL3 exception vectors with PSCI SMC handler. Kernel boots at EL2
- * and issues SMC to EL3 for PSCI_VERSION / CPU_ON / SYSTEM_RESET etc. */
-	.section .text.vectors, "ax"
-	.align 11
-	.global el3_vectors
-el3_vectors:
-	.macro VEC l
-	.align 7
-	b	\l
-	.endm
-	VEC el3_bad
-	VEC el3_bad
-	VEC el3_bad
-	VEC el3_bad
-	VEC el3_bad
-	VEC el3_bad
-	VEC el3_bad
-	VEC el3_bad
-	VEC el3_smc			/* lower EL AArch64 sync (SMC) */
-	VEC el3_bad
-	VEC el3_bad
-	VEC el3_bad
-	VEC el3_bad
-	VEC el3_bad
-	VEC el3_bad
-	VEC el3_bad
-
-	.align 2
-el3_smc:
-	mov	x5, x0
-	ldr	x6, =0x84000000		/* PSCI_VERSION */
-	cmp	x5, x6
-	b.eq	1f
-	ldr	x6, =0xc4000003		/* CPU_ON */
-	cmp	x5, x6
-	b.eq	2f
-	ldr	x6, =0x84000004		/* AFFINITY_INFO */
-	cmp	x5, x6
-	b.eq	2f
-	ldr	x6, =0xc4000004
-	cmp	x5, x6
-	b.eq	2f
-	ldr	x6, =0x8400000f		/* PSCI_FEATURES */
-	cmp	x5, x6
-	b.eq	2f
-	b	2f			/* SYSTEM_RESET/OFF etc: NI */
-1:
-	mov	x0, #0x20000		/* PSCI v0.2 */
-	eret
-2:
-	ldr	x0, =0xffffffa1		/* ARM_PSCI_RET_NI (-95) */
-	eret
-el3_bad:
-	wfe
-	b	el3_bad
 
 /* Boot the kernel exactly like SG350H's U-Boot with
  * CONFIG_ARMV8_SWITCH_TO_EL1=y: EL3 -> EL2 -> EL1, kernel runs at EL1
@@ -210,9 +155,9 @@ boot_kernel_el1:
 	msr	sctlr_el2, x6
 	mov	x6, sp
 	msr	sp_el2, x6
-	/* Keep OEM VBAR_EL3 for PSCI; give EL2 our own vectors so any
-	 * early exception prints a marker instead of silently hanging. */
-	ldr	x6, =el3_vectors
+	/* Keep our complete EL3 PSCI vectors in vbar_el3 and migrate
+	 * them to vbar_el2/vbar_el1 (same as U-Boot's switch_to_el2_m). */
+	mrs	x6, vbar_el3
 	msr	vbar_el2, x6
 	mov	x6, #0x531
 	msr	scr_el3, x6
