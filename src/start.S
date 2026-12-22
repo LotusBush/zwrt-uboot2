@@ -190,7 +190,7 @@ g7615_el2_cont:
 	msr	sp_el1, x6
 	mrs	x6, vbar_el2
 	msr	vbar_el1, x6
-	mov	x6, #((1 << 31) | (1 << 29))	/* RW AArch64, HCD disabled */
+	mov	x6, #(1 << 31)		/* HCR_HOST_NVHE_FLAGS on A53: RW only, HCD=0 */
 	msr	hcr_el2, x6
 	adr	x6, el1_tramp
 	msr	elr_el2, x6
