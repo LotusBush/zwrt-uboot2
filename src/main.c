@@ -19,13 +19,26 @@ static int uart_getc_poll(void)
 	return (int)(mmio_r32(UART0_BASE + U_DR) & 0xff);
 }
 
-static int menu_getkey(int timeout_ms)
+/* Hold the RESET key this long during the countdown to enter Web recovery. */
+#define RESET_HOLD_MS 2000
+#define KEY_RESET_HELD (-2)
+
+static int menu_getkey(int timeout_ms, int *held_ms)
 {
 	uint64_t t0 = get_time_ms();
 	for (;;) {
 		int c = uart_getc_poll();
 		if (c >= 0)
 			return c;
+		if (held_ms) {
+			if (gpio_get(GPIO_BTN_RESET) == 0) {
+				*held_ms += 5;
+				if (*held_ms >= RESET_HOLD_MS)
+					return KEY_RESET_HELD;
+			} else {
+				*held_ms = 0;
+			}
+		}
 		if ((get_time_ms() - t0) >= (uint64_t)timeout_ms)
 			return -1;
 		mdelay(5);
@@ -45,7 +58,7 @@ static void menu_draw(int sel, int remain)
 	int i;
 	bprintf("\033[2J\033[H");
 	bprintf("\n");
-	bprintf("  %s Boot Menu\n", board_get()->name);
+	bprintf("  %s Boot Menu\n", hw_get_model_name());
 	bprintf("  ========================================\n");
 	for (i = 0; i < MENU_COUNT; i++)
 		bprintf("  %c [%d] %s\n", i == sel ? '>' : ' ', i, menu_items[i]);
@@ -54,6 +67,7 @@ static void menu_draw(int sel, int remain)
 		bprintf("  Booting system in %d s  (press any key to stop)\n", remain);
 	else
 		bprintf("  UP/DOWN to move, ENTER to select (or press 0-3)\n");
+	bprintf("  Hold RESET 2s for Web recovery\n");
 }
 
 static void run_mode(int sel)
@@ -89,7 +103,7 @@ static void run_mode(int sel)
 int loader_main(int argc, char *const argv[])
 {
 	uint8_t id[4];
-	int sel = 0, remain = 5, key;
+	int sel = 0, remain = 5, key, held = 0;
 
 	(void)argc; (void)argv;
 	if (g_once != 0x474c4f41U) return 0;
@@ -114,9 +128,22 @@ int loader_main(int argc, char *const argv[])
 		}
 	}
 
+	gpio_config_input(GPIO_BTN_RESET);
+	bprintf("[KEY] reset=%d (1=released, 0=pressed)\n",
+	        gpio_get(GPIO_BTN_RESET));
+
 	menu_draw(sel, remain);
 	for (;;) {
-		key = menu_getkey(1000);
+		key = menu_getkey(1000, remain >= 0 ? &held : NULL);
+		if (key == KEY_RESET_HELD) {
+			bprintf("\n[BOOT] RESET key held 2s -> Web recovery\n");
+			held = 0;
+			remain = -1;
+			run_mode(1);
+			remain = 5;
+			menu_draw(sel, remain);
+			continue;
+		}
 		if (key < 0) {
 			if (remain >= 0) {
 				remain--;
@@ -134,8 +161,8 @@ int loader_main(int argc, char *const argv[])
 		remain = -1;
 
 		if (key == 0x1b) { /* ESC -> arrow sequence ESC [ A/B */
-			if (menu_getkey(100) == '[') {
-				int c = menu_getkey(100);
+			if (menu_getkey(100, NULL) == '[') {
+				int c = menu_getkey(100, NULL);
 				if (c == 'A') sel = (sel + MENU_COUNT - 1) % MENU_COUNT;
 				else if (c == 'B') sel = (sel + 1) % MENU_COUNT;
 			}

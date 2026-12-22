@@ -233,7 +233,7 @@ static uint32_t wbe32(const uint8_t *p)
 }
 
 /* Load the DTB of the currently installed kernel FIT (probe kernel slots). */
-static int load_current_dtb(uint8_t *dtb, uint32_t max, uint32_t *dtb_len)
+int load_current_dtb(uint8_t *dtb, uint32_t max, uint32_t *dtb_len)
 {
 	const struct loader_board *bd = board_get();
 	uint8_t *fit = (uint8_t *)0x88000000UL;

@@ -1605,8 +1605,7 @@ void web_request_exit(void)
 
 void bootweb_server_run(const uint8_t mac[6], const char *sn)
 {
-	uint64_t last_phy_ms = 0, last_led_ms = 0, last_tcp_ms = 0;
-	int led_on = 1;
+	uint64_t last_phy_ms = 0, last_tcp_ms = 0;
 
 	(void)sn;
 	bw_memcpy(g_mac, mac, 6);
@@ -1621,8 +1620,12 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 
 	ubi_get_status(NULL, NULL, NULL, NULL, NULL);
 	zx_eth_hw_init(g_mac);
-	led_set(GPIO_LED_FAULT, 1);
+	/* Recovery mode: power LED steady on, PON/LOS (and the rest of the
+	 * panel) off.  No blinking here: a blinking PON lamp looks like a
+	 * PON registration failure and is not a recovery indicator. */
 	led_set(GPIO_LED_POWER, 1);
+	led_set(GPIO_LED_PON, 0);
+	led_set(GPIO_LED_FAULT, 0);
 
 	for (;;) {
 		uint64_t now = get_time_ms();
@@ -1652,12 +1655,6 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 		if (now - last_phy_ms >= 100ULL) {
 			last_phy_ms = now;
 			phy_poll_once();
-		}
-
-		if (now - last_led_ms >= 350ULL) {
-			last_led_ms = now;
-			led_on = !led_on;
-			led_set(GPIO_LED_FAULT, led_on);
 		}
 
 		if (g_reboot_requested && now >= g_reboot_at_ms)

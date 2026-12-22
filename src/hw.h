@@ -315,6 +315,7 @@ int flash_raw_ubi_region(uint32_t start_blk, uint32_t nr_blks, const uint8_t *ub
 int flash_sysupgrade_dynamic(const uint8_t *tar, size_t tar_len, char *msg_buf, size_t msg_sz);
 int ubi_rebuild_region(uint32_t start_blk, uint32_t nr_blks, char *msg_buf, size_t msg_sz);
 int su_scan_dtb(const uint8_t *dtb, uint32_t dtb_len, uint32_t *kern_off, uint32_t *kern_size, uint32_t *ubi_off, uint32_t *ubi_size);
+int load_current_dtb(uint8_t *dtb, uint32_t max, uint32_t *dtb_len);
 struct su_part;
 int su_parse_parts(const uint8_t *dtb, uint32_t dtb_len, struct su_part *out, int max);
 int su_gate_range(const uint8_t *dtb, uint32_t dtb_len, uint32_t off, uint32_t size, char *msg, size_t msg_sz);
@@ -323,6 +324,7 @@ int restore_full_selective(const uint8_t *img, size_t img_len, const uint8_t *dt
 
 void gpio_init(void);
 int gpio_get(uint32_t pin);
+void gpio_config_input(uint32_t pin);
 int recovery_button_pressed(void);
 void gpio_set_output(uint32_t pin, int high);
 void led_set(uint32_t pin, int on);

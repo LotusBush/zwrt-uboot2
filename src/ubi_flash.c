@@ -19,14 +19,45 @@
 #define FDT_NOP			4U
 #define FDT_END			9U
 
-#define UBI_PART_FRONT_BLKS	MTD8_K2_NR_BLKS
-#if defined(SOC_ZX279133)
-#define UBI_PART_MIN_GOOD	1380U
-#elif defined(SOC_ZX279132)
-#define UBI_PART_MIN_GOOD	(hw_is_g7615_ct() ? 1380U : 1440U)
-#else
-#define UBI_PART_MIN_GOOD	1500U
-#endif
+/* UBI region used by the recovery UI: resolved at run time from the
+ * installed firmware DTB ("linux,ubi" partition), so both the ZWRT
+ * conservative layout (0x7f00000 + 128M) and the legacy layouts
+ * (kernel2/UBI at 0x4700000 etc.) work with the same code. */
+static uint32_t g_ubi_start_blk;
+static uint32_t g_ubi_nr_blks;
+static int g_ubi_region_done;
+
+static void ubi_region_init(void)
+{
+	uint8_t dtb[0x8000];
+	uint32_t dl = 0, ko = 0, ks = 0, uo = 0, us = 0;
+
+	if (g_ubi_region_done)
+		return;
+	g_ubi_region_done = 1;
+	g_ubi_start_blk = UBI_PART_START_BLK;
+	g_ubi_nr_blks = UBI_PART_NR_BLKS;
+
+	if (load_current_dtb(dtb, sizeof(dtb), &dl) != 0)
+		return;
+	if (su_scan_dtb(dtb, dl, &ko, &ks, &uo, &us) != 0)
+		return;
+	if (!us || (uo % NAND_BLOCK_SIZE) != 0 || (us % NAND_BLOCK_SIZE) != 0)
+		return;
+	{
+		uint32_t sb = uo / NAND_BLOCK_SIZE;
+		uint32_t nb = us / NAND_BLOCK_SIZE;
+		if (nb && nb <= UBI_PART_MAX_BLKS && sb + nb <= NAND_TOTAL_BLOCKS) {
+			g_ubi_start_blk = sb;
+			g_ubi_nr_blks = nb;
+		}
+	}
+}
+
+static uint32_t ubi_min_good(uint32_t nr_blks)
+{
+	return nr_blks - nr_blks / 16U;
+}
 
 static int find_state_block(uint32_t *blk_out)
 {
@@ -356,8 +387,9 @@ static int is_part_block_bad(uint32_t idx)
 {
 	if (!s_bad_inited) {
 		uint32_t i;
-		for (i = 0; i < UBI_PART_NR_BLKS; i++)
-			s_bad_blk[i] = nand_block_is_bad(UBI_PART_START_BLK + i) ? 1U : 0U;
+		ubi_region_init();
+		for (i = 0; i < g_ubi_nr_blks; i++)
+			s_bad_blk[i] = nand_block_is_bad(g_ubi_start_blk + i) ? 1U : 0U;
 		s_bad_inited = 1;
 	}
 	return s_bad_blk[idx] ? 1 : 0;
@@ -377,15 +409,16 @@ static int scan_ubi_kernel_fast(uint32_t *k_vol_out, uint32_t *k_lebs_out)
 	uint32_t k_vol = 0;
 	int have_vtbl = 0;
 
-	for (i = 0; i < UBI_PART_NR_BLKS; i++) {
+	ubi_region_init();
+	for (i = 0; i < g_ubi_nr_blks; i++) {
 		g_k_peb[i] = 0xffff;
 		g_k_sq[i] = 0;
 		g_vid_vol[i] = 0xffffffffU;
 	}
 
 	/* Single-pass scan: read VID header (page 1) across all good blocks */
-	for (i = 0; i < UBI_PART_NR_BLKS; i++) {
-		uint32_t blk = UBI_PART_START_BLK + i;
+	for (i = 0; i < g_ubi_nr_blks; i++) {
+		uint32_t blk = g_ubi_start_blk + i;
 		uint32_t vid_vol = 0, lnum = 0, dsz = 0, dcrc = 0;
 		uint8_t vtype = 0, cflag = 0;
 		uint64_t sq = 0;
@@ -442,17 +475,17 @@ static int scan_ubi_kernel_fast(uint32_t *k_vol_out, uint32_t *k_lebs_out)
 	{
 		uint32_t max_lnum = 0;
 		int any = 0;
-		for (i = 0; i < UBI_PART_NR_BLKS; i++) {
+		for (i = 0; i < g_ubi_nr_blks; i++) {
 			uint32_t lnum;
 			uint64_t sq;
 			if (g_vid_vol[i] != k_vol)
 				continue;
 			lnum = g_vid_lnum[i];
 			sq = g_vid_sq[i];
-			if (lnum >= UBI_PART_NR_BLKS)
+			if (lnum >= g_ubi_nr_blks)
 				continue;
 			if (g_k_peb[lnum] == 0xffff || sq >= g_k_sq[lnum]) {
-				g_k_peb[lnum] = (uint16_t)(UBI_PART_START_BLK + i);
+				g_k_peb[lnum] = (uint16_t)(g_ubi_start_blk + i);
 				g_k_sq[lnum] = sq;
 				if (!any || lnum + 1 > max_lnum)
 					max_lnum = lnum + 1;
@@ -501,22 +534,22 @@ void ubi_get_status(int *ubi_ready, int *fw_ok, uint32_t *bad_cnt,
 		static uint8_t pg[NAND_PAGE_SIZE];
 		static uint32_t ec_seq[UBI_PART_MAX_BLKS];
 		static uint8_t ec_ok[UBI_PART_MAX_BLKS];
-		uint32_t i, bad = 0, good = 0, front_good = 0, rear_good = 0;
+		uint32_t i, bad = 0, good = 0;
 		uint32_t ec_valid = 0;
 		uint64_t ec_sum = 0;
 		uint32_t cands[8];
 		uint32_t cand_cnt[8];
 		uint32_t ncand = 0, best_seq = 0, best_hits = 0;
-		uint32_t front_match = 0, rear_match = 0;
 		int ready = 0, f_ok = 0;
 		uint32_t kbytes = 0;
 
+		ubi_region_init();
 		bw_memset(ec_ok, 0, sizeof(ec_ok));
 		bw_memset(cands, 0, sizeof(cands));
 		bw_memset(cand_cnt, 0, sizeof(cand_cnt));
 
-		for (i = 0; i < UBI_PART_NR_BLKS; i++) {
-			uint32_t blk = UBI_PART_START_BLK + i;
+		for (i = 0; i < g_ubi_nr_blks; i++) {
+			uint32_t blk = g_ubi_start_blk + i;
 			uint64_t ec_val = 0;
 			uint32_t seq = 0;
 
@@ -525,10 +558,6 @@ void ubi_get_status(int *ubi_ready, int *fw_ok, uint32_t *bad_cnt,
 				continue;
 			}
 			good++;
-			if (i < UBI_PART_FRONT_BLKS)
-				front_good++;
-			else
-				rear_good++;
 
 			if (nand_read_page(blk, 0, pg) != 0)
 				continue;
@@ -565,25 +594,26 @@ void ubi_get_status(int *ubi_ready, int *fw_ok, uint32_t *bad_cnt,
 			}
 		}
 
-		if (best_hits > 0 && best_seq != 0) {
-			for (i = 0; i < UBI_PART_NR_BLKS; i++) {
-				if (!ec_ok[i] || ec_seq[i] != best_seq)
-					continue;
-				if (i < UBI_PART_FRONT_BLKS)
-					front_match++;
-				else
-					rear_match++;
+		if (best_hits > 0 && best_seq != 0 && g_ubi_nr_blks > 0) {
+			uint32_t matches = 0;
+			for (i = 0; i < g_ubi_nr_blks; i++) {
+				if (ec_ok[i] && ec_seq[i] == best_seq)
+					matches++;
 			}
-			if (good >= UBI_PART_MIN_GOOD &&
-			    front_good > 0 && rear_good > 0 &&
-			    front_match + 1U >= front_good &&
-			    rear_match + 1U >= rear_good &&
-			    front_match + rear_match + 2U >= good) {
+			/* UBI ready: almost every good block carries an EC header
+			 * with the dominant sequence number (covers both the
+			 * 128 MiB ZWRT conservative UBI and legacy layouts). */
+			if (good >= ubi_min_good(g_ubi_nr_blks) &&
+			    matches + 2U >= good)
 				ready = 1;
-			}
 		}
 
-		if (ready && verify_kernel_fit_header(&kbytes) == 0)
+		/* Legacy layout has the kernel FIT stored inside UBI; the dynamic
+		 * ZWRT layout has it in its own MTD partition, so skip the extra
+		 * in-UBI kernel scan there. */
+		if (ready && g_ubi_start_blk == UBI_PART_START_BLK &&
+		    g_ubi_nr_blks == UBI_PART_NR_BLKS &&
+		    verify_kernel_fit_header(&kbytes) == 0)
 			f_ok = 1;
 
 		s_ubi_cache.ubi_ready = ready;
@@ -1185,6 +1215,7 @@ int ubi_rebuild_region(uint32_t start_blk, uint32_t nr_blks,
 	static uint8_t pg[NAND_PAGE_SIZE];
 	uint32_t i, good = 0, formatted = 0;
 
+	ubi_region_init();
 	bprintf("[G7615] Rebuilding unified UBI (%u blocks)...\n", nr_blks);
 
 	for (i = 0; i < nr_blks; i++) {
@@ -1223,9 +1254,10 @@ int ubi_rebuild_region(uint32_t start_blk, uint32_t nr_blks,
 	}
 	led_set(GPIO_LED_WAN, 1);
 
-	if (good < UBI_PART_MIN_GOOD) {
+	if (good < ubi_min_good(nr_blks)) {
 		ubi_invalidate_cache();
-		bsnprintf(msg_buf, msg_sz, "可用闪存好块不足 (%u < %u)", good, UBI_PART_MIN_GOOD);
+		bsnprintf(msg_buf, msg_sz, "可用闪存好块不足 (%u < %u)",
+		          good, ubi_min_good(nr_blks));
 		return -1;
 	}
 
@@ -1236,7 +1268,8 @@ int ubi_rebuild_region(uint32_t start_blk, uint32_t nr_blks,
 
 int ubi_rebuild_partition(char *msg_buf, size_t msg_sz)
 {
-	return ubi_rebuild_region(UBI_PART_START_BLK, UBI_PART_NR_BLKS,
+	ubi_region_init();
+	return ubi_rebuild_region(g_ubi_start_blk, g_ubi_nr_blks,
 				  msg_buf, msg_sz);
 }
 
@@ -1261,6 +1294,7 @@ int flash_raw_ubi_region(uint32_t start_blk, uint32_t nr_blks,
 		return -1;
 	}
 
+	ubi_region_init();
 	target_seq = s_ubi_cache.active_seq ? s_ubi_cache.active_seq : UBI_DEFAULT_SEQ;
 	need_pebs = (uint32_t)(ubi_len / NAND_BLOCK_SIZE);
 
@@ -1364,7 +1398,8 @@ int flash_raw_ubi_region(uint32_t start_blk, uint32_t nr_blks,
 static int flash_raw_ubi_to_part(const uint8_t *ubi, size_t ubi_len,
 				 char *msg_buf, size_t msg_sz)
 {
-	return flash_raw_ubi_region(UBI_PART_START_BLK, UBI_PART_NR_BLKS,
+	ubi_region_init();
+	return flash_raw_ubi_region(g_ubi_start_blk, g_ubi_nr_blks,
 				    ubi, ubi_len, msg_buf, msg_sz);
 }
 
@@ -2327,8 +2362,9 @@ int ubi_list_volumes(struct ubi_vol_entry *out, int max)
 	if (max <= 0)
 		return 0;
 
-	for (i = 0; i < UBI_PART_NR_BLKS; i++) {
-		uint32_t blk = UBI_PART_START_BLK + i;
+	ubi_region_init();
+	for (i = 0; i < g_ubi_nr_blks; i++) {
+		uint32_t blk = g_ubi_start_blk + i;
 		uint32_t vol_id, lnum, dsz, dcrc;
 		uint8_t vt, cf;
 		uint64_t sq;
@@ -2373,7 +2409,7 @@ int ubi_list_volumes(struct ubi_vol_entry *out, int max)
 		return 0;
 
 	bw_memset(maxlnum, 0, sizeof(maxlnum));
-	for (i = 0; i < UBI_PART_NR_BLKS; i++) {
+	for (i = 0; i < g_ubi_nr_blks; i++) {
 		if (!vid_valid[i] || vid_vol[i] >= 128)
 			continue;
 		if (vid_lnum[i] + 1 > maxlnum[vid_vol[i]])
@@ -2420,19 +2456,20 @@ int ubi_read_volume(const char *name, uint8_t *dst, uint32_t max,
 
 	for (l = 0; l < UBI_PART_MAX_BLKS; l++)
 		peb_of_lnum[l] = 0xffff;
-	for (i = 0; i < UBI_PART_NR_BLKS; i++) {
+	ubi_region_init();
+	for (i = 0; i < g_ubi_nr_blks; i++) {
 		uint32_t vol_id, lnum2, dsz, dcrc;
 		uint8_t vt, cf;
 		uint64_t sq;
 		if (is_part_block_bad(i))
 			continue;
-		if (nand_read_page(UBI_PART_START_BLK + i, 1, pg) != 0)
+		if (nand_read_page(g_ubi_start_blk + i, 1, pg) != 0)
 			continue;
 		if (parse_vid_hdr(pg, &vol_id, &lnum2, &vt, &cf, &dsz, &dcrc, &sq) != 0)
 			continue;
 		if (vol_id != v || lnum2 >= UBI_PART_MAX_BLKS)
 			continue;
-		peb_of_lnum[lnum2] = (uint16_t)(UBI_PART_START_BLK + i);
+		peb_of_lnum[lnum2] = (uint16_t)(g_ubi_start_blk + i);
 		if (lnum2 + 1 > lmax)
 			lmax = lnum2 + 1;
 	}
