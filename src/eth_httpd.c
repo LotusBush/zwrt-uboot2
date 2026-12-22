@@ -914,6 +914,7 @@ struct tcp_conn {
 	const uint8_t *resp_body;
 	uint32_t resp_body_len;
 	int resp_bkp_mtd;     /* >= 0 if streaming mtd backup */
+	int resp_is_bkp;      /* this response is a backup download */
 	uint32_t resp_total_len;
 	int resp_active;
 	int pending_reboot;
@@ -1191,6 +1192,7 @@ static void dispatch_http_request(struct tcp_conn *c)
 				(const uint8_t *)json_buf, (uint32_t)bw_strlen(json_buf), -1);
 		return;
 	}
+	c->resp_is_bkp = r.is_backup;
 	start_http_resp(c, r.code, r.ctype ? r.ctype : "application/json",
 			r.extra_hdr, r.body, r.len, r.stream_mtd);
 }
@@ -1257,6 +1259,16 @@ static void parse_http_headers(struct tcp_conn *c)
 	}
 }
 
+
+static void conn_free(struct tcp_conn *c, int complete)
+{
+	if (c->resp_is_bkp) {
+		c->resp_is_bkp = 0;
+		webapi_backup_stream_end(complete);
+	}
+	c->state = TS_FREE;
+}
+
 static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
 		       uint32_t dst_ip, const uint8_t *tcp, uint32_t tcp_len)
 {
@@ -1299,7 +1311,7 @@ static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
 
 	if (flags & TCP_RST_F) {
 		if (c)
-			c->state = TS_FREE;
+			conn_free(c, 0);
 		return;
 	}
 
@@ -1360,7 +1372,7 @@ static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
 					g_reboot_requested = 1;
 					g_reboot_at_ms = now + 150ULL;
 				}
-				c->state = TS_FREE;
+				conn_free(c, 1);
 				return;
 			}
 		}
@@ -1420,7 +1432,8 @@ static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
 		}
 		tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
 		if (c->state == TS_FIN_WAIT) {
-			c->state = TS_FREE;
+			int done = (c->snd_una >= c->iss + 1U + c->resp_total_len);
+			conn_free(c, done);
 			return;
 		}
 	}
@@ -1589,7 +1602,7 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 						tcp_pump_tx(&g_conns[i]);
 					if (now > g_conns[i].last_act_ms &&
 					    (now - g_conns[i].last_act_ms) > 30000ULL)
-						g_conns[i].state = TS_FREE;
+						conn_free(&g_conns[i], 0);
 				}
 			}
 		}

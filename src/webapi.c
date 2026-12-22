@@ -45,6 +45,7 @@ static struct {
 	char name[64];
 	uint32_t size, sent;
 	int mtd_idx;
+	uint64_t touched;
 } g_b;
 static uint32_t g_b_ids;
 
@@ -220,6 +221,7 @@ static void jb_str(struct jb *j, const char *s)
 }
 
 static char g_json[16384];
+static void backup_poll(void);
 
 /* ---- storage helpers ---- */
 static int mtd_index_by_name(const char *name)
@@ -307,6 +309,7 @@ static int h_status(struct web_resp *r)
 	int ubi_ready = 0;
 	int attached;
 
+	backup_poll();
 	ubi_get_status(&ubi_ready, NULL, NULL, NULL, NULL);
 	attached = ubi_ready;
 
@@ -684,6 +687,7 @@ static int h_backup_open(const char *body, struct web_resp *r)
 		g_b.mtd_idx = idx;
 		g_b.state = BK_READY;
 		g_b.size = web_prepare_mtd_backup(idx);
+		g_b.touched = get_time_ms();
 		bsnprintf(g_b.name, sizeof(g_b.name), "%s.bin", target);
 	} else if (bw_strcmp(kind, "ubi") == 0) {
 		uint32_t vsz = 0;
@@ -700,6 +704,7 @@ static int h_backup_open(const char *body, struct web_resp *r)
 		g_b.mtd_idx = -1;
 		g_b.state = BK_READY;
 		g_b.size = vsz;
+		g_b.touched = get_time_ms();
 		bsnprintf(g_b.name, sizeof(g_b.name), "%s.bin", target);
 	} else {
 		r->code = 400;
@@ -731,6 +736,10 @@ static int h_backup_get(const char *path, struct web_resp *r)
 		r->len = 25;
 		return 1;
 	}
+	g_b.state = BK_STREAMING;
+	g_b.sent = 0;
+	g_b.touched = get_time_ms();
+	r->is_backup = 1;
 	r->code = 200;
 	r->ctype = "application/octet-stream";
 	r->extra_hdr = "Content-Disposition: attachment; filename=\"backup.bin\"\r\n";
@@ -744,6 +753,28 @@ static int h_backup_get(const char *path, struct web_resp *r)
 		r->stream_mtd = -1;
 	}
 	return 1;
+}
+
+void webapi_backup_stream_end(int complete)
+{
+	if (g_b.state != BK_STREAMING)
+		return;
+	g_b.state = complete ? BK_NONE : BK_READY;
+	g_b.touched = get_time_ms();
+	if (complete) {
+		g_b.id = 0;
+		g_b.size = 0;
+		g_b.mtd_idx = -1;
+	}
+}
+
+static void backup_poll(void)
+{
+	if (g_b.state == BK_READY &&
+	    (get_time_ms() - g_b.touched) > 60000ULL) {
+		g_b.state = BK_NONE;
+		g_b.id = 0;
+	}
 }
 
 /* ---- entry ---- */

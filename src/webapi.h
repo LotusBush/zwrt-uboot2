@@ -10,7 +10,12 @@ struct web_resp {
 	const uint8_t *body;
 	uint32_t len;
 	int stream_mtd;   /* >= 0: stream mtd backup of that index */
+	int is_backup;    /* 1: this response is a backup download */
 };
+
+/* Called by the HTTP layer when a backup download ends (complete=1) or is
+ * aborted (complete=0). */
+void webapi_backup_stream_end(int complete);
 
 /* Handle one HTTP request. Returns 1 if handled (r filled), 0 otherwise. */
 int webapi_handle(const char *method, const char *path,
