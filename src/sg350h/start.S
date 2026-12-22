@@ -286,6 +286,11 @@ loader_fault_common:
 	adrp	x17, loader_fault_stack_top
 	add	x17, x17, :lo12:loader_fault_stack_top
 	mov	sp, x17
+	stp	x6, x7, [sp, #-16]!
+	stp	x4, x5, [sp, #-16]!
+	stp	x2, x3, [sp, #-16]!
+	stp	x0, x1, [sp, #-16]!
+	stp	x29, x30, [sp, #-16]!
 	adrp	x0, .Lloader_fault_fmt
 	add	x0, x0, :lo12:.Lloader_fault_fmt
 	mov	x1, x16
@@ -294,13 +299,26 @@ loader_fault_common:
 	mrs	x4, far_el3
 	mrs	x5, spsr_el3
 	mov	x6, x18
+	ldr	x7, [sp, #64]		/* saved x6 reg value = orig x6 */
+	bl	bprintf
+	adrp	x0, .Lloader_fault_fmt2
+	add	x0, x0, :lo12:.Lloader_fault_fmt2
+	ldr	x1, [sp, #8]		/* lr (x30) */
+	ldr	x2, [sp, #16]		/* x0 */
+	ldr	x3, [sp, #24]		/* x1 */
+	ldr	x4, [sp, #32]		/* x2 */
+	ldr	x5, [sp, #40]		/* x3 */
+	ldr	x6, [sp, #48]		/* x4 */
+	ldr	x7, [sp, #56]		/* x5 */
 	bl	bprintf
 1:	wfi
 	b	1b
 
 	.section .rodata, "a"
 .Lloader_fault_fmt:
-	.asciz "[EL3!] vec=%lu esr=0x%lx elr=0x%lx far=0x%lx spsr=0x%lx sp=0x%lx\n"
+	.asciz "[EL3!] vec=%lu esr=0x%lx elr=0x%lx far=0x%lx spsr=0x%lx sp=0x%lx x6=%lx\n"
+.Lloader_fault_fmt2:
+	.asciz "[EL3!] lr=0x%lx x0=0x%lx x1=0x%lx x2=0x%lx x3=0x%lx x4=0x%lx x5=0x%lx\n"
 
 	.section .bss
 	.align 4
