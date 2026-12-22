@@ -1566,6 +1566,15 @@ static void eth_poll_rx(void)
 }
 #endif /* !SOC_ZX279132 && !SOC_ZX279133 */
 
+static int g_web_exit_requested = 0;
+static uint64_t g_web_exit_at_ms = 0;
+
+void web_request_exit(void)
+{
+	g_web_exit_requested = 1;
+	g_web_exit_at_ms = get_time_ms() + 1500ULL; /* flush HTTP response first */
+}
+
 void bootweb_server_run(const uint8_t mac[6], const char *sn)
 {
 	uint64_t last_phy_ms = 0, last_led_ms = 0, last_tcp_ms = 0;
@@ -1575,6 +1584,7 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 	bw_memcpy(g_mac, mac, 6);
 	bw_memset(g_conns, 0, sizeof(g_conns));
 	g_reboot_requested = 0;
+	g_web_exit_requested = 0;
 	g_bkp_cached_mtd = -1;
 	g_bkp_cached_lidx = 0xffffffffU;
 	bw_memset(g_bkp_map_ready, 0, sizeof(g_bkp_map_ready));
@@ -1620,5 +1630,9 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 
 		if (g_reboot_requested && now >= g_reboot_at_ms)
 			soc_reset();
+		if (g_web_exit_requested && now >= g_web_exit_at_ms) {
+			bprintf("[BootWeb] Exiting HTTP Recovery Server, back to serial\n");
+			return;
+		}
 	}
 }

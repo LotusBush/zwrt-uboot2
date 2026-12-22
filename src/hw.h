@@ -369,5 +369,6 @@ int bootweb_restore_oem_boot(char *msg_buf, size_t msg_sz);
 
 /* Ethernet & HTTP recovery server (eth_httpd.c) */
 void bootweb_server_run(const uint8_t mac[6], const char *sn);
+void web_request_exit(void);
 
 #endif

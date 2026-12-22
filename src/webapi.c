@@ -740,6 +740,33 @@ static int h_job(const char *body, struct web_resp *r)
 		r->ctype = "application/json";
 		r->body = (const uint8_t *)g_json;
 		r->len = (uint32_t)bw_strlen(g_json);
+		mdelay(300);
+		soc_reset();
+		return 1;
+	}
+	if (bw_strcmp(op, "boot") == 0) {
+		/* Boot fixed 0x7700000 FIT; on success never returns. On failure
+		 * we are already in Web recovery, so just report back. */
+		job_new("boot");
+		job_done(0, NULL);
+		bsnprintf(g_json, sizeof(g_json), "{\"job\":%u}", g_job.id);
+		r->code = 200;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)g_json;
+		r->len = (uint32_t)bw_strlen(g_json);
+		mdelay(100); /* let the response reach the browser before booting */
+		fit_boot();
+		return 1;
+	}
+	if (bw_strcmp(op, "exit") == 0) {
+		job_new("exit");
+		job_done(0, NULL);
+		bsnprintf(g_json, sizeof(g_json), "{\"job\":%u}", g_job.id);
+		r->code = 200;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)g_json;
+		r->len = (uint32_t)bw_strlen(g_json);
+		web_request_exit();
 		return 1;
 	}
 	if (bw_strcmp(op, "command") == 0) {
