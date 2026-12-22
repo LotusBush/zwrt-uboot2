@@ -4,6 +4,7 @@
 #include "hw.h"
 #include "board.h"
 #include "webapi.h"
+#include "fit.h"
 #include "page_data.h"
 #include <stdarg.h>
 
@@ -291,8 +292,10 @@ static int do_commit(void)
 		rc = mtd_restore_partition(0, (const uint8_t *)WEB_STAGE_ADDR,
 		                           g_w.size, msg, sizeof(msg));
 	} else if (bw_strcmp(g_w.op, "ram") == 0) {
-		rc = -1;
-		bsnprintf(msg, sizeof(msg), "RAM 启动暂未实现");
+		/* staged image at WEB_STAGE_ADDR: boot it directly */
+		rc = fit_boot_ram((void *)WEB_STAGE_ADDR);
+		if (rc)
+			bsnprintf(msg, sizeof(msg), "RAM 启动失败");
 	} else {
 		rc = -1;
 		bsnprintf(msg, sizeof(msg), "不支持的写入类型 %s", g_w.op);
@@ -545,6 +548,50 @@ static int h_write_chunk(const char *path, const uint8_t *body, uint32_t body_le
 	return 1;
 }
 
+
+static uint32_t wbe32(const uint8_t *p)
+{
+	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+	       ((uint32_t)p[2] << 8) | p[3];
+}
+
+/* Find the current kernel FIT (probe kernel slots) and read its DTB to get
+ * the UBI partition range. Returns 0 on success. */
+static int find_current_ubi(uint32_t *ubi_off, uint32_t *ubi_size)
+{
+	const struct loader_board *bd = board_get();
+	uint8_t *fit = (uint8_t *)0x88000000UL;
+	int i;
+
+	for (i = 0; i < bd->nr_kern_slots; i++) {
+		uint32_t o = bd->kern_slots[i];
+		uint32_t total, pg, npg;
+		if (nand_read_page(o / NAND_BLOCK_SIZE, 0, fit) != 0)
+			continue;
+		if (wbe32(fit) != 0xd00dfeedU)
+			continue;
+		total = wbe32(fit + 4);
+		if (total < 64 || total > bd->kern_slot_size[i])
+			continue;
+		npg = (total + NAND_PAGE_SIZE - 1) / NAND_PAGE_SIZE;
+		for (pg = 1; pg < npg; pg++) {
+			if (nand_read_page(o / NAND_BLOCK_SIZE + pg / NAND_PAGES_PER_BLK,
+			                   pg % NAND_PAGES_PER_BLK,
+			                   fit + pg * NAND_PAGE_SIZE) != 0)
+				break;
+		}
+		if (pg < npg)
+			continue;
+		{
+			uint32_t fo = 0, fl = 0, ko = 0, ks = 0;
+			if (fit_extract_fdt(fit, total, &fo, &fl) == 0 &&
+			    su_scan_dtb(fit + fo, fl, &ko, &ks, ubi_off, ubi_size) == 0)
+				return 0;
+		}
+	}
+	return -1;
+}
+
 static int h_job(const char *body, struct web_resp *r)
 {
 	char op[24] = "";
@@ -620,9 +667,18 @@ static int h_job(const char *body, struct web_resp *r)
 	if (bw_strcmp(op, "ubi-rebuild") == 0) {
 		char msg[160];
 		int rc;
+		log_reset();
 		job_new("ubi-rebuild");
 		g_job.state = JOB_RUNNING;
-		rc = ubi_rebuild_partition(msg, sizeof(msg));
+		{
+			uint32_t uo = 0, us = 0;
+			if (find_current_ubi(&uo, &us) == 0 && uo >= 0x500000UL)
+				rc = ubi_rebuild_region(uo / NAND_BLOCK_SIZE,
+				                        us / NAND_BLOCK_SIZE,
+				                        msg, sizeof(msg));
+			else
+				rc = ubi_rebuild_partition(msg, sizeof(msg));
+		}
 		log_add(msg); log_add("\n");
 		job_done(rc ? -1 : 0, rc ? msg : NULL);
 		bsnprintf(g_json, sizeof(g_json), "{\"job\":%u}", g_job.id);
@@ -643,8 +699,24 @@ static int h_job(const char *body, struct web_resp *r)
 		return 1;
 	}
 	if (bw_strcmp(op, "command") == 0) {
+		char cmd[128] = "";
+		json_get_str(body, "command", cmd, sizeof(cmd));
+		log_reset();
 		job_new("command");
-		job_done(-1, "命令行暂未实现");
+		if (bw_strcmp(cmd, "reset") == 0 || bw_strcmp(cmd, "reboot") == 0) {
+			log_add("resetting...\n");
+			job_done(0, NULL);
+			soc_reset();
+		} else if (bw_strcmp(cmd, "boot") == 0) {
+			log_add("booting...\n");
+			job_done(0, NULL);
+			fit_boot();
+		} else {
+			log_add("unknown command: ");
+			log_add(cmd);
+			log_add("\n");
+			job_done(-1, "未知命令");
+		}
 		bsnprintf(g_json, sizeof(g_json), "{\"job\":%u}", g_job.id);
 		r->code = 200;
 		r->ctype = "application/json";

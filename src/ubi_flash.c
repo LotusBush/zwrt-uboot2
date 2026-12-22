@@ -1178,15 +1178,16 @@ static int is_page_all_ff(const uint8_t *pg)
 	return 1;
 }
 
-int ubi_rebuild_partition(char *msg_buf, size_t msg_sz)
+int ubi_rebuild_region(uint32_t start_blk, uint32_t nr_blks,
+		       char *msg_buf, size_t msg_sz)
 {
 	static uint8_t pg[NAND_PAGE_SIZE];
 	uint32_t i, good = 0, formatted = 0;
 
-	bprintf("[BootWeb] Rebuilding unified UBI (%u blocks)...\n", UBI_PART_NR_BLKS);
+	bprintf("[BootWeb] Rebuilding unified UBI (%u blocks)...\n", nr_blks);
 
-	for (i = 0; i < UBI_PART_NR_BLKS; i++) {
-		uint32_t blk = UBI_PART_START_BLK + i;
+	for (i = 0; i < nr_blks; i++) {
+		uint32_t blk = start_blk + i;
 		uint64_t old_ec = 0, new_ec = 1ULL;
 
 		if (is_part_block_bad(i))
@@ -1215,9 +1216,9 @@ int ubi_rebuild_partition(char *msg_buf, size_t msg_sz)
 		formatted++;
 		if ((formatted % 32U) == 0U)
 			led_set(GPIO_LED_WAN, (formatted >> 5) & 1U);
-		if ((formatted % 128U) == 0U || i + 1U == UBI_PART_NR_BLKS)
+		if ((formatted % 128U) == 0U || i + 1U == nr_blks)
 			bprintf("[BootWeb] UBI rebuild progress: %u / %u blocks\n",
-				i + 1U, UBI_PART_NR_BLKS);
+				i + 1U, nr_blks);
 	}
 	led_set(GPIO_LED_WAN, 1);
 
@@ -1238,6 +1239,12 @@ int ubi_rebuild_partition(char *msg_buf, size_t msg_sz)
 	ubi_invalidate_cache();
 	bsnprintf(msg_buf, msg_sz, "重建 UBI 完成，请继续选择固件上传刷机");
 	return 0;
+}
+
+int ubi_rebuild_partition(char *msg_buf, size_t msg_sz)
+{
+	return ubi_rebuild_region(UBI_PART_START_BLK, UBI_PART_NR_BLKS,
+				  msg_buf, msg_sz);
 }
 
 int flash_raw_ubi_region(uint32_t start_blk, uint32_t nr_blks,
@@ -2479,7 +2486,7 @@ static int su_be32(const uint8_t *p)
 /* Scan a DTB's /partitions for the UBI partition (compatible "linux,ubi")
  * and the kernel slot (label "kernel" or kernel1/kernel2 not the UBI one).
  * Returns 0 if both found. */
-static int su_scan_dtb(const uint8_t *dtb, uint32_t dtb_len,
+int su_scan_dtb(const uint8_t *dtb, uint32_t dtb_len,
                        uint32_t *kern_off, uint32_t *kern_size,
                        uint32_t *ubi_off, uint32_t *ubi_size)
 {

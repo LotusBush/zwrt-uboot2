@@ -313,6 +313,8 @@ int ubi_list_volumes(struct ubi_vol_entry *out, int max);
 int ubi_read_volume(const char *name, uint8_t *dst, uint32_t max, uint32_t *size_out);
 int flash_raw_ubi_region(uint32_t start_blk, uint32_t nr_blks, const uint8_t *ubi, size_t ubi_len, char *msg_buf, size_t msg_sz);
 int flash_sysupgrade_dynamic(const uint8_t *tar, size_t tar_len, char *msg_buf, size_t msg_sz);
+int ubi_rebuild_region(uint32_t start_blk, uint32_t nr_blks, char *msg_buf, size_t msg_sz);
+int su_scan_dtb(const uint8_t *dtb, uint32_t dtb_len, uint32_t *kern_off, uint32_t *kern_size, uint32_t *ubi_off, uint32_t *ubi_size);
 
 
 void gpio_init(void);
