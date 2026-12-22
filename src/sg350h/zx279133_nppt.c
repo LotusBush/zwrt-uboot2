@@ -14,6 +14,10 @@
 				 BIT(10) | BIT(12))
 #define IDM_CCI_CONFIG		0x00200020
 
+extern int bprintf(const char *fmt, ...);
+extern uint64_t get_time_ms(void);
+#define NPPT_T() bprintf("[NPPT] t=%llu ms after %s\n", (unsigned long long)get_time_ms(), stage)
+
 /* The caller serializes access to the shared engine. */
 void zx279133_nppt_clocks_enable(void __iomem *topcrm, void __iomem *cci,
 				struct zx279133_nppt_clocks *saved)
@@ -93,49 +97,60 @@ int zx279133_nppt_prepare(const struct zx279133_nppt_config *cfg,
 	ret = zx279133_tm_core_prepare(cfg->base, &state->tm, &cfg->bmu);
 	if (ret)
 		goto fail;
+	NPPT_T();
 	stage = "USCH/UOPC";
 	ret = zx279133_lan_tm_prepare(cfg->base, &state->lan_tm);
 	if (ret)
 		goto fail;
+	NPPT_T();
 	stage = "SE frontend/hash";
 	ret = zx279133_se_frontend_prepare(cfg->pps, &state->frontend, &cfg->hash);
 	if (ret)
 		goto fail;
+	NPPT_T();
 	stage = "SE PLCR";
 	ret = zx279133_se_plcr_prepare(cfg->pps);
 	if (ret)
 		goto fail;
+	NPPT_T();
 	stage = "SE descriptors";
 	ret = zx279133_se_tables_prepare(cfg->pps);
 	if (ret)
 		goto fail;
+	NPPT_T();
 	stage = "SE-DDR";
 	ret = zx279133_seddr_prepare(cfg->pps, &state->seddr, &cfg->seddr);
 	if (ret)
 		goto fail;
+	NPPT_T();
 	zx279133_se_stat_runtime_prepare(cfg->pps);
 
 	stage = "PPU native microcode";
 	ret = zx279133_ppu_load_native(cfg->base, cfg->pps, cfg->mcode, cfg->mcode_size);
 	if (ret)
 		goto fail;
+	NPPT_T();
 	stage = "PPU base tables";
 	ret = zx279133_ppu_tables_prepare(cfg->pps, mac, &state->tables);
 	if (ret)
 		goto fail;
+	NPPT_T();
 	stage = "SPA";
 	ret = zx279133_spa_prepare(cfg->base, mac, &state->spa);
 	if (ret)
 		goto fail;
+	NPPT_T();
 	stage = "NP runtime";
 	ret = zx279133_np_runtime_prepare(cfg->base, &state->runtime,
 					 NPPT_BMU_NORMAL_COUNT);
 	if (ret)
 		goto fail;
+	NPPT_T();
 	stage = "MF CPU route";
 	ret = zx279133_mf_prepare(cfg->base, cfg->pps);
 	if (ret)
 		goto fail;
+	NPPT_T();
 	stage = "internal LAN route";
 	for (port = 2; port <= 4; port++) {
 		ret = zx279133_direct_lan_route(cfg->base, cfg->pps, port);
@@ -146,11 +161,13 @@ int zx279133_nppt_prepare(const struct zx279133_nppt_config *cfg,
 	ret = zx279133_lan_global_route(cfg->base, cfg->pps, &state->lan_tm);
 	if (ret)
 		goto fail;
+	NPPT_T();
 	stage = "SDT0 VID 0";
 	ret = zx279133_smmu0_write(cfg->pps, 12288U << 7, vid0,
 				   ARRAY_SIZE(vid0), 0x8c000000);
 	if (ret)
 		goto fail;
+	NPPT_T();
 
 	state->route_clock = readl(cfg->base + NPPT_ROUTE_CLK);
 	state->phy_refclk = readl(cfg->base + NPPT_GEPHY_REFCLK);
