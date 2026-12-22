@@ -513,7 +513,7 @@ static int h_info(struct web_resp *r)
 	jb_printf(&j, ",\"ram_bytes\":%u,\"flash_bytes\":%u,", 0x20000000U, bd->flash_size);
 	jb_printf(&j, "\"limits\":{\"chunk\":%u,\"ram_max\":%u,\"boot_bytes\":%u},",
 	          WEB_CHUNK, (uint32_t)WEB_STAGE_MAX, bd->loader_max);
-	jb_printf(&j, "\"names\":{\"boot\":\"others\",\"nand\":\"spi-nand0\","
+	jb_printf(&j, "\"names\":{\"boot\":\"loader\",\"nand\":\"spi-nand0\","
 	          "\"ubi\":\"ubi\",\"fit\":\"kernel\",\"overlay\":\"rootfs_data\"},");
 	jb_printf(&j, "\"mtd\":[");
 	for (i = 0; i < cnt; i++) {
