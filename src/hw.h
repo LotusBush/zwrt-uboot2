@@ -318,6 +318,7 @@ int su_scan_dtb(const uint8_t *dtb, uint32_t dtb_len, uint32_t *kern_off, uint32
 struct su_part;
 int su_parse_parts(const uint8_t *dtb, uint32_t dtb_len, struct su_part *out, int max);
 int su_gate_range(const uint8_t *dtb, uint32_t dtb_len, uint32_t off, uint32_t size, char *msg, size_t msg_sz);
+int restore_full_selective(const uint8_t *img, size_t img_len, const uint8_t *dtb, uint32_t dtb_len, char *msg, size_t msg_sz);
 
 
 void gpio_init(void);

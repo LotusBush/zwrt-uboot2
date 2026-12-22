@@ -377,12 +377,17 @@ static int do_commit(void)
 			}
 		}
 	} else if (bw_strcmp(g_w.op, "nand") == 0) {
-		/* whole-flash restore touches read-only partitions -> gate refuses */
-		if (gate_current(0, board_get()->flash_size, msg, sizeof(msg)) != 0) {
+		/* Full stock backup upload: write back ONLY the DTB writable
+		 * partitions (kernel + ubi); read-only regions are skipped. */
+		static uint8_t cur_dtb[0x8000];
+		uint32_t dl = 0;
+		if (load_current_dtb(cur_dtb, sizeof(cur_dtb), &dl) != 0) {
 			rc = -1;
+			bsnprintf(msg, sizeof(msg), "整片恢复: 读不到当前固件 DTB");
 		} else {
-			rc = mtd_restore_partition(0, (const uint8_t *)WEB_STAGE_ADDR,
-			                           g_w.size, msg, sizeof(msg));
+			rc = restore_full_selective((const uint8_t *)WEB_STAGE_ADDR,
+			                            g_w.size, cur_dtb, dl,
+			                            msg, sizeof(msg));
 		}
 	} else if (bw_strcmp(g_w.op, "ram") == 0) {
 		/* staged image at WEB_STAGE_ADDR: boot it directly */

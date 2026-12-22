@@ -293,7 +293,7 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 </div>
 <div class="settings-section">
 <h3 class="settings-heading">整片恢复</h3>
-<p class="settings-help">整片恢复会触碰只读分区（原厂 u-boot、校准、oem_kernel1/2、bbt），已被刷写门控拒绝，以保留原厂兜底。请使用「固件升级」或「闪存管理 → 写入分区」仅更新可写分区。</p>
+<p class="settings-help">上传原厂 256 MiB 全量备份，按当前固件 DTB 只回写我们改动过的可写分区（kernel 0x7700000 8M + ubi 0x7f00000 128M）；原厂 u-boot、校准、oem_kernel1/2、bbt 等只读分区整块跳过，保留原厂兜底。</p>
 <label class="file"><input id="allFlashFile" type="file"><b>选择文件</b><span>未选择文件</span></label>
 </div>
 </div>

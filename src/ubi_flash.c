@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include "hw.h"
 #include "fit.h"
+#include "board.h"
 
 #define UBI_EC_MAGIC		0x55424923U /* "UBI#" */
 #define UBI_VID_MAGIC		0x55424921U /* "UBI!" */
@@ -2809,5 +2810,85 @@ int flash_sysupgrade_dynamic(const uint8_t *tar, size_t tar_len,
 	                         out_ubi, out_len, msg_buf, msg_sz) != 0)
 		return -1;
 	bsnprintf(msg_buf, msg_sz, "sysupgrade 写入完成");
+	return 0;
+}
+
+/* Selective whole-flash restore: accept a full 256 MiB stock backup image,
+ * but write back ONLY the DTB partitions that are NOT marked read-only
+ * (i.e. the regions we changed: kernel + ubi). Read-only partitions are
+ * skipped entirely, so the OEM fallback stays intact.
+ * The backup image is assumed to be good-block compacted (bad blocks skipped),
+ * matching mtd_restore_partition(). */
+int restore_full_selective(const uint8_t *img, size_t img_len,
+                           const uint8_t *dtb, uint32_t dtb_len,
+                           char *msg, size_t msg_sz)
+{
+	struct su_part parts[SU_MAX_PARTS];
+	static uint8_t pg[NAND_PAGE_SIZE];
+	int n = su_parse_parts(dtb, dtb_len, parts, SU_MAX_PARTS);
+	uint32_t blk, src_blk = 0, written = 0, skipped = 0;
+	uint32_t i, p;
+
+	if (n <= 0) {
+		bsnprintf(msg, msg_sz, "整片恢复: 无法解析当前固件分区表");
+		return -1;
+	}
+	if (img_len != board_get()->flash_size) {
+		bsnprintf(msg, msg_sz,
+		          "整片恢复: 备份大小 %u 与 Flash 容量 %u 不一致",
+		          (unsigned)img_len, board_get()->flash_size);
+		return -1;
+	}
+
+	nand_set_restore_unlock(1);
+	for (blk = 0; blk < NAND_TOTAL_BLOCKS; blk++) {
+		uint32_t off = blk * NAND_BLOCK_SIZE;
+		int writable = 0;
+
+		if (nand_block_is_bad(blk))
+			continue;
+		if ((size_t)(src_blk + 1U) * NAND_BLOCK_SIZE > img_len) {
+			bsnprintf(msg, msg_sz, "整片恢复: 备份数据不足");
+			nand_set_restore_unlock(0);
+			return -1;
+		}
+		for (i = 0; i < (uint32_t)n; i++) {
+			if (!parts[i].ro && off >= parts[i].off &&
+			    off + NAND_BLOCK_SIZE <= parts[i].off + parts[i].size) {
+				writable = 1;
+				break;
+			}
+		}
+		if (!writable) {
+			skipped++;
+			src_blk++;
+			continue;
+		}
+		if (nand_erase_block(blk) != 0) {
+			bsnprintf(msg, msg_sz, "整片恢复: 擦除物理块 %u 失败", blk);
+			nand_set_restore_unlock(0);
+			return -1;
+		}
+		for (p = 0; p < NAND_PAGES_PER_BLK; p++) {
+			const uint8_t *src = img + (size_t)src_blk * NAND_BLOCK_SIZE +
+			                     (size_t)p * NAND_PAGE_SIZE;
+			if (!is_page_all_ff(src)) {
+				bw_memcpy(pg, src, NAND_PAGE_SIZE);
+				if (nand_write_page(blk, p, pg) != 0) {
+					bsnprintf(msg, msg_sz,
+					          "整片恢复: 写入 %u:%u 失败", blk, p);
+					nand_set_restore_unlock(0);
+					return -1;
+				}
+			}
+		}
+		written++;
+		src_blk++;
+	}
+	nand_set_restore_unlock(0);
+	ubi_invalidate_cache();
+	bsnprintf(msg, msg_sz,
+	          "整片恢复完成: 仅回写可写分区 %u 块，跳过只读分区 %u 块",
+	          written, skipped);
 	return 0;
 }
