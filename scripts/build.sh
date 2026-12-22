@@ -37,4 +37,8 @@ if [ "$PUBLISH" = "--publish" ]; then
     mkdir -p "$DEST"
     cp "$SRC/$IMAGE" "$DEST/$IMAGE"
     echo "published: $DEST/$IMAGE"
+    if [ "$IMAGE" != "loader.uImage" ] && [ -f "$SRC/loader.uImage" ]; then
+        cp "$SRC/loader.uImage" "$DEST/loader.uImage"
+        echo "published: $DEST/loader.uImage"
+    fi
 fi

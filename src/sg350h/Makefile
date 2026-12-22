@@ -2,6 +2,8 @@ TOOLCHAIN ?= /home/work/zx21973x/Project/openwrt/ZWRT-mainline/staging_dir/toolc
 CROSS := $(TOOLCHAIN)/aarch64-openwrt-linux-musl-
 CC := $(CROSS)gcc
 OBJCOPY := $(CROSS)objcopy
+MKIMAGE ?= /home/work/zx21973x/Project/openwrt/ZWRT-mainline/staging_dir/host/bin/mkimage
+DTC_DIR ?= /home/work/pontrees/uboot-ext/build/vendorkit/u-boot/scripts/dtc
 
 CFLAGS := -Os -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie \
 	-mstrict-align -mgeneral-regs-only -ffixed-x18 -Wall -Wextra \
@@ -12,7 +14,7 @@ LDFLAGS := -nostdlib -static -T boot.ld
 OBJS := start.o psci_loader.o psci_board.o hw.o main.o fit.o gunzip.o board.o flash.o eth_httpd.o webapi.o ubi_flash.o zlib/inflate.o zlib/inftrees.o zlib/inffast.o zlib/zutil.o \
 	zx279133_idm.o zx279133_idm_ring.o zx279133_mcode.o zx279133_np_runtime.o zx279133_nppt.o zx279133_route.o zx279133_se.o zx279133_smac.o zx279133_tm_core.o zx279133_tm_lan.o ppu_image.o zx_compat.o
 
-all: loader.uImage
+all: loader.uImage sg350h_loader_slot.bin
 
 HEADERS := $(wildcard *.h)
 
@@ -37,7 +39,10 @@ loader.bin: loader.elf
 loader.uImage: loader.bin mkimage_standalone.py
 	python3 mkimage_standalone.py loader.bin $@ 0x93000000 "SG350H loader"
 
+sg350h_loader_slot.bin: loader.bin sg350h.dtb mkimage_slot.py
+	PATH="$(DTC_DIR):$$PATH" MKIMAGE="$(MKIMAGE)" python3 mkimage_slot.py loader.bin sg350h.dtb $@
+
 clean:
-	rm -f *.o *.elf *.bin loader.uImage zlib/*.o
+	rm -f *.o *.elf loader.bin loader.uImage sg350h_loader_slot.bin zlib/*.o
 
 .PHONY: all clean

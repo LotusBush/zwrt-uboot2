@@ -19,8 +19,8 @@
 #define FDT_NOP			4U
 #define FDT_END			9U
 
-/* SG350H fixed official ZWRT layout: UBI = ubiconcat0 (32M @0x200000) +
- * ubiconcat1 (179M @0x4c00000) = 211 MiB on 1688 blocks.  Logical UBI block
+/* SG350H layout (zwrt-uboot2 loader layout): UBI = ubiconcat0 (30M @0x400000)
+ * + ubiconcat1 (179M @0x4c00000) = 209 MiB on 1672 blocks.  Logical UBI block
  * index i maps to the physical block below (the two spans are not adjacent). */
 static uint32_t g_ubi_start_blk;	/* 0 (logical) */
 static uint32_t g_ubi_nr_blks;
@@ -1163,9 +1163,9 @@ int su_scan_dtb(const uint8_t *dtb, uint32_t dtb_len,
 static int sg350h_phys_writable(uint32_t off, uint32_t size)
 {
 	struct { uint32_t o, s; } r[] = {
-		{ 0x00200000U, 0x02000000U }, /* ubiconcat0 */
+		{ 0x00200000U, 0x00200000U }, /* loader slot (mt3 front 2M) */
+		{ 0x00400000U, 0x01e00000U }, /* ubiconcat0 */
 		{ 0x02200000U, 0x02000000U }, /* kernel1 */
-		{ 0x04300000U, 0x00480000U }, /* loader (others free) */
 		{ 0x04c00000U, 0x0b300000U }, /* ubiconcat1 */
 	};
 	uint32_t i;

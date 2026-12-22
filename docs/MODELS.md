@@ -10,11 +10,11 @@
 - G7615（ZX279132）：原厂 U-Boot 由明文 env 块（`0x280000`）的 `bootcmd` 控制；
   loader 槽在 `others` 分区尾部空白区（`0x320000` 起 8M 槽内保留）；保守布局只允许写
   `kernel@0x7700000`(8M) + `ubi@0x7f00000`(128M)；Web 恢复动态读固件 DTB 的 `linux,ubi`。
-- SG350H（ZX279133）：原厂 U-Boot 由 mtd1+0x180000（128 KiB vendor env，4 字节 vendor 头 + NUL
-  `key=value` 体）的 `bootcmd` 控制；loader 放 `others` 空闲区 0x4300000（槽 0x480000），不改 ZWRT
-  官方 DTS；Web 写 kernel1（0x2200000+0x1e0 ZTE slot + FIT）和固定 UBI concat
-  （ubiconcat0 0x200000 32M + ubiconcat1 0x4c00000 179M = 0xd300000 / 1688 blocks）。
-  详见 [SG350H.md](SG350H.md)。
+- SG350H（ZX279133，第三方 SDK 设备，无 env 控制、无签名/分区 CRC）：原厂 zxboot 读 `others` 的
+  `BootImageNum=0`（A 槽 kernel0）→ 扫描 kernel0 分区找 ZTE slot 头（0x99999999 + 0x1e0 + FIT）直接引导。
+  loader 槽 = kernel0 前 2M（0x200000，2M），写入版为 ZTE slot 封装的 FIT（`sg350h_loader_slot.bin`）；
+  kernel1 0x2200000；UBI = ubiconcat0 0x400000 30M + ubiconcat1 0x4c00000 179M（0xd100000 / 1672 blocks）。
+  不写 mtd1/env/BootImageNum。详见 [SG350H.md](SG350H.md)。
 
 所以：**不做公共框架抽取**。每个机型复制一套骨架（`src/<model>/`）再按本机型改。
 唯一共用的是 `scripts/`（构建入口/注册表）与文档；注册行只加不改别的机型。
@@ -38,6 +38,7 @@
 | 自己的 Makefile | `src/g7615/Makefile`（`-DSOC_ZX279132`） | `src/sg350h/Makefile`（`-DSOC_ZX279133`） |
 | 镜像 | `loader.uImage`（uImage 封装 standalone，load/entry 0x93000000） | 同（load/entry 0x93000000） |
 | 发布目录 | `/home/work/firmware/g7615-loader-full/` | `/home/work/firmware/sg350h-loader-full/` |
+| 产物 | `loader.uImage` | `sg350h_loader_slot.bin`（ZTE slot 写入版）+ `loader.uImage`（RAM 测试） |
 
 ## 加新机型 SOP
 

@@ -29,7 +29,7 @@ model_get() {
                 name)        echo "SG350H (ZX279133)" ;;
                 soc)         echo "ZX279133" ;;
                 srcdir)      echo "$LL_ROOT/src/sg350h" ;;
-                image)       echo "loader.uImage" ;;
+                image)       echo "sg350h_loader_slot.bin" ;;
                 image_name)  echo "SG350H loader" ;;
                 loadaddr)    echo "0x93000000" ;;
                 publish)     echo "sg350h-loader-full" ;;

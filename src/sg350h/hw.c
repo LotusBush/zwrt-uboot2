@@ -700,9 +700,9 @@ static int is_writable_block(uint32_t block)
 	 * kernel1, and the two UBI concat spans are writable. */
 	if (block == 12U)			/* env 0x180000 */
 		return 1;
-	if (block >= 0x04300000U / NAND_BLOCK_SIZE &&
-	    block <  0x04780000U / NAND_BLOCK_SIZE)
-		return 1;			/* loader in others free space */
+	if (block >= 0x00200000U / NAND_BLOCK_SIZE &&
+	    block <  0x00400000U / NAND_BLOCK_SIZE)
+		return 1;			/* loader slot (mt3 front 2M) */
 	if (block >= 0x02200000U / NAND_BLOCK_SIZE &&
 	    block <  0x04200000U / NAND_BLOCK_SIZE)
 		return 1;			/* kernel1 */
@@ -764,7 +764,8 @@ int nand_write_page(uint32_t block, uint32_t page, const uint8_t *buf)
 /* SG350H factory/ZWRT physical partition table (256 MiB, 128 KiB blocks) */
 static const struct mtd_info_entry g_mtd_table_sg350h[] = {
 	{ "boot",           0x0000000U, 0x0200000U },
-	{ "ubiconcat0",     0x0200000U, 0x2000000U },
+	{ "loader",         0x0200000U, 0x0200000U },
+	{ "ubiconcat0",     0x0400000U, 0x1e00000U },
 	{ "kernel1",        0x2200000U, 0x2000000U },
 	{ "others",         0x4200000U, 0x0600000U },
 	{ "parameter tags", 0x4800000U, 0x0400000U },
@@ -785,148 +786,6 @@ int hw_is_g7611v2(void) { return 0; }
 int hw_is_g7715v5(void) { return 0; }
 int hw_is_g7615_ct(void) { return 0; }
 const char *hw_get_model_name(void) { return "SG350H"; }
-
-/* ---------------------------------------------------------------
- * SG350H vendor env (mtd1+0x180000, 128 KiB): 4-byte vendor header +
- * NUL-separated key=value body padded with 0x00.
- * Rewrite only `bootcmd` and `bootcmd_orig` in place: the vendor U-Boot
- * runs `bootcmd`, which loads our loader from the free area of `others`
- * (0x4300000, 4.5 MiB) and boots it; `bootcmd_orig` keeps the factory
- * `zxboot` command as fallback (red line: always a way back).
- * The 4-byte vendor header is preserved byte-for-byte (not a CRC).
- * --------------------------------------------------------------- */
-#define SG350H_BOOTCMD \
-	"nand read 0x93000000 0x4300000 0x80000; bootm 0x93000000; run bootcmd_orig"
-#define SG350H_BOOTCMD_ORIG "zxboot"
-
-static uint8_t g_env_blk[SG350H_ENV_SIZE];
-
-int sg350h_env_ensure_bootcmd(void)
-{
-	uint32_t blk = SG350H_ENV_PHYS / NAND_BLOCK_SIZE;
-	uint32_t bd_loader_blk = 0x04300000UL / NAND_BLOCK_SIZE;
-	uint32_t pg, off, wlen;
-	int have_bootcmd = 0, have_orig = 0, changed = 0;
-	uint8_t old_hdr[4];
-	uint8_t hdrpg[NAND_PAGE_SIZE];
-	uint32_t i;
-
-	/* Only point bootcmd at 0x4300000 when a valid uImage loader is
-	 * actually stored there (e.g. RAM-test boot before Web commit). */
-	if (nand_read_page(bd_loader_blk, 0, hdrpg) != 0 ||
-	    be32_r(hdrpg) != 0x27051956U) {
-		bprintf("[ENV] loader slot 0x4300000 empty; keep original bootcmd\n");
-		return 0;
-	}
-
-	for (pg = 0; pg < SG350H_ENV_SIZE / NAND_PAGE_SIZE; pg++) {
-		if (nand_read_page(blk, pg, g_env_blk + pg * NAND_PAGE_SIZE) != 0) {
-			bprintf("[ENV] read page %u failed\n", pg);
-			return -1;
-		}
-	}
-	bw_memcpy(old_hdr, g_env_blk, 4);
-	if (old_hdr[0] == 0xff && old_hdr[1] == 0xff &&
-	    old_hdr[2] == 0xff && old_hdr[3] == 0xff) {
-		bprintf("[ENV] no vendor env block found (blank)\n");
-		return -1;
-	}
-
-	/* Rebuild body: keep all entries, replace bootcmd, ensure bootcmd_orig */
-	{
-		static uint8_t out[SG350H_ENV_SIZE];
-		uint32_t o = SG350H_ENV_HDR_LEN;
-		off = SG350H_ENV_HDR_LEN;
-		bw_memcpy(out, old_hdr, 4);
-
-		while (off < SG350H_ENV_SIZE && g_env_blk[off] != 0) {
-			const char *e = (const char *)g_env_blk + off;
-			uint32_t elen = 0;
-			while (off + elen < SG350H_ENV_SIZE && e[elen] != 0)
-				elen++;
-			if (bw_strncmp(e, "bootcmd=", 8) == 0) {
-				uint32_t L = sizeof("bootcmd=" SG350H_BOOTCMD); /* incl NUL */
-				if (o + L + 64 > SG350H_ENV_SIZE) return -1;
-				bw_memcpy(out + o, "bootcmd=" SG350H_BOOTCMD, L);
-				o += L;
-				have_bootcmd = 1;
-			} else if (bw_strncmp(e, "bootcmd_orig=", 13) == 0) {
-				uint32_t L = sizeof("bootcmd_orig=" SG350H_BOOTCMD_ORIG);
-				if (o + L + 64 > SG350H_ENV_SIZE) return -1;
-				bw_memcpy(out + o, "bootcmd_orig=" SG350H_BOOTCMD_ORIG, L);
-				o += L;
-				have_orig = 1;
-			} else {
-				if (o + elen + 64 > SG350H_ENV_SIZE) return -1;
-				bw_memcpy(out + o, e, elen + 1);
-				o += elen + 1;
-			}
-			off += elen + 1;
-		}
-		if (!have_bootcmd) {
-			uint32_t L = sizeof("bootcmd=" SG350H_BOOTCMD);
-			if (o + L + 64 > SG350H_ENV_SIZE) return -1;
-			bw_memcpy(out + o, "bootcmd=" SG350H_BOOTCMD, L);
-			o += L;
-		}
-		if (!have_orig) {
-			uint32_t L = sizeof("bootcmd_orig=" SG350H_BOOTCMD_ORIG);
-			if (o + L + 64 > SG350H_ENV_SIZE) return -1;
-			bw_memcpy(out + o, "bootcmd_orig=" SG350H_BOOTCMD_ORIG, L);
-			o += L;
-		}
-		/* double NUL terminator + zero padding to block size */
-		out[o++] = 0;
-		if (o < SG350H_ENV_SIZE)
-			bw_memset(out + o, 0, SG350H_ENV_SIZE - o);
-		wlen = o;
-
-		/* Skip rewrite if the current block already matches exactly. */
-		for (i = 0; i < SG350H_ENV_SIZE; i++)
-			if (g_env_blk[i] != out[i]) { changed = 1; break; }
-		if (!changed) {
-			bprintf("[ENV] bootcmd already points to loader, skip write\n");
-			return 0;
-		}
-
-		bw_memcpy(g_env_blk, out, SG350H_ENV_SIZE);
-	}
-
-	if (flash_write_blob(SG350H_ENV_PHYS, SG350H_ENV_SIZE,
-	                     g_env_blk, wlen, 0x00) != 0) {
-		bprintf("[ENV] write env block failed\n");
-		return -1;
-	}
-
-	/* Read back and verify header + bootcmd present */
-	for (pg = 0; pg < SG350H_ENV_SIZE / NAND_PAGE_SIZE; pg++) {
-		if (nand_read_page(blk, pg, g_env_blk + pg * NAND_PAGE_SIZE) != 0) {
-			bprintf("[ENV] verify read page %u failed\n", pg);
-			return -1;
-		}
-	}
-	{
-		int ok_hdr = bw_memcmp(g_env_blk, old_hdr, 4) == 0;
-		int ok_cmd = 0;
-		off = SG350H_ENV_HDR_LEN;
-		while (off < SG350H_ENV_SIZE && g_env_blk[off] != 0) {
-			const char *e = (const char *)g_env_blk + off;
-			uint32_t elen = 0;
-			while (off + elen < SG350H_ENV_SIZE && e[elen] != 0)
-				elen++;
-			if (bw_strcmp(e, "bootcmd=" SG350H_BOOTCMD) == 0)
-				ok_cmd = 1;
-			off += elen + 1;
-		}
-		if (!ok_hdr || !ok_cmd) {
-			bprintf("[ENV] verify failed (hdr=%d cmd=%d)\n", ok_hdr, ok_cmd);
-			return -1;
-		}
-	}
-	bprintf("[ENV] bootcmd -> loader @0x4300000, bootcmd_orig=%s\n",
-	        SG350H_BOOTCMD_ORIG);
-	return 0;
-}
 
 int nand_read_mtd_range(uint32_t mtd_idx, uint32_t offset, uint8_t *out, uint32_t len)
 {

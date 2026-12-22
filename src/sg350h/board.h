@@ -29,6 +29,7 @@ struct loader_board {
 	uint32_t flash_size;      /* total NAND bytes */
 	uint32_t loader_phys;     /* U-Boot loader slot offset */
 	uint32_t loader_max;      /* loader slot max bytes */
+	int      loader_zte_slot; /* 1 = ZTE slot image (0x1e0 hdr + FIT), 0 = uImage */
 
 	/* Candidate kernel slots (raw FIT). Boot probes these in order and
 	 * boots from the first one that holds a valid FIT (d00dfeed). */
@@ -40,7 +41,5 @@ struct loader_board {
 /* Active board, selected at build time via -DBOARD_xxx */
 const struct loader_board *board_get(void);
 
-/* SG350H env: vendor-header block at mtd1+0x180000, bootcmd pointed at loader. */
-int sg350h_env_ensure_bootcmd(void);
 
 #endif

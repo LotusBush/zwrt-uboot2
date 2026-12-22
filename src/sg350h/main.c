@@ -123,8 +123,6 @@ int loader_main(int argc, char *const argv[])
 			                           0xff);
 			bprintf("[ENV] write template ret=%d crc=0x%08x\n", ret,
 			        *(uint32_t *)bd->env_template);
-		} else {
-			sg350h_env_ensure_bootcmd();
 		}
 	}
 

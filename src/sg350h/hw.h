@@ -52,13 +52,20 @@
 #define NAND_BLOCK_SIZE		(NAND_PAGE_SIZE * NAND_PAGES_PER_BLK)
 #define NAND_TOTAL_BLOCKS	2048U
 
-/* SG350H official ZWRT layout: UBI = ubiconcat0 (0x200000, 32M) +
- * ubiconcat1 (0x4c00000, 179M) = 211 MiB (0xd300000) on 1688 blocks. */
+/* SG350H loader layout (third-party ZTE SDK device, same as zwrt-uboot2):
+ * vendor zxboot reads BootImageNum=0 in others and boots the ZTE-slot FIT
+ * in the loader slot = kernel0 front 2 MiB (0x200000..0x400000).
+ * UBI = ubiconcat0 (0x400000, 30M) + ubiconcat1 (0x4c00000, 179M)
+ *     = 209 MiB (0xd100000) on 1672 blocks. */
 #define BOOTWEB_IH_NAME		"SG350H loader"
 #define BOOTWEB_IH_NAME_LEN	13U
 
-#define SG350H_UBI0_START_BLK	16U	/* 0x00200000 */
-#define SG350H_UBI0_NR_BLKS	256U	/* 32 MiB */
+#define SG350H_LOADER_PHYS	0x00200000UL
+#define SG350H_LOADER_SIZE	0x00200000UL
+#define SG350H_ZTE_SLOT_HDR	0x1e0U
+
+#define SG350H_UBI0_START_BLK	32U	/* 0x00400000 */
+#define SG350H_UBI0_NR_BLKS	240U	/* 30 MiB */
 #define SG350H_UBI1_START_BLK	608U	/* 0x04c00000 */
 #define SG350H_UBI1_NR_BLKS	1432U	/* 179 MiB */
 #define UBI_PART_START_BLK	SG350H_UBI0_START_BLK
@@ -66,8 +73,8 @@
 #define UBI_PART_MAX_BLKS	UBI_PART_NR_BLKS
 #define UBI_DEFAULT_SEQ		0x5a584257U
 
-/* SG350H env lives in mtd1 boot partition at +0x180000 (128 KiB, 4-byte
- * vendor header + NUL-terminated key=value body, padded with 0x00). */
+/* Vendor U-Boot env at mtd1+0x180000: READ-ONLY (identity: ethaddr only).
+ * SG350H does not use env to boot and never writes it. */
 #define SG350H_ENV_PHYS		0x00180000UL
 #define SG350H_ENV_SIZE		0x00020000UL
 #define SG350H_ENV_HDR_LEN	4U

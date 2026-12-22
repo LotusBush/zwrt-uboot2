@@ -299,6 +299,33 @@ static int mtd_index_by_name(const char *name)
 }
 
 /* Write loader image to the loader slot (block aligned, skip bad blocks). */
+/* Validate a ZTE slot image (0x1e0 vendor header + FIT) as used by zxboot. */
+static int validate_sg350h_slot(const uint8_t *p, uint32_t len)
+{
+	static const uint8_t magic[16] = {
+		0x99, 0x99, 0x99, 0x99, 0x44, 0x44, 0x44, 0x44,
+		0x55, 0x55, 0x55, 0x55, 0xaa, 0xaa, 0xaa, 0xaa,
+	};
+	uint32_t fit_total, fit_size, fit_crc, hdr_size;
+
+	if (len < SG350H_ZTE_SLOT_HDR + 0x100)
+		return -1;
+	if (bw_memcmp(p, magic, 16) != 0)
+		return -1;
+	hdr_size = wbe32(p + 0x5c);
+	fit_total = wbe32(p + 0x54);
+	fit_size = wbe32(p + 0x58);
+	fit_crc = wbe32(p + 0x60);
+	if (hdr_size != SG350H_ZTE_SLOT_HDR || fit_total > len ||
+	    fit_size > len - SG350H_ZTE_SLOT_HDR || fit_size == 0)
+		return -1;
+	if (wbe32(p + SG350H_ZTE_SLOT_HDR) != 0xd00dfeedU)
+		return -1;
+	if (crc32_ieee(p + SG350H_ZTE_SLOT_HDR, fit_size) != fit_crc)
+		return -1;
+	return 0;
+}
+
 static int flash_loader(const uint8_t *img, uint32_t len)
 {
 	const struct loader_board *bd = board_get();
@@ -341,6 +368,11 @@ static int do_commit(void)
 
 	if (bw_strcmp(g_w.op, "uboot") == 0) {
 		const struct loader_board *bd = board_get();
+		if (bd->loader_zte_slot &&
+		    validate_sg350h_slot((const uint8_t *)WEB_STAGE_ADDR, g_w.size) != 0) {
+			bsnprintf(msg, sizeof(msg), "镜像格式错误：需要 ZTE slot（0x99999999 头 + 0x1e0 + FIT）");
+			return -1;
+		}
 		rc = flash_loader((const uint8_t *)WEB_STAGE_ADDR, g_w.size);
 		if (rc) {
 			bsnprintf(msg, sizeof(msg), "写 loader 失败 (%d)", rc);
@@ -356,12 +388,7 @@ static int do_commit(void)
 				bsnprintf(msg, sizeof(msg), "loader 与 env 已写入 (%u 字节)，重启生效", g_w.size);
 			rc = eret;
 		} else {
-			int eret = sg350h_env_ensure_bootcmd();
-			if (eret)
-				bsnprintf(msg, sizeof(msg), "loader 已写入，但 bootcmd 写入失败 (%d)", eret);
-			else
-				bsnprintf(msg, sizeof(msg), "loader 已写入 (%u 字节) 且 bootcmd 已指向 mtd7，重启生效", g_w.size);
-			rc = eret;
+			bsnprintf(msg, sizeof(msg), "loader 已写入 (%u 字节)，重启生效", g_w.size);
 		}
 	} else if (bw_strcmp(g_w.op, "sysupgrade") == 0) {
 		rc = flash_sysupgrade_dynamic((const uint8_t *)WEB_STAGE_ADDR, g_w.size,

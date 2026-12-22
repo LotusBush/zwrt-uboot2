@@ -204,10 +204,10 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 <div class="card-main">
 <div class="sysinfo" id="deviceInfo">正在读取设备信息…</div>
 <div class="i w"><strong>ZWRT 一键刷机</strong>
-<ul><li>上传 ZWRT <b>squashfs-sysupgrade.tar</b>：kernel FIT 写入固定 <b>kernel1 0x2200000</b>（32M），root squashfs 写入 <b>UBI</b>（ubiconcat0 0x200000 32M + ubiconcat1 0x4c00000 179M，共 211M）；只读分区一律拒绝写入</li><li>刷机流程会自行重建 UBI 卷布局（dynamic rootfs + rootfs_data）；首次安装也可先在「UBI 管理」重建</li></ul></div>
+<ul><li>上传 ZWRT <b>squashfs-sysupgrade.tar</b>：kernel FIT 写入固定 <b>kernel1 0x2200000</b>（32M），root squashfs 写入 <b>UBI</b>（ubiconcat0 0x400000 30M + ubiconcat1 0x4c00000 179M，共 209M）；只读分区一律拒绝写入</li><li>刷机流程会自行重建 UBI 卷布局（dynamic rootfs + rootfs_data）；首次安装也可先在「UBI 管理」重建</li></ul></div>
 <div class="settings-page"><div class="settings-section">
 <h3 class="settings-heading">ZWRT sysupgrade 固件</h3>
-<p class="settings-help">整包先在内存解析 tar：kernel FIT 写 0x2200000（32M，ZTE slot 0x1e0 + FIT），root squashfs 写入 UBI（ubiconcat0 0x200000 32M + ubiconcat1 0x4c00000 179M）的 rootfs 卷，剩余空间建 rootfs_data；只读分区（boot、env、parameter tags、others、wlan、GN25L95）绝不触碰。</p>
+<p class="settings-help">整包先在内存解析 tar：kernel FIT 写 0x2200000（32M，ZTE slot 0x1e0 + FIT），root squashfs 写入 UBI（ubiconcat0 0x400000 30M + ubiconcat1 0x4c00000 179M）的 rootfs 卷，剩余空间建 rootfs_data；只读分区（boot、env、parameter tags、others、GN25L95）绝不触碰。</p>
 <label class="file"><input id="firmwareFile" type="file"><b>选择文件</b><span>未选择文件</span></label>
 </div></div>
 </div>
@@ -224,7 +224,7 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 <div class="settings-page"><div class="settings-section">
 <h3 class="settings-heading">精简系统镜像</h3>
 <div class="i w"><strong>提示</strong>
-<ul><li>镜像写入 mtd7 others 空闲区（0x4300000 起，最大 <span data-dev="boot_bytes"></span>），为 uImage 封装的裸机 standalone loader</li><li>写入后自动改写原厂 U-Boot env（mtd1+0x180000，128 KiB）的 bootcmd，使其从 0x4300000 加载本 loader；原 bootcmd 保留为 bootcmd_orig=zxboot</li><li>只擦写 loader 槽与 mtd1+0x180000 的 env 块：原厂 u-boot（0x0 前 2M）、kernel0、kernel1、parameter tags、UBI 与校准均不受影响，env 覆写失败仍可用 bootcmd_orig 兜底</li></ul></div>
+<ul><li>镜像写入 loader 槽（mt3 前 2 MiB，0x200000 起，最大 <span data-dev="boot_bytes"></span>），必须是 <b>ZTE slot 格式</b>（0x99999999… 厂商头 + 0x1e0 + FIT），由原厂 zxboot 按 others 的 BootImageNum=0 直接引导</li><li>只擦写 loader 槽，不写 mtd1（原厂 u-boot/env）与 BootImageNum；kernel1、parameter tags、UBI 与校准均不受影响</li><li>loader 槽损坏时原厂 zxboot 找不到 ZTE slot 会落 kernel1 的 ZWRT（保留区兜底）</li></ul></div>
 <label class="file"><input id="ubootFile" type="file"><b>选择文件</b><span>未选择文件</span></label>
 </div></div>
 </div>
@@ -247,7 +247,7 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 </div>
 <div class="settings-section">
 <h3 class="settings-heading">重建 UBI</h3>
-<div class="i w"><ul><li>重建会先分离 <span data-dev="ubi_device"></span>，整区擦除后重新附加，并创建一个占满剩余空间的 rootfs_data 卷</li><li>刷入 ZWRT sysupgrade 时会自动重建为 dynamic rootfs + rootfs_data 卷布局</li><li>SG350H UBI 固定为官方 ZWRT 布局：ubiconcat0 0x200000 32M + ubiconcat1 0x4c00000 179M（共 0xd300000 / 1688 块）；保留分区一律不动</li></ul></div>
+<div class="i w"><ul><li>重建会先分离 <span data-dev="ubi_device"></span>，整区擦除后重新附加，并创建一个占满剩余空间的 rootfs_data 卷</li><li>刷入 ZWRT sysupgrade 时会自动重建为 dynamic rootfs + rootfs_data 卷布局</li><li>SG350H UBI 固定为 loader 布局：ubiconcat0 0x400000 30M + ubiconcat1 0x4c00000 179M（共 0xd100000 / 1672 块）；保留分区一律不动</li></ul></div>
 <div class="form-actions"><button id="rebuildButton" class="button button-danger">重建 UBI</button></div>
 </div>
 </div>
@@ -293,7 +293,7 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 </div>
 <div class="settings-section">
 <h3 class="settings-heading">整片恢复</h3>
-<p class="settings-help">上传原厂 256 MiB 全量备份，只回写我们改动过的可写分区（kernel1 0x2200000 32M + UBI ubiconcat0/ubiconcat1 共 211M）；boot、env（0x180000）、parameter tags、others、GN25L95 等只读分区整块跳过，保留原厂兜底。</p>
+<p class="settings-help">上传原厂 256 MiB 全量备份，只回写我们改动过的可写分区（kernel1 0x2200000 32M + UBI ubiconcat0/ubiconcat1 共 209M）；boot、env（0x180000）、parameter tags、others、GN25L95 等只读分区整块跳过，保留原厂兜底。</p>
 <label class="file"><input id="allFlashFile" type="file"><b>选择文件</b><span>未选择文件</span></label>
 </div>
 </div>
@@ -344,7 +344,7 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 </div>
 <div class="settings-section">
 <h3 class="settings-heading">重启设备</h3>
-<p class="settings-help">重启后由原厂 env 的 bootcmd 从 mtd7（0x4300000）再次加载 SG350H loader；若 env 覆写失败或断电，bootcmd_orig=zxboot 仍可回退原厂流程。</p>
+<p class="settings-help">重启后由原厂 zxboot 按 BootImageNum=0 从 loader 槽（0x200000）加载 ZTE slot 格式的 SG350H loader；若 loader 槽损坏，原厂 zxboot 自动落 kernel1 的 ZWRT 兜底。</p>
 <div class="form-actions"><button data-action="reset" class="button plain">重启</button></div>
 </div>
 </div>
@@ -707,7 +707,7 @@ document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>run(async()=
  if(op!=='exit'&&!await ask(b.textContent+'后本页面将不可用，确定继续？'))return;
  rebooting=true;
  await job(op,{},{});
- text('state',op==='exit'?'已返回串口，本页面失效；串口执行 tftp 0x93000000 sg350h_loader_full.uImage 与 bootm 0x93000000 可再次进入':'设备正在'+b.textContent);
+ text('state',op==='exit'?'已返回串口，本页面失效；串口执行 tftp 0x93000000 loader.uImage 与 bootm 0x93000000 可再次进入':'设备正在'+b.textContent);
 }));
 el('logToggle').onclick=()=>{
  const body=el('output');body.hidden=!body.hidden;
