@@ -171,16 +171,15 @@ static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 	{
 		uintptr_t psci_vec = scan_vendor_psci_vectors();
 		bprintf("[BOOT] scan done, vendor psci_vec=0x%lx\n", (unsigned long)psci_vec);
-		register uintptr_t x0 asm("x0") = fdt;
-		register uintptr_t x1 asm("x1") = entry;
+		if (psci_vec)
+			bprintf("[BOOT] switch vbar_el3 -> 0x%lx\n", (unsigned long)psci_vec);
 		if (((el >> 2) & 3U) == 3U) {
 			/* Boot the kernel at EL2 (proven to reach psci probing) and
 			 * let the OEM u-boot PSCI vectors serve its SMC calls,
 			 * exactly like SG350H (scan vendor psci-vectors, set
 			 * VBAR_EL3). VBAR_EL2 keeps the OEM vectors too. */
-			if (psci_vec)
-				bprintf("[BOOT] switch vbar_el3 -> 0x%lx\n", (unsigned long)psci_vec);
 			__asm__ volatile(
+				"mov x0, %0\n\t"
 				"mrs x5, vbar_el3\n\t"
 				"cbz %2, 1f\n\t"
 				"msr vbar_el3, %2\n\t"
@@ -200,14 +199,14 @@ static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 				"msr scr_el3, x6\n\t"
 				"mov x6, #0x3c9\n\t"
 				"msr spsr_el3, x6\n\t"
-				"msr elr_el3, x1\n\t"
+				"msr elr_el3, %1\n\t"
 				"mov x1, xzr\n\t"
 				"mov x2, xzr\n\t"
 				"mov x3, xzr\n\t"
 				"dsb sy\n\tisb\n\t"
 				"eret\n\t"
-				: : "r"(x0), "r"(x1), "r"(psci_vec)
-				: "x5", "x6", "memory");
+				: : "r"(fdt), "r"(entry), "r"(psci_vec)
+				: "x0", "x1", "x2", "x3", "x5", "x6", "memory");
 		} else {
 			__asm__ volatile("ic	iallu\n\tdsb\tsy\n\tisb\n\t"
 			                 "mov x0, %0\n\tbr %1\n\t"
@@ -215,7 +214,6 @@ static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 		}
 	}
 }
-
 static int fit_boot_from_mem(uint8_t *fit)
 {
 	struct fdt f;
