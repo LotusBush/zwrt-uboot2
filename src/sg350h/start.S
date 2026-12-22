@@ -225,8 +225,8 @@ dcache_clean_inval_all_sw:
 	mrs	x14, ccsidr_el1
 	and	x15, x14, #7
 	add	x15, x15, #4
-	ubfx	x17, x14, #13, #15
-	ubfx	x18, x14, #3, #10
+	ubfx	x17, x14, #3, #10
+	ubfx	x18, x14, #13, #15
 	add	x22, x18, #1
 	clz	x23, x22
 	mov	x24, #63
@@ -255,6 +255,9 @@ dcache_clean_inval_all_sw:
 	.global loader_mmu_enable
 loader_mmu_enable:
 	stp	x19, x20, [sp, #-16]!
+	ldr	x9, =0x10d0d000
+	mov	w8, #'M'
+	str	w8, [x9, #4]
 	stp	x21, x22, [sp, #-16]!
 	stp	x23, x24, [sp, #-16]!
 	stp	x25, x26, [sp, #-16]!
@@ -264,6 +267,8 @@ loader_mmu_enable:
 	/* Flush whatever caches the previous stage left on, then run with
 	 * MMU/caches off while we build the identity tables. */
 	bl	dcache_clean_inval_all_sw
+	mov	w8, #'1'
+	str	w8, [x9, #4]
 	cmp	x0, #3
 	b.eq	9f
 	cmp	x0, #2
@@ -275,6 +280,8 @@ loader_mmu_enable:
 	tlbi	vmalle1
 	dsb	sy
 	isb
+	mov	w8, #'2'
+	str	w8, [x9, #4]
 	b	10f
 8:	mov	x5, #0x1005
 	mrs	x4, sctlr_el2
@@ -318,14 +325,23 @@ loader_mmu_enable:
 	msr	ttbr0_el1, x1
 	dsb	sy
 	isb
+	mov	w8, #'3'
+	str	w8, [x9, #4]
 	mrs	x4, sctlr_el1
 	mov	x5, #0x1005
 	orr	x4, x4, x5
 	msr	sctlr_el1, x4
 	isb
+	mov	w8, #'4'
+	str	w8, [x9, #4]
 	tlbi	vmalle1
 	dsb	sy
 	isb
+	ic	iallu
+	dsb	sy
+	isb
+	mov	w8, #'5'
+	str	w8, [x9, #4]
 	ldp	x29, x30, [sp], #16
 	ldp	x25, x26, [sp], #16
 	ldp	x23, x24, [sp], #16
