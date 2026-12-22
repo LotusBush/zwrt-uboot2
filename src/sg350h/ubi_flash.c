@@ -806,6 +806,8 @@ int flash_raw_ubi_region(uint32_t start_blk, uint32_t nr_blks,
 	bprintf("[SG350H] Flashing %u UBI PEBs (seq=0x%08x, %u good / %u bad blocks)...\n",
 		need_pebs, target_seq, good_blks, nr_blks - good_blks);
 
+	{
+		uint32_t cleared = 0;
 	for (i = 0; i < nr_blks; i++) {
 		uint32_t blk = ubi_phys_blk(i);
 		uint64_t ec = old_ec[i];
@@ -867,11 +869,19 @@ int flash_raw_ubi_region(uint32_t start_blk, uint32_t nr_blks,
 			}
 		}
 
+		if (wrote_peb >= need_pebs) {
+			cleared++;
+			if ((cleared % 128U) == 0U)
+				bprintf("[SG350H] Cleared %u / %u blocks\n",
+				        cleared, nr_blks - need_pebs);
+		}
 		led_set(GPIO_LED_WAN, (i & 1U) ? 1 : 0);
+	}
 	}
 	led_set(GPIO_LED_WAN, 1);
 
 	ubi_invalidate_cache();
+	bprintf("[SG350H] UBI flash done (%u PEBs written)\n", wrote_peb);
 	bsnprintf(msg_buf, msg_sz, "固件写入并校验完成");
 	return 0;
 }
