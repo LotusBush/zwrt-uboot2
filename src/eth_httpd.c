@@ -342,6 +342,29 @@ static void tx_reclaim(void)
 	}
 }
 
+static void eth_tx_send(int port, const uint8_t *frame, uint32_t len);
+
+/* Announce 192.168.0.1 -> our MAC on link-up so a static-IP host already
+ * has our ARP entry and can ping / open the page without ARP retries. */
+static void send_gratuitous_arp(int port)
+{
+	static const uint8_t bcast[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+	uint8_t frame[42];
+	bw_memcpy(frame, bcast, 6);
+	bw_memcpy(frame + 6, g_mac, 6);
+	frame[12] = 0x08; frame[13] = 0x06;
+	frame[14] = 0; frame[15] = 1;      /* htype = Ethernet */
+	frame[16] = 0x08; frame[17] = 0x00;/* ptype = IPv4 */
+	frame[18] = 6; frame[19] = 4;
+	frame[20] = 0; frame[21] = 1;      /* ARP request (announcement) */
+	bw_memcpy(frame + 22, g_mac, 6);
+	be32_w(frame + 28, IP_ADDR_1_1);
+	bw_memcpy(frame + 32, bcast, 6);
+	be32_w(frame + 36, IP_ADDR_1_1);
+	eth_tx_send(port, frame, sizeof(frame));
+	bprintf("[ARP] gratuitous announce on LAN%d\n", port + 1);
+}
+
 static void phy_poll_once(void)
 {
 	int i;
@@ -757,6 +780,7 @@ static void handle_arp(int port, const uint8_t *pkt, uint32_t len)
 	    arp[4] != 6 || arp[5] != 4 || be16_r(arp + 6) != 1)
 		return;
 	tpa = be32_r(arp + 24);
+	bprintf("[ARP] rx req LAN%d tpa=0x%08x\n", port + 1, tpa);
 	if (!is_our_ip(tpa))
 		return;
 	spa = be32_r(arp + 14);
@@ -772,6 +796,7 @@ static void handle_arp(int port, const uint8_t *pkt, uint32_t len)
 	be32_w(reply + 38, spa);
 
 	eth_tx_send(port, reply, sizeof(reply));
+	bprintf("[ARP] tx reply LAN%d\n", port + 1);
 }
 
 static void handle_icmp(int port, const uint8_t *eth_src, uint32_t src_ip,
