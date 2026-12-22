@@ -74,7 +74,8 @@ static void run_mode(int sel)
 {
 	switch (sel) {
 	case 0:
-		bprintf("\n[BOOT] Boot system\n");
+		bprintf("\n[BOOT] Boot system (t=%llu ms)\n",
+		        (unsigned long long)get_time_ms());
 		if (fit_boot() != 0) {
 			bprintf("[BOOT] 0x2200000 无有效系统，直接进入 Web 恢复模式\n");
 			run_mode(1);
@@ -117,7 +118,12 @@ int loader_main(int argc, char *const argv[])
 	}
 	{ extern void loader_fault_init(void); loader_fault_init(); }
 	timer_init();
+	{ uint64_t t; extern uint64_t get_time_ms(void); t = get_time_ms();
+	  bprintf("[SG350H] t=%llu ms: timer ready\n", (unsigned long long)t); }
 	if (nand_init(id) != 0) { bprintf("[SG350H] NAND init FAILED\n"); return -1; }
+	{ extern uint64_t get_time_ms(void);
+	  bprintf("[SG350H] t=%llu ms: NAND init done\n",
+	          (unsigned long long)get_time_ms()); }
 	bprintf("\n[SG350H] loader (NAND UI=%02x%02x%02x%02x)\n",
 		id[0], id[1], id[2], id[3]);
 

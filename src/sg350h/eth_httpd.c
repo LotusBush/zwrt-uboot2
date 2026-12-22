@@ -1681,16 +1681,21 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 	g_bkp_cached_lidx = 0xffffffffU;
 	bw_memset(g_bkp_map_ready, 0, sizeof(g_bkp_map_ready));
 
-	bprintf("[SG350H] Starting HTTP Recovery Server (http://192.168.0.1/)...\n");
+	bprintf("[SG350H] t=%llu ms: Starting HTTP Recovery Server (http://192.168.0.1/)...\n",
+	        (unsigned long long)get_time_ms());
 
 	/* All lamps flash 5 s to signal recovery entry, then only power stays on. */
 	web_leds_flash();
+	bprintf("[SG350H] t=%llu ms: LED flash done\n",
+	        (unsigned long long)get_time_ms());
 
 	/* Do NOT scan UBI (1669 blocks on the slow Denali PIO NAND driver)
 	 * before bringing up the network: the Web API calls ubi_get_status()
 	 * on demand (status / ubi-attach / backup / flash) once the link is
 	 * already usable. */
 	zx_eth_hw_init(g_mac);
+	bprintf("[SG350H] t=%llu ms: eth init done\n",
+	        (unsigned long long)get_time_ms());
 
 	{
 	uint64_t last_dbg_ms = 0, last_wdt_ms = 0;
