@@ -2309,3 +2309,153 @@ int bootweb_restore_oem_boot(char *msg_buf, size_t msg_sz)
 		  "已卸载 BootWeb 并恢复原厂 U-Boot 引导（已清空 BootWeb 分区），设备正在重启进入原厂系统...");
 	return 0;
 }
+
+/* ---------- UBI volume listing / reading (web recovery) ---------- */
+int ubi_list_volumes(struct ubi_vol_entry *out, int max)
+{
+	static uint8_t pg[NAND_PAGE_SIZE];
+	static uint32_t vid_vol[UBI_PART_MAX_BLKS];
+	static uint32_t vid_lnum[UBI_PART_MAX_BLKS];
+	static uint8_t vid_valid[UBI_PART_MAX_BLKS];
+	static uint8_t vtbl_buf[11 * NAND_PAGE_SIZE];
+	uint32_t i, maxlnum[128];
+	uint16_t vtbl_peb[2] = { 0xffff, 0xffff };
+	uint64_t vtbl_sq[2] = { 0, 0 };
+	int have_vtbl = 0, n = 0, v_ok = 0;
+
+	if (max <= 0)
+		return 0;
+
+	for (i = 0; i < UBI_PART_NR_BLKS; i++) {
+		uint32_t blk = UBI_PART_START_BLK + i;
+		uint32_t vol_id, lnum, dsz, dcrc;
+		uint8_t vt, cf;
+		uint64_t sq;
+
+		vid_valid[i] = 0;
+		if (is_part_block_bad(i))
+			continue;
+		if (nand_read_page(blk, 1, pg) != 0)
+			continue;
+		if (parse_vid_hdr(pg, &vol_id, &lnum, &vt, &cf, &dsz, &dcrc, &sq) != 0)
+			continue;
+		vid_vol[i] = vol_id;
+		vid_lnum[i] = lnum;
+		vid_valid[i] = 1;
+		if (vol_id == UBI_LAYOUT_VOL_ID && lnum < 2) {
+			if (vtbl_peb[lnum] == 0xffff || sq >= vtbl_sq[lnum]) {
+				vtbl_peb[lnum] = (uint16_t)blk;
+				vtbl_sq[lnum] = sq;
+				have_vtbl = 1;
+			}
+		}
+	}
+	if (!have_vtbl)
+		return 0;
+
+	for (i = 0; i < 2; i++) {
+		uint32_t p;
+		if (vtbl_peb[i] == 0xffff)
+			continue;
+		v_ok = 1;
+		for (p = 0; p < 11; p++) {
+			if (nand_read_page(vtbl_peb[i], 2 + p,
+					   vtbl_buf + p * NAND_PAGE_SIZE) != 0) {
+				v_ok = 0;
+				break;
+			}
+		}
+		if (v_ok)
+			break;
+	}
+	if (!v_ok)
+		return 0;
+
+	bw_memset(maxlnum, 0, sizeof(maxlnum));
+	for (i = 0; i < UBI_PART_NR_BLKS; i++) {
+		if (!vid_valid[i] || vid_vol[i] >= 128)
+			continue;
+		if (vid_lnum[i] + 1 > maxlnum[vid_vol[i]])
+			maxlnum[vid_vol[i]] = vid_lnum[i] + 1;
+	}
+	for (i = 0; i < UBI_VTBL_RECS && n < max; i++) {
+		const uint8_t *rec = vtbl_buf + i * UBI_VTBL_REC_SZ;
+		uint32_t crc = be32_r(rec + 168);
+		uint32_t res_pebs = be32_r(rec + 0);
+		uint16_t nlen = be16_r(rec + 14);
+
+		if (crc32_ubi_raw(0xffffffffU, rec, 168) != crc)
+			continue;
+		if (res_pebs == 0 || nlen == 0 || nlen > 63)
+			continue;
+		bw_memset(&out[n], 0, sizeof(out[n]));
+		bw_memcpy(out[n].name, rec + 16, nlen);
+		out[n].name[nlen] = 0;
+		out[n].vol_id = i;
+		out[n].reserved_pebs = res_pebs;
+		out[n].dynamic = (rec[12] == UBI_VID_DYNAMIC);
+		out[n].used_bytes = maxlnum[i] * UBI_LEB_SIZE;
+		n++;
+	}
+	return n;
+}
+
+/* Read a whole UBI volume (by name) into dst; returns 0 on success. */
+int ubi_read_volume(const char *name, uint8_t *dst, uint32_t max,
+                    uint32_t *size_out)
+{
+	static uint8_t pg[NAND_PAGE_SIZE];
+	static uint16_t peb_of_lnum[UBI_PART_MAX_BLKS];
+	struct ubi_vol_entry vols[16];
+	int nv, i, target = -1;
+	uint32_t v, l, lnum, lmax = 0, copied = 0;
+
+	nv = ubi_list_volumes(vols, 16);
+	for (i = 0; i < nv; i++)
+		if (bw_strcmp(vols[i].name, name) == 0) { target = i; break; }
+	if (target < 0)
+		return -1;
+	v = vols[target].vol_id;
+
+	for (l = 0; l < UBI_PART_MAX_BLKS; l++)
+		peb_of_lnum[l] = 0xffff;
+	for (i = 0; i < UBI_PART_NR_BLKS; i++) {
+		uint32_t vol_id, lnum2, dsz, dcrc;
+		uint8_t vt, cf;
+		uint64_t sq;
+		if (is_part_block_bad(i))
+			continue;
+		if (nand_read_page(UBI_PART_START_BLK + i, 1, pg) != 0)
+			continue;
+		if (parse_vid_hdr(pg, &vol_id, &lnum2, &vt, &cf, &dsz, &dcrc, &sq) != 0)
+			continue;
+		if (vol_id != v || lnum2 >= UBI_PART_MAX_BLKS)
+			continue;
+		peb_of_lnum[lnum2] = (uint16_t)(UBI_PART_START_BLK + i);
+		if (lnum2 + 1 > lmax)
+			lmax = lnum2 + 1;
+	}
+	if (lmax == 0)
+		return -1;
+
+	for (l = 0; l < lmax; l++) {
+		uint32_t blk = peb_of_lnum[l];
+		uint32_t p;
+		if (blk == 0xffff) {
+			bw_memset(dst + copied, 0xff, UBI_LEB_SIZE);
+		} else {
+			for (p = 0; p < NAND_PAGES_PER_BLK - 2; p++) {
+				if (nand_read_page(blk, 2 + p,
+						   dst + copied + p * NAND_PAGE_SIZE) != 0)
+					bw_memset(dst + copied + p * NAND_PAGE_SIZE,
+						  0xff, NAND_PAGE_SIZE);
+			}
+		}
+		copied += UBI_LEB_SIZE;
+		if (copied >= max)
+			break;
+	}
+	if (size_out)
+		*size_out = copied;
+	return 0;
+}

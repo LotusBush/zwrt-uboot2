@@ -300,6 +300,18 @@ void bprintf(const char *fmt, ...);
 int bsnprintf(char *buf, size_t sz, const char *fmt, ...);
 int bvsnprintf(char *buf, size_t sz, const char *fmt, va_list ap);
 
+/* UBI volume listing/reading (ubi_flash.c) */
+struct ubi_vol_entry {
+	char name[64];
+	uint32_t vol_id;
+	uint32_t reserved_pebs;
+	uint32_t used_bytes;
+	uint8_t dynamic;
+};
+int ubi_list_volumes(struct ubi_vol_entry *out, int max);
+int ubi_read_volume(const char *name, uint8_t *dst, uint32_t max, uint32_t *size_out);
+
+
 void gpio_init(void);
 int gpio_get(uint32_t pin);
 int recovery_button_pressed(void);

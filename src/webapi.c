@@ -331,8 +331,21 @@ static int h_status(struct web_resp *r)
 	jb_printf(&j, "},\"backup\":{\"id\":%u,\"state\":\"%s\",\"name\":",
 	          g_b.id, g_b.state == BK_READY ? "ready" : g_b.state == BK_STREAMING ? "streaming" : "none");
 	jb_str(&j, g_b.name);
-	jb_printf(&j, ",\"size\":%u,\"sent\":%u},\"ubi\":{\"attached\":%s,\"part\":\"ubi\",\"free\":0,\"volumes\":[]},",
+	jb_printf(&j, ",\"size\":%u,\"sent\":%u},\"ubi\":{\"attached\":%s,\"part\":\"ubi\",\"free\":0,\"volumes\":[",
 	          g_b.size, g_b.sent, attached ? "true" : "false");
+	if (attached) {
+		struct ubi_vol_entry vols[16];
+		int nv = ubi_list_volumes(vols, 16), i;
+		for (i = 0; i < nv; i++) {
+			jb_printf(&j, "%s{\"name\":", i ? "," : "");
+			jb_str(&j, vols[i].name);
+			jb_printf(&j, ",\"size\":%u,\"reserved\":%u,\"dynamic\":%s}",
+			          vols[i].used_bytes,
+			          vols[i].reserved_pebs * (NAND_BLOCK_SIZE - 2U * NAND_PAGE_SIZE),
+			          vols[i].dynamic ? "true" : "false");
+		}
+	}
+	jb_printf(&j, "]},");
 	jb_printf(&j, "\"log\":{\"gen\":%u,\"len\":%u,\"cut\":false}}",
 	          g_log_gen, g_log_len);
 
@@ -657,27 +670,44 @@ static int h_backup_open(const char *body, struct web_resp *r)
 		r->len = 31;
 		return 1;
 	}
-	if (bw_strcmp(kind, "mtd") != 0) {
+	if (bw_strcmp(kind, "mtd") == 0) {
+		idx = mtd_index_by_name(target);
+		if (idx < 0) {
+			r->code = 404;
+			r->ctype = "application/json";
+			r->body = (const uint8_t *)"{\"error\":\"no such mtd\"}";
+			r->len = 23;
+			return 1;
+		}
+		bw_memset(&g_b, 0, sizeof(g_b));
+		g_b.id = ++g_b_ids;
+		g_b.mtd_idx = idx;
+		g_b.state = BK_READY;
+		g_b.size = web_prepare_mtd_backup(idx);
+		bsnprintf(g_b.name, sizeof(g_b.name), "%s.bin", target);
+	} else if (bw_strcmp(kind, "ubi") == 0) {
+		uint32_t vsz = 0;
+		if (ubi_read_volume(target, (uint8_t *)WEB_STAGE_ADDR,
+		                    WEB_STAGE_MAX, &vsz) != 0) {
+			r->code = 404;
+			r->ctype = "application/json";
+			r->body = (const uint8_t *)"{\"error\":\"no such ubi volume\"}";
+			r->len = 30;
+			return 1;
+		}
+		bw_memset(&g_b, 0, sizeof(g_b));
+		g_b.id = ++g_b_ids;
+		g_b.mtd_idx = -1;
+		g_b.state = BK_READY;
+		g_b.size = vsz;
+		bsnprintf(g_b.name, sizeof(g_b.name), "%s.bin", target);
+	} else {
 		r->code = 400;
 		r->ctype = "application/json";
-		r->body = (const uint8_t *)"{\"error\":\"only mtd backup supported now\"}";
-		r->len = 38;
+		r->body = (const uint8_t *)"{\"error\":\"unknown backup kind\"}";
+		r->len = 30;
 		return 1;
 	}
-	idx = mtd_index_by_name(target);
-	if (idx < 0) {
-		r->code = 404;
-		r->ctype = "application/json";
-		r->body = (const uint8_t *)"{\"error\":\"no such mtd\"}";
-		r->len = 23;
-		return 1;
-	}
-	bw_memset(&g_b, 0, sizeof(g_b));
-	g_b.id = ++g_b_ids;
-	g_b.mtd_idx = idx;
-	g_b.state = BK_READY;
-	g_b.size = web_prepare_mtd_backup(idx);
-	bsnprintf(g_b.name, sizeof(g_b.name), "%s.bin", target);
 
 	job_new("backup");
 	job_done(0, NULL);
@@ -704,9 +734,15 @@ static int h_backup_get(const char *path, struct web_resp *r)
 	r->code = 200;
 	r->ctype = "application/octet-stream";
 	r->extra_hdr = "Content-Disposition: attachment; filename=\"backup.bin\"\r\n";
-	r->body = NULL;
-	r->len = g_b.size;
-	r->stream_mtd = g_b.mtd_idx;
+	if (g_b.mtd_idx >= 0) {
+		r->body = NULL;
+		r->len = g_b.size;
+		r->stream_mtd = g_b.mtd_idx;
+	} else {
+		r->body = (const uint8_t *)WEB_STAGE_ADDR;
+		r->len = g_b.size;
+		r->stream_mtd = -1;
+	}
 	return 1;
 }
 
