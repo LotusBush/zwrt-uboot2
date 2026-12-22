@@ -90,22 +90,47 @@ static void send_gratuitous_arp(int port)
 	bw_memcpy(frame + 32, bcast, 6);
 	be32_w(frame + 36, 0xc0a80001U);
 	eth_tx_send(port, frame, sizeof(frame));
-	bprintf("[ARP] gratuitous announce on LAN%d\n", port + 1);
+	bprintf("[ARP] gratuitous announce on LAN%d\n", port + 2);
 }
 
+/* genphy_parse_link equivalent (old U-Boot drivers/net/phy/phy.c):
+ * gigabit = MII_STAT1000 & (MII_CTRL1000 << 2); bit 0x0800 = 1000FD,
+ * bit 0x0400 = 1000HD.  100M/10M come from ANAR & LPA, else BMCR. */
 static int phy_speed_duplex(int phy, int *speed, int *duplex)
 {
 	int bmcr = mdio_read_reg(phy, 0);
-	int st1000 = mdio_read_reg(phy, 0x0a);
+	int ctrl1000 = mdio_read_reg(phy, 0x09);
+	int stat1000 = mdio_read_reg(phy, 0x0a);
+	int adv = mdio_read_reg(phy, 0x04);
+	int lpa = mdio_read_reg(phy, 0x05);
+	uint32_t gblpa;
+
 	if (bmcr < 0)
 		return -1;
-	if (st1000 >= 0 && (st1000 & 0x0800)) {
-		*speed = 1000;
-		*duplex = (st1000 & 0x0400) ? 1 : 0;
-	} else {
-		*speed = (bmcr & 0x2000) ? 100 : 10;
-		*duplex = (bmcr & 0x0100) ? 1 : 0;
+	if (bmcr & 0x1000) { /* autoneg enabled */
+		gblpa = (uint32_t)stat1000 &
+			((uint32_t)(ctrl1000 < 0 ? 0 : ctrl1000) << 2);
+		if (gblpa & 0x0c00) {
+			*speed = 1000;
+			*duplex = (gblpa & 0x0800) ? 1 : 0;
+			return 0;
+		}
+		if (adv >= 0 && lpa >= 0) {
+			int common = adv & lpa;
+			if (common & 0x0180) {
+				*speed = 100;
+				*duplex = (common & 0x0100) ? 1 : 0;
+				return 0;
+			}
+			if (common & 0x0040) {
+				*speed = 10;
+				*duplex = 1;
+				return 0;
+			}
+		}
 	}
+	*speed = (bmcr & 0x2000) ? 100 : 10;
+	*duplex = (bmcr & 0x0100) ? 1 : 0;
 	return 0;
 }
 
@@ -129,7 +154,7 @@ static void phy_poll_once(void)
 			if (zx279133_smac_link_up((void *)NPPT_BASE, g_phy_smac[i], spd, dpx) == 0) {
 				g_phy_state[i] = 1;
 				bprintf("[SG350H] LAN%d link up (%dM %s)\n",
-				        i + 1, spd, dpx ? "full" : "half");
+				        i + 2, spd, dpx ? "full" : "half");
 				send_gratuitous_arp(i);
 			}
 		}
