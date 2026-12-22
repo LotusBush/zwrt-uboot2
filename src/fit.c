@@ -128,6 +128,63 @@ static uintptr_t fdt_addr(const uint8_t *v, uint32_t ln, uintptr_t def)
 	return def;
 }
 
+/* --- early kernel boot markers -----------------------------------------
+ * Patch selected "bl target" sites of the freshly inflated kernel so each
+ * one prints a letter to the UART (0x10d0d000) before tail-calling the
+ * original target.  Stubs live in the zero padding gap between .text end
+ * (0x80b25000) and .rodata start (0x80b30000), which is inside the kernel
+ * idmap so they stay executable after the MMU is turned on.
+ */
+struct probe_site {
+	uint32_t site_off;   /* physical offset from load of the bl insn */
+	uint32_t target_off; /* physical offset from load of bl target */
+	char tag;
+};
+
+static const struct probe_site probe_sites[] = {
+	{ 0xE310A0u, 0xE47974u, 'A' }, /* primary_entry: bl record_mmu_state */
+	{ 0xE310A4u, 0xE479C0u, 'B' }, /* bl preserve_boot_args */
+	{ 0xE310BCu, 0xE4589Cu, 'C' }, /* bl __pi_create_init_idmap */
+	{ 0xE310FCu, 0xE3110Cu, 'D' }, /* bl init_kernel_el */
+	{ 0xE31104u, 0xE318D8u, 'E' }, /* bl __cpu_setup */
+	{ 0xE315FCu, 0xE31580u, 'F' }, /* __primary_switch: bl __enable_mmu */
+	{ 0xE31614u, 0xE45394u, 'G' }, /* bl __pi_early_map_kernel */
+	{ 0xE47A64u, 0x03ABFCu, 'H' }, /* __primary_switched: bl set_cpu_boot_mode_flag */
+	{ 0xE47A74u, 0xE40748u, 'I' }, /* bl start_kernel */
+};
+
+#define PROBE_STUB_OFF 0xB26000UL /* .text end pad gap, inside kernel idmap */
+
+static void probe_install(uintptr_t load)
+{
+	uintptr_t stub = load + PROBE_STUB_OFF;
+	unsigned i, n = sizeof(probe_sites) / sizeof(probe_sites[0]);
+
+	for (i = 0; i < n; i++) {
+		uintptr_t site = load + probe_sites[i].site_off;
+		uintptr_t target = load + probe_sites[i].target_off;
+		uintptr_t code = stub + (uintptr_t)i * 40;
+		volatile uint32_t *p = (volatile uint32_t *)code;
+		int64_t dbl = (int64_t)(code - site) >> 2;
+		int64_t db  = (int64_t)(target - (code + 36)) >> 2;
+
+		*(volatile uint32_t *)site = 0x94000000u | ((uint32_t)dbl & 0x03FFFFFFu);
+		p[0] = 0xA9BF47F0u; /* stp x16,x17,[sp,#-16]! */
+		p[1] = 0xD29A0010u; /* movz x16,#0xd000 */
+		p[2] = 0xF2A21A10u; /* movk x16,#0x10d0,lsl#16 */
+		p[3] = 0xB9401611u; /* ldr w17,[x16,#0x14] */
+		p[4] = 0x721B023Fu; /* tst w17,#0x20 */
+		p[5] = 0x54FFFFC1u; /* b.ne p[3] */
+		p[6] = 0x52800011u | ((uint32_t)probe_sites[i].tag << 5);
+		p[7] = 0xB9000611u; /* str w17,[x16,#4] */
+		p[8] = 0xA8C147F0u; /* ldp x16,x17,[sp],#16 */
+		p[9] = 0x14000000u | ((uint32_t)db & 0x03FFFFFFu);
+	}
+	for (i = 0; i < n; i++)
+		dcache_clean_range((void *)(load + probe_sites[i].site_off), 4);
+	dcache_clean_range((void *)stub, n * 40);
+}
+
 static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 {
 	extern void boot_kernel_el1(uintptr_t fdt, uintptr_t entry);
@@ -139,6 +196,7 @@ static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 	bprintf("[BOOT] CurrentEL=EL%llu SCR_EL3=0x%llx VBAR_EL3=0x%llx\n",
 	        (unsigned long long)((el >> 2) & 3U),
 	        (unsigned long long)scr, (unsigned long long)vbar);
+	probe_install(load);
 	dcache_clean_range((void *)FIT_BUF_ADDR, FIT_MAX_SIZE);
 	dcache_clean_range((void *)load, KERNEL_MAX_SIZE);
 	dcache_clean_range((void *)fdt, 0x20000);
