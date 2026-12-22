@@ -826,6 +826,14 @@ static void handle_icmp(int port, const uint8_t *eth_src, uint32_t src_ip,
 	csum = ip_csum(buf, icmp_len);
 	buf[2] = (uint8_t)(csum >> 8);
 	buf[3] = (uint8_t)csum;
+	{
+		static uint32_t icmp_dbg;
+		if (icmp_dbg < 12U) {
+			icmp_dbg++;
+			bprintf("[ICMP] echo len=%u t=%llu\n", icmp_len,
+			        (unsigned long long)get_time_ms());
+		}
+	}
 	send_ipv4_pkt(port, eth_src, dst_ip, src_ip, 1, buf, icmp_len);
 }
 
@@ -1712,14 +1720,9 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 		uint64_t now = get_time_ms();
 		int i;
 
-		if (now - last_wdt_ms >= 500ULL) { last_wdt_ms = now; wdt_feed(); }
 		eth_poll_rx();
 		tx_reclaim();
 		now = get_time_ms();
-		if (now - last_dbg_ms >= 2000ULL) {
-			last_dbg_ms = now;
-			sg350h_dbg_line();
-		}
 
 		/* Pump TCP responses every loop so ACKs drain immediately;
 		 * only the 30s idle timeout check is throttled to 50ms. */
