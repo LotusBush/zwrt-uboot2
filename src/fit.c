@@ -134,7 +134,8 @@ static uintptr_t fdt_addr(const uint8_t *v, uint32_t ln, uintptr_t def)
 static uintptr_t scan_vendor_psci_vectors(void)
 {
 	uintptr_t addr, pick = 0;
-	for (addr = 0x9c000000UL; addr < 0xa0000000UL; addr += 0x800) {
+	/* Keep addr + 0xf00 (p[0x3c0]) inside the 512 MiB DRAM window. */
+	for (addr = 0x9c000000UL; addr < 0x9ffff000UL; addr += 0x800) {
 		volatile uint32_t *p = (volatile uint32_t *)addr;
 		int k, nop = 0, psci = 1;
 		if ((p[0x00] & 0xfc000000) != 0x14000000 ||
@@ -169,6 +170,7 @@ static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 	dcache_clean_range((void *)fdt, 0x20000);
 	{
 		uintptr_t psci_vec = scan_vendor_psci_vectors();
+		bprintf("[BOOT] scan done, vendor psci_vec=0x%lx\n", (unsigned long)psci_vec);
 		register uintptr_t x0 asm("x0") = fdt;
 		register uintptr_t x1 asm("x1") = entry;
 		if (((el >> 2) & 3U) == 3U) {
