@@ -1,15 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-
 	.section .text.boot, "ax"
-	/* Raw UART0 polled byte marker (does not disturb x0/x1/x9/x10). */
-	.macro EMIT ch
-	ldr x11, =0x10d0d000
-1:	ldr w12, [x11, #0x14]
-	tst w12, #0x20
-	b.ne 1b
-	mov w12, #\ch
-	str w12, [x11, #0x04]
-	.endm
 	.global _start
 _start:
 	/* Save U-Boot callee-saved registers, x18 (gd_t), lr, sp */
@@ -144,70 +134,3 @@ read_cntpct:
 	isb
 	mrs	x0, cntpct_el0
 	ret
-
-
-/* Boot the kernel exactly like SG350H's U-Boot with
- * CONFIG_ARMV8_SWITCH_TO_EL1=y: EL3 -> EL2 -> EL1, kernel runs at EL1
- * and uses SMC to the (our) EL3 PSCI vectors.
- * x0 = fdt pointer, x1 = kernel entry. */
-	.section .text.boot, "ax"
-	.global boot_kernel_el1
-boot_kernel_el1:
-	EMIT	'A'
-	mov	x9, x1			/* kernel entry */
-	mov	x10, x0			/* dtb */
-	/* --- EL3 -> EL2: U-Boot armv8_switch_to_el2_m --- */
-	msr	cptr_el3, xzr
-	mov	x6, #0x33ff
-	msr	cptr_el2, x6
-	msr	cntvoff_el2, xzr
-	ldr	x6, =0x30c50830
-	msr	sctlr_el2, x6
-	mov	x6, sp
-	msr	sp_el2, x6
-	/* Keep our complete EL3 PSCI vectors in vbar_el3 and migrate
-	 * them to vbar_el2/vbar_el1 (same as U-Boot's switch_to_el2_m). */
-	mrs	x6, vbar_el3
-	msr	vbar_el2, x6
-	mov	x6, #0x531
-	msr	scr_el3, x6
-	adr	x6, g7615_el2_cont
-	msr	elr_el3, x6
-	mov	x6, #0x3c9
-	msr	spsr_el3, x6
-	dsb	sy
-	isb
-	eret
-
-g7615_el2_cont:
-	EMIT	'B'
-	/* --- EL2 -> EL1: U-Boot armv8_switch_to_el1_m --- */
-	mrs	x6, cnthctl_el2
-	orr	x6, x6, #3		/* EL1PCEN | EL1PCTEN */
-	msr	cnthctl_el2, x6
-	msr	cntvoff_el2, xzr
-	mrs	x6, midr_el1
-	msr	vpidr_el2, x6
-	mrs	x6, mpidr_el1
-	msr	vmpidr_el2, x6
-	mov	x6, #0x33ff
-	msr	cptr_el2, x6
-	msr	hstr_el2, xzr
-	mov	x6, #(3 << 20)
-	msr	cpacr_el1, x6
-	ldr	x6, =0x30d00800
-	msr	sctlr_el1, x6
-	mov	x6, sp
-	msr	sp_el1, x6
-	mrs	x6, vbar_el2
-	msr	vbar_el1, x6
-	mov	x6, #((1 << 31) | (1 << 29))	/* RW AArch64, HCD disabled */
-	msr	hcr_el2, x6
-	msr	elr_el2, x9
-	mov	x6, #0x3c5		/* EL1h, DAIF masked */
-	msr	spsr_el2, x6
-	mov	x0, x10			/* dtb in x0 */
-	EMIT	'C'
-	dsb	sy
-	isb
-	eret
