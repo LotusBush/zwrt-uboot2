@@ -204,6 +204,15 @@ el3_bad:
  * CONFIG_ARMV8_SWITCH_TO_EL1=y: EL3 -> EL2 -> EL1, kernel runs at EL1
  * and uses SMC to the (our) EL3 PSCI vectors.
  * x0 = fdt pointer, x1 = kernel entry. */
+	.macro UART_MARK ch
+	ldr	x7, =0x10d0d000
+90:	ldr	w8, [x7, #0x14]
+	tbz	w8, #5, 91f
+	b	90b
+91:	mov	w8, #\ch
+	str	w8, [x7, #0x04]
+	.endm
+
 	.section .text.boot, "ax"
 	.global boot_kernel_el1
 boot_kernel_el1:
@@ -233,11 +242,13 @@ boot_kernel_el1:
 	eret
 
 g7615_el2_cont:
+	UART_MARK '2'
 	/* --- EL2 -> EL1: U-Boot armv8_switch_to_el1_m --- */
 	mrs	x6, cnthctl_el2
 	orr	x6, x6, #3		/* EL1PCEN | EL1PCTEN */
 	msr	cnthctl_el2, x6
 	msr	cntvoff_el2, xzr
+	UART_MARK 'a'
 	mrs	x6, midr_el1
 	msr	vpidr_el2, x6
 	mrs	x6, mpidr_el1
@@ -247,18 +258,22 @@ g7615_el2_cont:
 	msr	hstr_el2, xzr
 	mov	x6, #(3 << 20)
 	msr	cpacr_el1, x6
+	UART_MARK 'b'
 	ldr	x6, =0x30d00830
 	msr	sctlr_el1, x6
 	mov	x6, sp
 	msr	sp_el1, x6
 	mrs	x6, vbar_el2
 	msr	vbar_el1, x6
+	UART_MARK 'c'
 	mov	x6, #((1 << 31) | (1 << 29))	/* RW AArch64, HCD disabled */
 	msr	hcr_el2, x6
+	UART_MARK 'd'
 	msr	elr_el2, x9
 	mov	x6, #0x3c5		/* EL1h, DAIF masked */
 	msr	spsr_el2, x6
 	mov	x0, x10			/* dtb in x0 */
+	UART_MARK '1'
 	dsb	sy
 	isb
 	eret
