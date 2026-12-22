@@ -251,28 +251,34 @@ dcache_clean_inval_all_sw:
 	isb
 	ret
 
+	.macro DBGCHAR c
+	ldr	x10, =0x10d0d000
+9:	ldr	w11, [x10, #0x14]
+	tst	w11, #0x20
+	b.ne	9b
+	mov	w11, #\c
+	str	w11, [x10, #4]
+	.endm
+
 	.section .text, "ax"
 	.global loader_mmu_enable
 loader_mmu_enable:
 	stp	x19, x20, [sp, #-16]!
-	ldr	x9, =0x10d0d000
-	mov	w8, #'M'
-	str	w8, [x9, #4]
 	stp	x21, x22, [sp, #-16]!
 	stp	x23, x24, [sp, #-16]!
 	stp	x25, x26, [sp, #-16]!
+	stp	x27, x28, [sp, #-16]!
 	stp	x29, x30, [sp, #-16]!
-	mrs	x0, CurrentEL
-	lsr	x0, x0, #2
-	/* Flush whatever caches the previous stage left on, then run with
-	 * MMU/caches off while we build the identity tables. */
+	mrs	x27, CurrentEL
+	lsr	x27, x27, #2
+	DBGCHAR 'M'
 	bl	dcache_clean_inval_all_sw
-	mov	w8, #'1'
-	str	w8, [x9, #4]
-	cmp	x0, #3
-	b.eq	9f
-	cmp	x0, #2
-	b.eq	8f
+	DBGCHAR '1'
+	/* Turn off whatever MMU/caches the previous stage left on. */
+	cmp	x27, #3
+	b.eq	93f
+	cmp	x27, #2
+	b.eq	92f
 	mov	x5, #0x1005
 	mrs	x4, sctlr_el1
 	bic	x4, x4, x5
@@ -280,105 +286,92 @@ loader_mmu_enable:
 	tlbi	vmalle1
 	dsb	sy
 	isb
-	mov	w8, #'2'
-	str	w8, [x9, #4]
-	b	10f
-8:	mov	x5, #0x1005
+	b	90f
+92:	mov	x5, #0x1005
 	mrs	x4, sctlr_el2
 	bic	x4, x4, x5
 	msr	sctlr_el2, x4
 	tlbi	alle2
 	dsb	sy
 	isb
-	b	10f
-9:	mov	x5, #0x1005
+	b	90f
+93:	mov	x5, #0x1005
 	mrs	x4, sctlr_el3
 	bic	x4, x4, x5
 	msr	sctlr_el3, x4
 	tlbi	alle3
 	dsb	sy
 	isb
-10:
+90:	DBGCHAR '2'
 	adrp	x1, loader_l1_ttb
 	add	x1, x1, :lo12:loader_l1_ttb
 	mov	x2, #0
 	mov	x3, #512
-1:	str	x2, [x1], #8
+91:	str	x2, [x1], #8
 	subs	x3, x3, #1
-	b.ne	1b
+	b.ne	91b
 	sub	x1, x1, #4096
-	/* L1 index 0 (0x00000000-0x3fffffff): device nGnRnE, attr0 */
 	mov	x2, #0x401
-	str	x2, [x1]
-	/* L1 index 2 (0x80000000-0xbfffffff): normal WB, attr1 */
+	str	x2, [x1]			/* 0x00000000-0x3fffffff device */
 	ldr	x2, =0x80000405
-	str	x2, [x1, #16]
-	mov	x2, #0x00ff			/* MAIR: attr0=0x00, attr1=0xff */
-	cmp	x0, #3
+	str	x2, [x1, #16]			/* 0x80000000-0xbfffffff normal */
+	mov	x2, #0x00ff
+	cmp	x27, #3
 	b.eq	3f
-	cmp	x0, #2
+	cmp	x27, #2
 	b.eq	2f
-	/* EL1 */
-	ldr	x3, =0x200803519
+	ldr	x3, =0x2080803519		/* EL1: RES1|EPD1|IPS=40b|39-bit VA */
 	msr	mair_el1, x2
 	msr	tcr_el1, x3
 	msr	ttbr0_el1, x1
-	dsb	sy
+	b	1f
+2:	ldr	x3, =0x80823519		/* EL2: PS=40b at [18:16] */
+	msr	mair_el2, x2
+	msr	tcr_el2, x3
+	msr	ttbr0_el2, x1
+	b	1f
+3:	ldr	x3, =0x80823519
+	msr	mair_el3, x2
+	msr	tcr_el3, x3
+	msr	ttbr0_el3, x1
+1:	dsb	sy
 	isb
-	mov	w8, #'3'
-	str	w8, [x9, #4]
-	mrs	x4, sctlr_el1
+	DBGCHAR '3'
+	cmp	x27, #3
+	b.eq	13f
+	cmp	x27, #2
+	b.eq	12f
 	mov	x5, #0x1005
+	mrs	x4, sctlr_el1
 	orr	x4, x4, x5
 	msr	sctlr_el1, x4
 	isb
-	mov	w8, #'4'
-	str	w8, [x9, #4]
+	DBGCHAR '4'
 	tlbi	vmalle1
-	dsb	sy
+	b	11f
+12:	mov	x5, #0x1005
+	mrs	x4, sctlr_el2
+	orr	x4, x4, x5
+	msr	sctlr_el2, x4
+	isb
+	DBGCHAR '4'
+	tlbi	alle2
+	b	11f
+13:	mov	x5, #0x1005
+	mrs	x4, sctlr_el3
+	orr	x4, x4, x5
+	msr	sctlr_el3, x4
+	isb
+	DBGCHAR '4'
+	tlbi	alle3
+11:	dsb	sy
 	isb
 	ic	iallu
 	dsb	sy
 	isb
-	mov	w8, #'5'
-	str	w8, [x9, #4]
+	DBGCHAR '5'
 	ldp	x29, x30, [sp], #16
-	ldp	x25, x26, [sp], #16
-	ldp	x23, x24, [sp], #16
-	ldp	x21, x22, [sp], #16
-	ldp	x19, x20, [sp], #16
-	ret
-2:	/* EL2 */
-	ldr	x3, =0x200803519
-	msr	mair_el2, x2
-	msr	tcr_el2, x3
-	msr	ttbr0_el2, x1
-	dsb	sy
-	isb
-	mrs	x4, sctlr_el2
-	mov	x5, #0x1005
-	orr	x4, x4, x5
-	msr	sctlr_el2, x4
-	isb
-	ldp	x29, x30, [sp], #16
-	ldp	x25, x26, [sp], #16
-	ldp	x23, x24, [sp], #16
-	ldp	x21, x22, [sp], #16
-	ldp	x19, x20, [sp], #16
-	ret
-3:	/* EL3: PS field at [20:16] instead of IPS at [34:32] */
-	ldr	x3, =0x23119
-	msr	mair_el3, x2
-	msr	tcr_el3, x3
-	msr	ttbr0_el3, x1
-	dsb	sy
-	isb
-	mrs	x4, sctlr_el3
-	mov	x5, #0x1005
-	orr	x4, x4, x5
-	msr	sctlr_el3, x4
-	isb
-	ldp	x29, x30, [sp], #16
+	ldp	x27, x28, [sp], #16
 	ldp	x25, x26, [sp], #16
 	ldp	x23, x24, [sp], #16
 	ldp	x21, x22, [sp], #16
