@@ -327,9 +327,9 @@ loader_mmu_enable:
 	sub	x1, x1, #4096
 	mov	x2, #0x401
 	str	x2, [x1]			/* 0x00000000-0x3fffffff device */
-	ldr	x2, =0x80000405
+	ldr	x2, =0x80000705
 	str	x2, [x1, #16]			/* 0x80000000-0xbfffffff normal */
-	mov	x2, #0x00ff
+	mov	x2, #0xff00			/* MAIR: attr0=0x00 dev, attr1=0xff normal */
 	cmp	x27, #3
 	b.eq	3f
 	cmp	x27, #2
