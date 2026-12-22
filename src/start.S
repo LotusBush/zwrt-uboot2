@@ -1,4 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+	.macro UART_MARK ch
+	ldr	x7, =0x10d0d000
+90:	ldr	w8, [x7, #0x14]
+	tbz	w8, #5, 91f
+	b	90b
+91:	mov	w8, #\ch
+	str	w8, [x7, #0x04]
+	.endm
+
+
 	.section .text.boot, "ax"
 	.global _start
 _start:
@@ -197,6 +207,7 @@ el3_smc:
 	ldr	x0, =0xffffffa1		/* ARM_PSCI_RET_NI (-95) */
 	eret
 el3_bad:
+	UART_MARK 'E'
 	wfe
 	b	el3_bad
 
@@ -204,15 +215,6 @@ el3_bad:
  * CONFIG_ARMV8_SWITCH_TO_EL1=y: EL3 -> EL2 -> EL1, kernel runs at EL1
  * and uses SMC to the (our) EL3 PSCI vectors.
  * x0 = fdt pointer, x1 = kernel entry. */
-	.macro UART_MARK ch
-	ldr	x7, =0x10d0d000
-90:	ldr	w8, [x7, #0x14]
-	tbz	w8, #5, 91f
-	b	90b
-91:	mov	w8, #\ch
-	str	w8, [x7, #0x04]
-	.endm
-
 	.section .text.boot, "ax"
 	.global boot_kernel_el1
 boot_kernel_el1:
@@ -227,9 +229,9 @@ boot_kernel_el1:
 	msr	sctlr_el2, x6
 	mov	x6, sp
 	msr	sp_el2, x6
-	/* Keep the previous-stage (OEM) EL3 vector for PSCI SMC calls,
-	 * exactly like SG350H's start.S. */
-	mrs	x6, vbar_el3
+	/* Keep OEM VBAR_EL3 for PSCI; give EL2 our own vectors so any
+	 * early exception prints a marker instead of silently hanging. */
+	ldr	x6, =el3_vectors
 	msr	vbar_el2, x6
 	mov	x6, #0x531
 	msr	scr_el3, x6
