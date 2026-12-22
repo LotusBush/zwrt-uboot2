@@ -242,7 +242,8 @@ loader_mmu_enable:
 	dsb	sy
 	isb
 	mrs	x4, sctlr_el1
-	orr	x4, x4, #0x1005
+	mov	x5, #0x1005
+	orr	x4, x4, x5
 	msr	sctlr_el1, x4
 	isb
 	ret
@@ -254,7 +255,8 @@ loader_mmu_enable:
 	dsb	sy
 	isb
 	mrs	x4, sctlr_el2
-	orr	x4, x4, #0x1005
+	mov	x5, #0x1005
+	orr	x4, x4, x5
 	msr	sctlr_el2, x4
 	isb
 	ret
@@ -266,7 +268,8 @@ loader_mmu_enable:
 	dsb	sy
 	isb
 	mrs	x4, sctlr_el3
-	orr	x4, x4, #0x1005
+	mov	x5, #0x1005
+	orr	x4, x4, x5
 	msr	sctlr_el3, x4
 	isb
 	ret
