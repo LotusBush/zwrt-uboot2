@@ -1707,8 +1707,10 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 	/* All lamps flash 5 s to signal recovery entry, then only power stays on. */
 	web_leds_flash();
 
-	ubi_get_status(NULL, NULL, NULL, NULL, NULL);
-	if (g_ubi_dbg[0]) { web_log_add(g_ubi_dbg); web_log_add("\n"); }
+	/* Do NOT scan UBI (1669 blocks on the slow Denali PIO NAND driver)
+	 * before bringing up the network: the Web API calls ubi_get_status()
+	 * on demand (status / ubi-attach / backup / flash) once the link is
+	 * already usable. */
 	zx_eth_hw_init(g_mac);
 
 	{
