@@ -134,13 +134,35 @@ int fit_boot(void)
 	char confname[64], kname[64], fname[64];
 	unsigned long klen, dlen;
 	const struct loader_board *bd = board_get();
+	uint32_t fit_phys = 0;
 
-	/* Read raw FIT from physical block 0x3b8 (0x7700000) — first 256KB to
-	 * get FDT metadata, then the rest based on totalsize. */
-	bprintf("[BOOT] reading FIT from 0x%x...\n", bd->fit_phys);
-	v = NULL;
+	/* Probe candidate kernel slots (kernel1/kernel2): boot from the first
+	 * that holds a valid raw FIT (d00dfeed). */
 	{
-		uint32_t blk = bd->fit_phys / NAND_BLOCK_SIZE;
+		int i;
+		for (i = 0; i < bd->nr_kern_slots; i++) {
+			uint32_t off = bd->kern_slots[i];
+			uint32_t blk = off / NAND_BLOCK_SIZE;
+			if (nand_read_page(blk, 0, fit) != 0)
+				continue;
+			{
+				uint32_t m = be32(fit), t = be32(fit + 4);
+				bprintf("[BOOT] probe 0x%x: magic=%08x size=%u\n", off, m, t);
+				if (m == FDT_MAGIC && t >= 64 && t <= FIT_MAX_SIZE &&
+				    t <= bd->kern_slot_size[i]) {
+					fit_phys = off;
+					break;
+				}
+			}
+		}
+	}
+	if (!fit_phys) {
+		bprintf("[BOOT] no FIT kernel in any slot\n");
+		return -1;
+	}
+	bprintf("[BOOT] reading FIT from 0x%x...\n", fit_phys);
+	{
+		uint32_t blk = fit_phys / NAND_BLOCK_SIZE;
 		uint32_t pg, npg = 128; /* 256 KiB */
 		for (pg = 0; pg < npg; pg++) {
 			if (nand_read_page(blk + pg / NAND_PAGES_PER_BLK,
@@ -164,7 +186,7 @@ int fit_boot(void)
 	if (total > 128 * NAND_PAGE_SIZE) {
 		uint32_t pg = 128, npg = (total + NAND_PAGE_SIZE - 1) / NAND_PAGE_SIZE;
 		for (; pg < npg; pg++) {
-			if (nand_read_page(bd->fit_phys/NAND_BLOCK_SIZE + pg/NAND_PAGES_PER_BLK,
+			if (nand_read_page(fit_phys/NAND_BLOCK_SIZE + pg/NAND_PAGES_PER_BLK,
 			                   pg % NAND_PAGES_PER_BLK,
 			                   fit + pg * NAND_PAGE_SIZE) != 0)
 				return -1;
@@ -219,4 +241,40 @@ int fit_boot(void)
 	        KERNEL_LOAD_ADDR, FDT_LOAD_ADDR);
 	jump_kernel(KERNEL_LOAD_ADDR, FDT_LOAD_ADDR);
 	return 0; /* not reached */
+}
+
+/* Extract the fdt subimage blob (offset/len) from a raw FIT. */
+int fit_extract_fdt(const uint8_t *fit, uint32_t fit_len, uint32_t *off_out, uint32_t *len_out)
+{
+	struct fdt f;
+	const uint8_t *cfg, *v, *conf_node, *images, *img;
+	uint32_t ln;
+	char confname[64], fname[64];
+
+	if (fit_len < 64 || be32(fit) != FDT_MAGIC)
+		return -1;
+	f.base = fit;
+	f.off_dt = be32(fit + 8);
+	f.off_str = be32(fit + 12);
+	cfg = fdt_path(&f, "/configurations");
+	if (!cfg) return -1;
+	v = node_prop(&f, cfg, "default", &ln);
+	if (!v) return -1;
+	bw_memcpy(confname, v, ln < 63 ? ln : 63);
+	confname[ln < 63 ? ln : 63] = 0;
+	conf_node = node_child(&f, cfg, confname);
+	if (!conf_node) return -1;
+	v = node_prop(&f, conf_node, "fdt", &ln);
+	if (!v) return -1;
+	bw_memcpy(fname, v, ln < 63 ? ln : 63);
+	fname[ln < 63 ? ln : 63] = 0;
+	images = fdt_path(&f, "/images");
+	if (!images) return -1;
+	img = node_child(&f, images, fname);
+	if (!img) return -1;
+	v = node_prop(&f, img, "data", &ln);
+	if (!v) return -1;
+	*off_out = (uint32_t)(v - fit);
+	*len_out = ln;
+	return 0;
 }

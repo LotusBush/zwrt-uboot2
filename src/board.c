@@ -16,6 +16,9 @@ static const struct loader_board board_g7615_oem = {
 	.flash_size  = 0x10000000UL,
 	.loader_phys = 0x00320000UL,
 	.loader_max  = 0x001e0000UL,
+	.kern_slots  = { 0x01700000UL, 0x04700000UL }, /* kernel1, kernel2 */
+	.kern_slot_size = { 0x03000000UL, 0x03000000UL },
+	.nr_kern_slots = 2,
 };
 
 /* Template for a third-party-manufactured ZTE device (NO env block):

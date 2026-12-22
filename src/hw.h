@@ -281,6 +281,7 @@ static inline void le32_w(void *p, uint32_t v)
 /* libc-free utility functions (hw.c) */
 void *bw_memcpy(void *dst, const void *src, size_t n);
 void *bw_memset(void *s, int c, size_t n);
+const char *bw_strstr(const char *h, const char *n);
 int bw_memcmp(const void *a, const void *b, size_t n);
 size_t bw_strlen(const char *s);
 int bw_strcmp(const char *a, const char *b);
@@ -310,6 +311,8 @@ struct ubi_vol_entry {
 };
 int ubi_list_volumes(struct ubi_vol_entry *out, int max);
 int ubi_read_volume(const char *name, uint8_t *dst, uint32_t max, uint32_t *size_out);
+int flash_raw_ubi_region(uint32_t start_blk, uint32_t nr_blks, const uint8_t *ubi, size_t ubi_len, char *msg_buf, size_t msg_sz);
+int flash_sysupgrade_dynamic(const uint8_t *tar, size_t tar_len, char *msg_buf, size_t msg_sz);
 
 
 void gpio_init(void);

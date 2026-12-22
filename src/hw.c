@@ -19,6 +19,17 @@ void *bw_memset(void *s, int c, size_t n)
 	return s;
 }
 
+const char *bw_strstr(const char *h, const char *n)
+{
+	uint32_t nl = bw_strlen(n);
+	if (!nl) return h;
+	while (*h) {
+		if (bw_strncmp(h, n, nl) == 0) return h;
+		h++;
+	}
+	return NULL;
+}
+
 int bw_memcmp(const void *a, const void *b, size_t n)
 {
 	const uint8_t *x = (const uint8_t *)a;

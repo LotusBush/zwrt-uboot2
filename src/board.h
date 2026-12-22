@@ -28,6 +28,12 @@ struct loader_board {
 	uint32_t flash_size;      /* total NAND bytes */
 	uint32_t loader_phys;     /* U-Boot loader slot offset */
 	uint32_t loader_max;      /* loader slot max bytes */
+
+	/* Candidate kernel slots (raw FIT). Boot probes these in order and
+	 * boots from the first one that holds a valid FIT (d00dfeed). */
+	uint32_t kern_slots[2];
+	uint32_t kern_slot_size[2];
+	int      nr_kern_slots;
 };
 
 /* Active board, selected at build time via -DBOARD_xxx */

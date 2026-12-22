@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include "hw.h"
+#include "fit.h"
 
 #define UBI_EC_MAGIC		0x55424923U /* "UBI#" */
 #define UBI_VID_MAGIC		0x55424921U /* "UBI!" */
@@ -1239,8 +1240,9 @@ int ubi_rebuild_partition(char *msg_buf, size_t msg_sz)
 	return 0;
 }
 
-static int flash_raw_ubi_to_part(const uint8_t *ubi, size_t ubi_len,
-				 char *msg_buf, size_t msg_sz)
+int flash_raw_ubi_region(uint32_t start_blk, uint32_t nr_blks,
+			 const uint8_t *ubi, size_t ubi_len,
+			 char *msg_buf, size_t msg_sz)
 {
 	static uint8_t pg[NAND_PAGE_SIZE];
 	static uint8_t pg1[NAND_PAGE_SIZE];
@@ -1262,8 +1264,8 @@ static int flash_raw_ubi_to_part(const uint8_t *ubi, size_t ubi_len,
 	target_seq = s_ubi_cache.active_seq ? s_ubi_cache.active_seq : UBI_DEFAULT_SEQ;
 	need_pebs = (uint32_t)(ubi_len / NAND_BLOCK_SIZE);
 
-	for (i = 0; i < UBI_PART_NR_BLKS; i++) {
-		uint32_t blk = UBI_PART_START_BLK + i;
+	for (i = 0; i < nr_blks; i++) {
+		uint32_t blk = start_blk + i;
 		uint64_t ec = 0;
 		uint32_t seq = 0;
 
@@ -1287,10 +1289,10 @@ static int flash_raw_ubi_to_part(const uint8_t *ubi, size_t ubi_len,
 	}
 
 	bprintf("[BootWeb] Flashing %u UBI PEBs (seq=0x%08x, %u good / %u bad blocks)...\n",
-		need_pebs, target_seq, good_blks, UBI_PART_NR_BLKS - good_blks);
+		need_pebs, target_seq, good_blks, nr_blks - good_blks);
 
-	for (i = 0; i < UBI_PART_NR_BLKS; i++) {
-		uint32_t blk = UBI_PART_START_BLK + i;
+	for (i = 0; i < nr_blks; i++) {
+		uint32_t blk = start_blk + i;
 		uint64_t ec = old_ec[i];
 
 		if (is_part_block_bad(i))
@@ -1365,6 +1367,13 @@ static int flash_raw_ubi_to_part(const uint8_t *ubi, size_t ubi_len,
 	ubi_invalidate_cache();
 	bsnprintf(msg_buf, msg_sz, "固件写入并校验完成");
 	return 0;
+}
+
+static int flash_raw_ubi_to_part(const uint8_t *ubi, size_t ubi_len,
+				 char *msg_buf, size_t msg_sz)
+{
+	return flash_raw_ubi_region(UBI_PART_START_BLK, UBI_PART_NR_BLKS,
+				    ubi, ubi_len, msg_buf, msg_sz);
 }
 
 int mtd8_flash_image(const uint8_t *img, size_t img_len, char *msg_buf, size_t msg_sz)
@@ -2457,5 +2466,269 @@ int ubi_read_volume(const char *name, uint8_t *dst, uint32_t max,
 	}
 	if (size_out)
 		*size_out = copied;
+	return 0;
+}
+
+/* ---------- Dynamic sysupgrade: read firmware DTB, adapt to its layout ---------- */
+static int su_be32(const uint8_t *p)
+{
+	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+	       ((uint32_t)p[2] << 8) | p[3];
+}
+
+/* Scan a DTB's /partitions for the UBI partition (compatible "linux,ubi")
+ * and the kernel slot (label "kernel" or kernel1/kernel2 not the UBI one).
+ * Returns 0 if both found. */
+static int su_scan_dtb(const uint8_t *dtb, uint32_t dtb_len,
+                       uint32_t *kern_off, uint32_t *kern_size,
+                       uint32_t *ubi_off, uint32_t *ubi_size)
+{
+	uint32_t off_dt, off_str, p, end;
+	int depth = 0, in_part = 0, part_depth = 0;
+	uint32_t addr = 0, size = 0;
+	char label[64];
+	int label_len = 0, is_ubi = 0;
+	int have_kern = 0, have_ubi = 0;
+
+	if (dtb_len < 64 || su_be32(dtb) != FDT_MAGIC)
+		return -1;
+	off_dt = su_be32(dtb + 8);
+	off_str = su_be32(dtb + 12);
+	p = off_dt;
+	end = dtb_len;
+
+	while (p + 4 <= end) {
+		uint32_t t = su_be32(dtb + p);
+		if (t == FDT_END)
+			break;
+		if (t == FDT_BEGIN_NODE) {
+			const char *nm = (const char *)dtb + p + 4;
+			uint32_t nl = 0;
+			while (p + 4 + nl < end && nm[nl]) nl++;
+			if (!in_part && bw_strncmp(nm, "partition@", 10) == 0) {
+				in_part = 1;
+				part_depth = depth;
+				label_len = 0;
+				is_ubi = 0;
+				addr = size = 0;
+			}
+			depth++;
+			p = (p + 4 + nl + 1 + 3) & ~3U;
+		} else if (t == FDT_END_NODE) {
+			depth--;
+			if (in_part && depth == part_depth) {
+				in_part = 0;
+				if (is_ubi) {
+					*ubi_off = addr;
+					*ubi_size = size;
+					have_ubi = 1;
+				} else if (label_len > 0 &&
+				           bw_strncmp(label, "kernel", 6) == 0) {
+					*kern_off = addr;
+					*kern_size = size;
+					have_kern = 1;
+				}
+			}
+			p += 4;
+		} else if (t == FDT_PROP) {
+			uint32_t plen = su_be32(dtb + p + 4);
+			uint32_t noff = su_be32(dtb + p + 8);
+			const uint8_t *val = dtb + p + 12;
+			const char *pn = (const char *)dtb + off_str + noff;
+			if (in_part) {
+				if (bw_strcmp(pn, "label") == 0) {
+					uint32_t n = plen < 63 ? plen : 63;
+					bw_memcpy(label, val, n);
+					label[n] = 0;
+					label_len = (int)n;
+				} else if (bw_strcmp(pn, "compatible") == 0) {
+					if (bw_strstr((const char *)val, "linux,ubi"))
+						is_ubi = 1;
+				} else if (bw_strcmp(pn, "reg") == 0) {
+					if (plen == 8) {
+						addr = su_be32(val);
+						size = su_be32(val + 4);
+					} else if (plen >= 16) {
+						addr = su_be32(val + 4);
+						size = su_be32(val + 12);
+					}
+				}
+			}
+			p = (p + 12 + plen + 3) & ~3U;
+		} else {
+			p += 4;
+		}
+	}
+	return (have_kern && have_ubi) ? 0 : -1;
+}
+
+/* Write a raw image into a NAND region starting at block `start_blk`,
+ * skipping bad blocks. Returns 0 on success. */
+static int su_flash_raw(uint32_t start_blk, uint32_t max_blks,
+                        const uint8_t *img, uint32_t len,
+                        char *msg, size_t sz)
+{
+	static uint8_t pg[NAND_PAGE_SIZE];
+	uint32_t need = (len + NAND_BLOCK_SIZE - 1) / NAND_BLOCK_SIZE;
+	uint32_t b, done = 0;
+
+	if (need > max_blks) {
+		bsnprintf(msg, sz, "镜像过大 (%u 块 > %u 块)", need, max_blks);
+		return -1;
+	}
+	for (b = 0; b < max_blks && done < need; b++) {
+		uint32_t blk = start_blk + b;
+		uint32_t p;
+		if (nand_block_is_bad(blk))
+			continue;
+		if (nand_erase_block(blk) != 0) {
+			bsnprintf(msg, sz, "擦除 %u 失败", blk);
+			return -1;
+		}
+		for (p = 0; p < NAND_PAGES_PER_BLK; p++) {
+			uint32_t off = (done * NAND_PAGES_PER_BLK + p) * NAND_PAGE_SIZE;
+			bw_memset(pg, 0xff, NAND_PAGE_SIZE);
+			if (off < len) {
+				uint32_t n = NAND_PAGE_SIZE;
+				if (n > len - off) n = len - off;
+				bw_memcpy(pg, img + off, n);
+			}
+			if (nand_write_page(blk, p, pg) != 0) {
+				bsnprintf(msg, sz, "写入 %u:%u 失败", blk, p);
+				return -1;
+			}
+		}
+		done++;
+	}
+	if (done < need) {
+		bsnprintf(msg, sz, "好块不足 (%u < %u)", done, need);
+		return -1;
+	}
+	return 0;
+}
+
+int flash_sysupgrade_dynamic(const uint8_t *tar, size_t tar_len,
+                             char *msg_buf, size_t msg_sz)
+{
+	const uint8_t *kern_ptr = NULL, *root_ptr = NULL;
+	size_t kern_len = 0, root_len = 0, pos = 0;
+	uint32_t k_off = 0, k_size = 0, u_off = 0, u_size = 0;
+	uint32_t fdt_off = 0, fdt_len = 0;
+	uint32_t k_pebs, r_pebs, total_pebs, i, peb_idx = 0;
+	uint32_t img_seq = UBI_DEFAULT_SEQ;
+	static uint8_t vtbl_data[UBI_VTBL_RECS * UBI_VTBL_REC_SZ];
+	uint8_t *out_ubi;
+	size_t out_len = 0;
+
+	/* 1. tar: find kernel + root members */
+	while (pos + 512 <= tar_len) {
+		const uint8_t *hdr = tar + pos;
+		uint64_t fsz = 0;
+		size_t adv;
+		int all_zero = 1;
+		for (i = 0; i < 512; i++)
+			if (hdr[i]) { all_zero = 0; break; }
+		if (all_zero) break;
+		if (bw_memcmp(hdr + 257, "ustar", 5) != 0) {
+			bsnprintf(msg_buf, msg_sz, "sysupgrade 格式无效");
+			return -1;
+		}
+		parse_octal(hdr + 124, 12, &fsz);
+		pos += 512;
+		if (fsz > tar_len - pos) {
+			bsnprintf(msg_buf, msg_sz, "sysupgrade 不完整");
+			return -1;
+		}
+		if (hdr[156] == '0' || hdr[156] == '\0') {
+			char name[104];
+			bw_memcpy(name, hdr, 100);
+			name[100] = 0;
+			if (tar_ends_with(name, "/kernel")) {
+				kern_ptr = tar + pos; kern_len = (size_t)fsz;
+			} else if (tar_ends_with(name, "/root")) {
+				root_ptr = tar + pos; root_len = (size_t)fsz;
+			}
+		}
+		adv = ((size_t)fsz + 511U) & ~511U;
+		pos += adv;
+	}
+	if (!kern_ptr || !root_ptr || kern_len < 64 || root_len < 4096) {
+		bsnprintf(msg_buf, msg_sz, "固件包缺少 kernel 或 root");
+		return -1;
+	}
+	if (be32_r(kern_ptr) != FDT_MAGIC) {
+		bsnprintf(msg_buf, msg_sz, "kernel 不是 FIT");
+		return -1;
+	}
+
+	/* 2. firmware DTB (from kernel FIT) → partition layout */
+	if (fit_extract_fdt(kern_ptr, (uint32_t)kern_len, &fdt_off, &fdt_len) != 0) {
+		bsnprintf(msg_buf, msg_sz, "kernel FIT 无 fdt");
+		return -1;
+	}
+	if (su_scan_dtb(kern_ptr + fdt_off, fdt_len, &k_off, &k_size,
+	                &u_off, &u_size) != 0) {
+		bsnprintf(msg_buf, msg_sz, "固件 DTB 无 kernel/ubi 分区");
+		return -1;
+	}
+	bprintf("[SU] DTB: kernel@0x%x(0x%x) ubi@0x%x(0x%x)\n",
+	        k_off, k_size, u_off, u_size);
+
+	/* 3. do not touch reserved area (u-boot/others/loader: < 0x500000) */
+	if (k_off < 0x500000UL || u_off < 0x500000UL) {
+		bsnprintf(msg_buf, msg_sz, "分区占用保留区，拒绝写入");
+		return -1;
+	}
+
+	/* 4. write kernel FIT raw to kernel slot */
+	if (kern_len > k_size) {
+		bsnprintf(msg_buf, msg_sz, "kernel 超出分区");
+		return -1;
+	}
+	if (su_flash_raw(k_off / NAND_BLOCK_SIZE, k_size / NAND_BLOCK_SIZE,
+	                 kern_ptr, (uint32_t)kern_len, msg_buf, msg_sz) != 0)
+		return -1;
+	bprintf("[SU] kernel written to 0x%x (%u bytes)\n", k_off, (unsigned)kern_len);
+
+	/* 5. build UBI image with rootfs (squashfs) volume + write to ubi partition */
+	k_pebs = (uint32_t)((kern_len + UBI_LEB_SIZE - 1U) / UBI_LEB_SIZE);
+	r_pebs = (uint32_t)((root_len + UBI_LEB_SIZE - 1U) / UBI_LEB_SIZE);
+	(void)k_pebs;
+	total_pebs = 2U + r_pebs;
+	out_ubi = (uint8_t *)SYNTH_UBI_ADDR;
+	if ((size_t)total_pebs * NAND_BLOCK_SIZE > SYNTH_UBI_MAX_SIZE) {
+		bsnprintf(msg_buf, msg_sz, "UBI 超出内存");
+		return -1;
+	}
+	for (i = 0; i < UBI_VTBL_RECS; i++)
+		build_vtbl_rec(vtbl_data + i * UBI_VTBL_REC_SZ, 0, NULL, 0);
+	build_vtbl_rec(vtbl_data + 0 * UBI_VTBL_REC_SZ, r_pebs, "rootfs", 0x00);
+	build_vtbl_rec(vtbl_data + 1 * UBI_VTBL_REC_SZ, 9U, "rootfs_data", UBI_VTBL_AUTORESIZE);
+
+	for (i = 0; i < 2; i++) {
+		uint8_t *peb = out_ubi + (size_t)peb_idx * NAND_BLOCK_SIZE;
+		bw_memset(peb, 0xff, NAND_BLOCK_SIZE);
+		build_clean_ec_page(peb, 0, img_seq);
+		build_vid_page(peb + NAND_PAGE_SIZE, UBI_LAYOUT_VOL_ID, i);
+		bw_memcpy(peb + 2U * NAND_PAGE_SIZE, vtbl_data, sizeof(vtbl_data));
+		peb_idx++;
+	}
+	for (i = 0; i < r_pebs; i++) {
+		uint8_t *peb = out_ubi + (size_t)peb_idx * NAND_BLOCK_SIZE;
+		size_t off = (size_t)i * UBI_LEB_SIZE;
+		size_t cp = root_len - off;
+		if (cp > UBI_LEB_SIZE) cp = UBI_LEB_SIZE;
+		bw_memset(peb, 0xff, NAND_BLOCK_SIZE);
+		build_clean_ec_page(peb, 0, img_seq);
+		build_vid_page(peb + NAND_PAGE_SIZE, 0U, i);
+		bw_memcpy(peb + 2U * NAND_PAGE_SIZE, root_ptr + off, cp);
+		peb_idx++;
+	}
+	out_len = (size_t)total_pebs * NAND_BLOCK_SIZE;
+
+	if (flash_raw_ubi_region(u_off / NAND_BLOCK_SIZE, u_size / NAND_BLOCK_SIZE,
+	                         out_ubi, out_len, msg_buf, msg_sz) != 0)
+		return -1;
+	bsnprintf(msg_buf, msg_sz, "sysupgrade 写入完成");
 	return 0;
 }

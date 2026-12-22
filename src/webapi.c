@@ -275,8 +275,8 @@ static int do_commit(void)
 		if (rc) bsnprintf(msg, sizeof(msg), "写 loader 失败 (%d)", rc);
 		else bsnprintf(msg, sizeof(msg), "U-Boot 已写入 (%u 字节)", g_w.size);
 	} else if (bw_strcmp(g_w.op, "sysupgrade") == 0) {
-		rc = mtd8_flash_image((const uint8_t *)WEB_STAGE_ADDR, g_w.size,
-		                      msg, sizeof(msg));
+		rc = flash_sysupgrade_dynamic((const uint8_t *)WEB_STAGE_ADDR, g_w.size,
+		                              msg, sizeof(msg));
 	} else if (bw_strcmp(g_w.op, "mtd") == 0) {
 		int idx = mtd_index_by_name(g_w.target);
 		if (idx < 0) {
