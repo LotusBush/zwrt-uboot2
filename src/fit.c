@@ -130,17 +130,47 @@ static uintptr_t fdt_addr(const uint8_t *v, uint32_t ln, uintptr_t def)
 
 static void jump_kernel(uintptr_t entry, uintptr_t load, uintptr_t fdt)
 {
-	uint64_t el;
-	extern void boot_kernel_el1(uintptr_t fdt, uintptr_t entry);
-
+	uint64_t el, scr, vbar;
 	__asm__ volatile("mrs %0, CurrentEL" : "=r"(el));
-	bprintf("[BOOT] CurrentEL=EL%llu, handover EL3->EL2->EL1\n",
-	        (unsigned long long)((el >> 2) & 3U));
+	__asm__ volatile("mrs %0, SCR_EL3" : "=r"(scr));
+	__asm__ volatile("mrs %0, VBAR_EL3" : "=r"(vbar));
+	bprintf("[BOOT] CurrentEL=EL%llu SCR_EL3=0x%llx VBAR_EL3=0x%llx\n",
+	        (unsigned long long)((el >> 2) & 3U),
+	        (unsigned long long)scr, (unsigned long long)vbar);
 	dcache_clean_range((void *)FIT_BUF_ADDR, FIT_MAX_SIZE);
 	dcache_clean_range((void *)load, KERNEL_MAX_SIZE);
 	dcache_clean_range((void *)fdt, 0x20000);
-	icache_inval_all();
-	boot_kernel_el1(fdt, entry);
+	{
+		register uintptr_t x0 asm("x0") = fdt;
+		register uintptr_t x1 asm("x1") = entry;
+		if (((el >> 2) & 3U) == 3U) {
+			/* EL3 -> EL2, verbatim from U-Boot armv8_switch_to_el2_m().
+			 * Keep the OEM EL3 vector for PSCI SMC calls. */
+			__asm__ volatile(
+				"msr cptr_el3, xzr\n\t"
+				"mov x6, #0x33ff\n\t"
+				"msr cptr_el2, x6\n\t"
+				"msr cntvoff_el2, xzr\n\t"
+				"ldr x6, =0x30c50830\n\t"
+				"msr sctlr_el2, x6\n\t"
+				"mov x6, sp\n\t"
+				"msr sp_el2, x6\n\t"
+				"mrs x6, vbar_el3\n\t"
+				"msr vbar_el2, x6\n\t"
+				"mov x6, #0x531\n\t"
+				"msr scr_el3, x6\n\t"
+				"mov x6, #0x3c9\n\t"
+				"msr spsr_el3, x6\n\t"
+				"msr elr_el3, x1\n\t"
+				"dsb sy\n\tisb\n\t"
+				"eret\n\t"
+				: : "r"(x0), "r"(x1) : "memory");
+		} else {
+			__asm__ volatile("ic	iallu\n\tdsb\tsy\n\tisb\n\t"
+			                 "mov x0, %0\n\tbr %1\n\t"
+			                 : : "r"(fdt), "r"(entry) : "memory");
+		}
+	}
 }
 
 static int fit_boot_from_mem(uint8_t *fit)

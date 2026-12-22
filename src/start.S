@@ -1,13 +1,4 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-	.macro UART_MARK ch
-	ldr	x7, =0x10d0d000
-90:	ldr	w8, [x7, #0x14]
-	tbz	w8, #5, 91f
-	b	90b
-91:	mov	w8, #\ch
-	str	w8, [x7, #0x04]
-	.endm
-
 
 	.section .text.boot, "ax"
 	.global _start
@@ -174,15 +165,6 @@ el3_vectors:
 
 	.align 2
 el3_smc:
-	/* direct UART marker 'S' so we can see SMCs from the kernel */
-	ldr	x7, =0x10d0d000
-1:
-	ldr	w8, [x7, #0x14]
-	tbz	w8, #5, 2f
-	b	1b
-2:
-	mov	w8, #'S'
-	str	w8, [x7, #0x04]
 	mov	x5, x0
 	ldr	x6, =0x84000000		/* PSCI_VERSION */
 	cmp	x5, x6
@@ -207,7 +189,6 @@ el3_smc:
 	ldr	x0, =0xffffffa1		/* ARM_PSCI_RET_NI (-95) */
 	eret
 el3_bad:
-	UART_MARK 'E'
 	wfe
 	b	el3_bad
 
@@ -244,13 +225,11 @@ boot_kernel_el1:
 	eret
 
 g7615_el2_cont:
-	UART_MARK '2'
 	/* --- EL2 -> EL1: U-Boot armv8_switch_to_el1_m --- */
 	mrs	x6, cnthctl_el2
 	orr	x6, x6, #3		/* EL1PCEN | EL1PCTEN */
 	msr	cnthctl_el2, x6
 	msr	cntvoff_el2, xzr
-	UART_MARK 'a'
 	mrs	x6, midr_el1
 	msr	vpidr_el2, x6
 	mrs	x6, mpidr_el1
@@ -260,22 +239,18 @@ g7615_el2_cont:
 	msr	hstr_el2, xzr
 	mov	x6, #(3 << 20)
 	msr	cpacr_el1, x6
-	UART_MARK 'b'
-	ldr	x6, =0x30d00830
+	ldr	x6, =0x30d00800
 	msr	sctlr_el1, x6
 	mov	x6, sp
 	msr	sp_el1, x6
 	mrs	x6, vbar_el2
 	msr	vbar_el1, x6
-	UART_MARK 'c'
 	mov	x6, #((1 << 31) | (1 << 29))	/* RW AArch64, HCD disabled */
 	msr	hcr_el2, x6
-	UART_MARK 'd'
 	msr	elr_el2, x9
 	mov	x6, #0x3c5		/* EL1h, DAIF masked */
 	msr	spsr_el2, x6
 	mov	x0, x10			/* dtb in x0 */
-	UART_MARK '1'
 	dsb	sy
 	isb
 	eret
