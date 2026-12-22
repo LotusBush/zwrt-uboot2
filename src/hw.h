@@ -104,7 +104,7 @@
 
 /* Partition boundaries (128 KiB block indices) */
 #if defined(SOC_ZX279133)
-#define BOOTWEB_IH_NAME		"ZX133 BootWeb"
+#define BOOTWEB_IH_NAME		"ZX133 loader"
 #define BOOTWEB_IH_NAME_LEN	13U
 
 #define MTD1_UBOOT_START_BLK	0U
@@ -128,7 +128,7 @@
 #define UBI_PART_NR_BLKS	1480U	/* 0x0b900000 = 185 MiB (blocks 568..2047) */
 #define UBI_PART_MAX_BLKS	UBI_PART_NR_BLKS
 #elif defined(SOC_ZX279132)
-#define BOOTWEB_IH_NAME		"G7615 BootWeb"
+#define BOOTWEB_IH_NAME		"G7615 loader"
 #define BOOTWEB_IH_NAME_LEN	13U
 
 #define MTD1_UBOOT_START_BLK	0U
@@ -152,7 +152,7 @@
 #define UBI_PART_NR_BLKS	(hw_is_g7615_ct() ? 1480U : 1544U)	/* CT: 185 MiB, CMCC/HX5: 193 MiB */
 #define UBI_PART_MAX_BLKS	1544U
 #else
-#define BOOTWEB_IH_NAME		"F7610U BootWeb"
+#define BOOTWEB_IH_NAME		"F7610U loader"
 #define BOOTWEB_IH_NAME_LEN	14U
 
 #define MTD1_UBOOT_START_BLK	1U

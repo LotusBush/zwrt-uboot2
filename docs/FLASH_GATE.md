@@ -54,6 +54,10 @@ G7615（ZX279132，ZTE 原厂加密引导）的 loader 是靠**覆写原厂 U-Bo
   `read-only`。
 - 一次写入范围 `[off, off+size)` 必须**完全落在某个未标 `read-only` 的分区内**，
   且**与任何 `read-only` 分区无交集**，否则拒绝。
+- **保守布局硬边界**：除此之外还强制 `0x7700000 <= off` 且 `off+size <= 0xff00000`，
+  即即便某个固件 DTB 漏标 `read-only`，也不可能写到 `0x7700000` 以下的原厂区
+  （u-boot/校准/oem_kernel1/2）或 `bbt_reserved`。底层 `is_writable_block()`
+  对 ZX279132 也同步收紧到同一区间（外加 env 块与本 loader 槽）。
 - DTB 无法解析、分区表为空、范围越界 → **fail closed（一律拒绝）**。
 
 相关代码：

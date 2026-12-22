@@ -388,7 +388,7 @@ static void phy_poll_once(void)
 				if (spd != 3) {
 					smac_config_speed(i, spd, dpx);
 					g_phy_state[i] = key;
-					bprintf("[BootWeb] LAN%d link up (%s %s)\n", i + 1,
+					bprintf("[G7615] LAN%d link up (%s %s)\n", i + 1,
 						spd == 2 ? "1000M" : (spd == 1 ? "100M" : "10M"),
 						dpx ? "full" : "half");
 					send_gratuitous_arp(i);
@@ -1272,7 +1272,7 @@ static void parse_http_headers(struct tcp_conn *c)
 						bw_memcpy((void *)UPLOAD_BUF_ADDR, c->rx_hdr + hdr_end, cp);
 						c->rx_body_got = cp;
 					}
-					bprintf("[BootWeb] Receiving upload: %u bytes...\n",
+					bprintf("[G7615] Receiving upload: %u bytes...\n",
 						c->rx_content_len);
 					if (c->rx_body_got >= c->rx_content_len) {
 						tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
@@ -1617,7 +1617,7 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 	g_bkp_cached_lidx = 0xffffffffU;
 	bw_memset(g_bkp_map_ready, 0, sizeof(g_bkp_map_ready));
 
-	bprintf("[BootWeb] Starting HTTP Recovery Server (http://192.168.0.1/)...\n");
+	bprintf("[G7615] Starting HTTP Recovery Server (http://192.168.0.1/)...\n");
 
 	ubi_get_status(NULL, NULL, NULL, NULL, NULL);
 	zx_eth_hw_init(g_mac);
@@ -1663,7 +1663,7 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 		if (g_reboot_requested && now >= g_reboot_at_ms)
 			soc_reset();
 		if (g_web_exit_requested && now >= g_web_exit_at_ms) {
-			bprintf("[BootWeb] Exiting HTTP Recovery Server, back to serial\n");
+			bprintf("[G7615] Exiting HTTP Recovery Server, back to serial\n");
 			return;
 		}
 	}

@@ -501,7 +501,7 @@ void led_set(uint32_t pin, int on)
 
 void soc_reset(void)
 {
-	bprintf("[BootWeb] Rebooting SoC...\n");
+	bprintf("[G7615] Rebooting SoC...\n");
 	uart_flush();
 	mdelay(20);
 #if defined(SOC_ZX279132) || defined(SOC_ZX279133)
@@ -779,6 +779,14 @@ static int is_writable_block(uint32_t block)
 		return 1;
 	if (block >= MTD1_ENV_START_BLK && block < MTD1_ENV_START_BLK + MTD1_ENV_NR_BLKS)
 		return 1;
+#if defined(SOC_ZX279132)
+	/* Conservative layout: only kernel@0x7700000 + ubi@0x7f00000..0xff00000
+	 * are writable besides env and our loader slot. */
+	if (block >= 0x07700000U / NAND_BLOCK_SIZE &&
+	    block <  0x0ff00000U / NAND_BLOCK_SIZE)
+		return 1;
+	return 0;
+#else
 	if (block >= MTD6_MW_START_BLK && block < MTD6_MW_START_BLK + MTD6_MW_NR_BLKS)
 		return 1;
 	if (block >= UBI_PART_START_BLK && block < UBI_PART_START_BLK + UBI_PART_NR_BLKS)
@@ -787,6 +795,7 @@ static int is_writable_block(uint32_t block)
 	    block >= (hw_is_f7610m0() ? 332U : UBI_PART_START_BLK))
 		return 1;
 	return 0;
+#endif
 }
 
 static uint8_t g_nand_mfr;

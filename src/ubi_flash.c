@@ -920,7 +920,7 @@ int mtd8_load_fit_to_ram(uintptr_t dst_addr, uint32_t *out_size)
 	uint32_t total_sz = 0, copied = 0;
 
 	if (scan_ubi_kernel_fast(&k_vol, &k_lebs) != 0) {
-		bprintf("[BootWeb] No valid UBI kernel found\n");
+		bprintf("[G7615] No valid UBI kernel found\n");
 		return -1;
 	}
 	if (g_k_peb[0] == 0xffff)
@@ -930,18 +930,18 @@ int mtd8_load_fit_to_ram(uintptr_t dst_addr, uint32_t *out_size)
 	if (nand_read_page(g_k_peb[0], 2, dst) != 0)
 		return -1;
 	if (be32_r(dst) != FDT_MAGIC) {
-		bprintf("[BootWeb] Invalid FIT magic in kernel vol: 0x%08x\n",
+		bprintf("[G7615] Invalid FIT magic in kernel vol: 0x%08x\n",
 			be32_r(dst));
 		return -1;
 	}
 	total_sz = be32_r(dst + 4);
 	if (total_sz < 64 || total_sz > FIT_MAX_SIZE) {
-		bprintf("[BootWeb] Invalid FIT size: %u\n", total_sz);
+		bprintf("[G7615] Invalid FIT size: %u\n", total_sz);
 		return -1;
 	}
 	need_lebs = (total_sz + UBI_LEB_SIZE - 1U) / UBI_LEB_SIZE;
 	if (need_lebs > k_lebs) {
-		bprintf("[BootWeb] Truncated kernel vol (%u < %u LEBs)\n",
+		bprintf("[G7615] Truncated kernel vol (%u < %u LEBs)\n",
 			k_lebs, need_lebs);
 		return -1;
 	}
@@ -950,7 +950,7 @@ int mtd8_load_fit_to_ram(uintptr_t dst_addr, uint32_t *out_size)
 		uint32_t blk = g_k_peb[lnum];
 		uint32_t p;
 		if (blk == 0xffff) {
-			bprintf("[BootWeb] Missing LEB %u in kernel vol\n", lnum);
+			bprintf("[G7615] Missing LEB %u in kernel vol\n", lnum);
 			return -1;
 		}
 		for (p = 2; p < NAND_PAGES_PER_BLK && copied < total_sz; p++) {
@@ -962,12 +962,12 @@ int mtd8_load_fit_to_ram(uintptr_t dst_addr, uint32_t *out_size)
 
 	if (patch_fit_fdt_large_ubi(dst, total_sz)) {
 #if defined(SOC_ZX279133)
-		bprintf("[BootWeb] Patched legacy kernel FIT FDT for unified 185 MiB UBI\n");
+		bprintf("[G7615] Patched legacy kernel FIT FDT for unified 185 MiB UBI\n");
 #elif defined(SOC_ZX279132)
-		bprintf("[BootWeb] Patched legacy kernel FIT FDT for unified %s UBI\n",
+		bprintf("[G7615] Patched legacy kernel FIT FDT for unified %s UBI\n",
 			hw_is_g7615_ct() ? "185 MiB" : "193 MiB");
 #else
-		bprintf("[BootWeb] Patched legacy kernel FIT FDT for unified 201.5 MiB UBI\n");
+		bprintf("[G7615] Patched legacy kernel FIT FDT for unified 201.5 MiB UBI\n");
 #endif
 	}
 
@@ -1164,7 +1164,7 @@ static int build_ubi_from_sysupgrade(const uint8_t *tar, size_t tar_len,
 	}
 
 	*out_len = (size_t)total_pebs * NAND_BLOCK_SIZE;
-	bprintf("[BootWeb] Synthesized UBI from sysupgrade: kernel=%uB(%u), rootfs=%uB(%u), total=%u PEBs\n",
+	bprintf("[G7615] Synthesized UBI from sysupgrade: kernel=%uB(%u), rootfs=%uB(%u), total=%u PEBs\n",
 		(unsigned)kern_len, k_pebs, (unsigned)root_len, r_pebs, total_pebs);
 	return 0;
 }
@@ -1185,7 +1185,7 @@ int ubi_rebuild_region(uint32_t start_blk, uint32_t nr_blks,
 	static uint8_t pg[NAND_PAGE_SIZE];
 	uint32_t i, good = 0, formatted = 0;
 
-	bprintf("[BootWeb] Rebuilding unified UBI (%u blocks)...\n", nr_blks);
+	bprintf("[G7615] Rebuilding unified UBI (%u blocks)...\n", nr_blks);
 
 	for (i = 0; i < nr_blks; i++) {
 		uint32_t blk = start_blk + i;
@@ -1218,7 +1218,7 @@ int ubi_rebuild_region(uint32_t start_blk, uint32_t nr_blks,
 		if ((formatted % 32U) == 0U)
 			led_set(GPIO_LED_WAN, (formatted >> 5) & 1U);
 		if ((formatted % 128U) == 0U || i + 1U == nr_blks)
-			bprintf("[BootWeb] UBI rebuild progress: %u / %u blocks\n",
+			bprintf("[G7615] UBI rebuild progress: %u / %u blocks\n",
 				i + 1U, nr_blks);
 	}
 	led_set(GPIO_LED_WAN, 1);
@@ -1296,7 +1296,7 @@ int flash_raw_ubi_region(uint32_t start_blk, uint32_t nr_blks,
 		return -1;
 	}
 
-	bprintf("[BootWeb] Flashing %u UBI PEBs (seq=0x%08x, %u good / %u bad blocks)...\n",
+	bprintf("[G7615] Flashing %u UBI PEBs (seq=0x%08x, %u good / %u bad blocks)...\n",
 		need_pebs, target_seq, good_blks, nr_blks - good_blks);
 
 	for (i = 0; i < nr_blks; i++) {
@@ -1339,7 +1339,7 @@ int flash_raw_ubi_region(uint32_t start_blk, uint32_t nr_blks,
 			}
 			wrote_peb++;
 			if ((wrote_peb % 16U) == 0 || wrote_peb == need_pebs)
-				bprintf("[BootWeb] Flash progress: %u / %u PEBs\n",
+				bprintf("[G7615] Flash progress: %u / %u PEBs\n",
 					wrote_peb, need_pebs);
 		} else {
 			/* Fast skip if tail block is already a clean empty PEB with matching seq */
@@ -1409,7 +1409,7 @@ int mtd8_flash_image(const uint8_t *img, size_t img_len, char *msg_buf, size_t m
 	return -1;
 }
 
-/* ---------- BootWeb self-update (with 8 strict uImage safety checks) ---------- */
+/* ---------- G7615 loader self-update (with 8 strict uImage safety checks) ---------- */
 int validate_bootweb_uimage(const uint8_t *img, size_t img_len,
 			    uint32_t *ih_size_out, char *msg_buf, size_t msg_sz)
 {
@@ -1417,7 +1417,7 @@ int validate_bootweb_uimage(const uint8_t *img, size_t img_len,
 	uint32_t hcrc_stored, hcrc_calc, ih_size, dcrc_stored, dcrc_calc;
 
 	if (img_len < 4096U || img_len > BOOTWEB_MAX_UIMAGE_SIZE) {
-		bsnprintf(msg_buf, msg_sz, "BootWeb 文件大小异常 (%u 字节)", (unsigned)img_len);
+		bsnprintf(msg_buf, msg_sz, "G7615 loader 文件大小异常 (%u 字节)", (unsigned)img_len);
 		return -1;
 	}
 	if (be32_r(img + 0) != 0x27051956U) {
@@ -1429,21 +1429,21 @@ int validate_bootweb_uimage(const uint8_t *img, size_t img_len,
 	bw_memset(hdr + 4U, 0, 4U);
 	hcrc_calc = crc32_ieee(hdr, 64U);
 	if (hcrc_calc != hcrc_stored) {
-		bsnprintf(msg_buf, msg_sz, "BootWeb 镜像头部 CRC 校验失败");
+		bsnprintf(msg_buf, msg_sz, "G7615 loader 镜像头部 CRC 校验失败");
 		return -1;
 	}
 
 	ih_size = be32_r(img + 12U);
 	if (ih_size > img_len - 64U || 64U + ih_size != img_len) {
-		bsnprintf(msg_buf, msg_sz, "BootWeb 镜像长度字段与文件大小不匹配");
+		bsnprintf(msg_buf, msg_sz, "G7615 loader 镜像长度字段与文件大小不匹配");
 		return -1;
 	}
 	if (be32_r(img + 16U) != 0x8f000000U || be32_r(img + 20U) != 0x8f000000U) {
-		bsnprintf(msg_buf, msg_sz, "加载/入口地址校验失败，非 BootWeb 镜像");
+		bsnprintf(msg_buf, msg_sz, "加载/入口地址校验失败，非 G7615 loader 镜像");
 		return -1;
 	}
 	if (img[28] != 17U || img[29] != 22U || img[30] != 1U || img[31] != 0U) {
-		bsnprintf(msg_buf, msg_sz, "架构或镜像类型不匹配（非 ARM64 Standalone BootWeb）");
+		bsnprintf(msg_buf, msg_sz, "架构或镜像类型不匹配（非 ARM64 Standalone G7615 loader）");
 		return -1;
 	}
 	if (bw_strncmp((const char *)(img + 32U), BOOTWEB_IH_NAME, BOOTWEB_IH_NAME_LEN) != 0) {
@@ -1454,7 +1454,7 @@ int validate_bootweb_uimage(const uint8_t *img, size_t img_len,
 	dcrc_stored = be32_r(img + 24U);
 	dcrc_calc = crc32_ieee(img + 64U, ih_size);
 	if (dcrc_calc != dcrc_stored) {
-		bsnprintf(msg_buf, msg_sz, "BootWeb 镜像数据 CRC32 校验失败");
+		bsnprintf(msg_buf, msg_sz, "G7615 loader 镜像数据 CRC32 校验失败");
 		return -1;
 	}
 
@@ -1483,12 +1483,12 @@ int bootweb_self_update(const uint8_t *img, size_t img_len, char *msg_buf, size_
 
 	need_blks = ((uint32_t)img_len + NAND_BLOCK_SIZE - 1U) / NAND_BLOCK_SIZE;
 	if (need_blks == 0 || need_blks > good_cnt) {
-		bsnprintf(msg_buf, msg_sz, "BootWeb 分区可用好块不足 (%u < %u)",
+		bsnprintf(msg_buf, msg_sz, "G7615 loader 分区可用好块不足 (%u < %u)",
 			  good_cnt, need_blks);
 		return -1;
 	}
 
-	bprintf("[BootWeb] Self-updating BootWeb (%u bytes, %u blocks)...\n",
+	bprintf("[G7615] Self-updating G7615 loader (%u bytes, %u blocks)...\n",
 		(unsigned)img_len, need_blks);
 
 	if (good_cnt > need_blks) {
@@ -1512,7 +1512,7 @@ int bootweb_self_update(const uint8_t *img, size_t img_len, char *msg_buf, size_
 		uint32_t p;
 
 		if (nand_erase_block(blk) != 0) {
-			bsnprintf(msg_buf, msg_sz, "擦除 BootWeb 块 %u 失败", blk);
+			bsnprintf(msg_buf, msg_sz, "擦除 G7615 loader 块 %u 失败", blk);
 			return -1;
 		}
 		for (p = 0; p < NAND_PAGES_PER_BLK && off < (uint32_t)img_len; p++) {
@@ -1523,12 +1523,12 @@ int bootweb_self_update(const uint8_t *img, size_t img_len, char *msg_buf, size_
 			bw_memcpy(pg, img + off, take);
 
 			if (nand_write_page(blk, p, pg) != 0) {
-				bsnprintf(msg_buf, msg_sz, "写入 BootWeb 失败 (%u:%u)", blk, p);
+				bsnprintf(msg_buf, msg_sz, "写入 G7615 loader 失败 (%u:%u)", blk, p);
 				return -1;
 			}
 			if (nand_read_page(blk, p, vpg) != 0 ||
 			    bw_memcmp(pg, vpg, NAND_PAGE_SIZE) != 0) {
-				bsnprintf(msg_buf, msg_sz, "校验 BootWeb 失败 (%u:%u)", blk, p);
+				bsnprintf(msg_buf, msg_sz, "校验 G7615 loader 失败 (%u:%u)", blk, p);
 				return -1;
 			}
 			off += take;
@@ -1543,8 +1543,8 @@ int bootweb_self_update(const uint8_t *img, size_t img_len, char *msg_buf, size_
 		zxbw_save_state(&st);
 	}
 
-	bprintf("[BootWeb] Self-update verified (%u bytes).\n", (unsigned)img_len);
-	bsnprintf(msg_buf, msg_sz, "BootWeb 固件校验并写入成功，重启后生效");
+	bprintf("[G7615] Self-update verified (%u bytes).\n", (unsigned)img_len);
+	bsnprintf(msg_buf, msg_sz, "G7615 loader 固件校验并写入成功，重启后生效");
 	return 0;
 }
 
@@ -1792,7 +1792,7 @@ static const char *maybe_normalize_g7615_orig(const char *orig_val, uint32_t ori
 
 /*
  * Returns:
- *   0  - env already has BootWeb bootcmd (with "; run bootcmd_orig"), bootcmd_orig, and proper .flags order
+ *   0  - env already has G7615 loader bootcmd (with "; run bootcmd_orig"), bootcmd_orig, and proper .flags order
  *   1  - env was updated and written to flash (caller may need reboot so U-Boot reloads bootcmd)
  *  -1  - warning / error reading or updating env
  */
@@ -1827,13 +1827,13 @@ int uboot_env_ensure_order(void)
 		}
 	}
 	if (!found_blk) {
-		bprintf("[BootWeb] warn: no good U-Boot env block!\n");
+		bprintf("[G7615] warn: no good U-Boot env block!\n");
 		return -1;
 	}
 
 	for (p = 0; p < NAND_PAGES_PER_BLK; p++) {
 		if (nand_read_page(env_blk, p, s_env_buf + p * NAND_PAGE_SIZE) != 0) {
-			bprintf("[BootWeb] warn: failed reading U-Boot env blk=%u pg=%u\n",
+			bprintf("[G7615] warn: failed reading U-Boot env blk=%u pg=%u\n",
 				env_blk, p);
 			return -1;
 		}
@@ -1842,7 +1842,7 @@ int uboot_env_ensure_order(void)
 	stored_crc = le32_r(s_env_buf);
 	calc_crc = crc32_ieee(s_env_buf + 4, NAND_BLOCK_SIZE - 4U);
 	if (stored_crc != calc_crc) {
-		bprintf("[BootWeb] warn: U-Boot env CRC mismatch (0x%08x != 0x%08x)\n",
+		bprintf("[G7615] warn: U-Boot env CRC mismatch (0x%08x != 0x%08x)\n",
 			stored_crc, calc_crc);
 		return -1;
 	}
@@ -1855,7 +1855,7 @@ int uboot_env_ensure_order(void)
 		while (end < NAND_BLOCK_SIZE && s_env_buf[end] != 0U)
 			end++;
 		if (end >= NAND_BLOCK_SIZE) {
-			bprintf("[BootWeb] warn: unterminated U-Boot env entry\n");
+			bprintf("[G7615] warn: unterminated U-Boot env entry\n");
 			return -1;
 		}
 		ent_off[n] = off;
@@ -1929,7 +1929,7 @@ int uboot_env_ensure_order(void)
 			continue;
 		if (env_append_pair(s_env_new, &dst_off, NULL, 0,
 				    (const char *)&s_env_buf[ent_off[i]], ent_len[i]) != 0) {
-			bprintf("[BootWeb] warn: U-Boot env overflow while updating\n");
+			bprintf("[G7615] warn: U-Boot env overflow while updating\n");
 			return -1;
 		}
 	}
@@ -1944,7 +1944,7 @@ int uboot_env_ensure_order(void)
 		    env_append_pair(s_env_new, &dst_off, "bootcmd_orig=", 13U,
 				    orig_val, orig_val_len) != 0 ||
 		    env_append_pair(s_env_new, &dst_off, NULL, 0, fl_kv, fl_len) != 0) {
-			bprintf("[BootWeb] warn: U-Boot env overflow adding bootcmd/orig\n");
+			bprintf("[G7615] warn: U-Boot env overflow adding bootcmd/orig\n");
 			return -1;
 		}
 	}
@@ -1957,18 +1957,18 @@ int uboot_env_ensure_order(void)
 	     env_append_pair(s_env_new, &dst_off, NULL, 0,
 			     (const char *)&s_env_buf[ent_off[flags_idx]],
 			     ent_len[flags_idx]) != 0)) {
-		bprintf("[BootWeb] warn: U-Boot env overflow adding bootcmd/orig\n");
+		bprintf("[G7615] warn: U-Boot env overflow adding bootcmd/orig\n");
 		return -1;
 	}
 #endif
 
 	npages = write_verified_env_block(env_blk, s_env_new, dst_off, NULL, 0);
 	if (npages < 0) {
-		bprintf("[BootWeb] warn: failed writing updated U-Boot env (blk=%u)\n", env_blk);
+		bprintf("[G7615] warn: failed writing updated U-Boot env (blk=%u)\n", env_blk);
 		return -1;
 	}
 
-	bprintf("[BootWeb] Updated U-Boot env bootcmd/orig/order (blk=%u, %d pages)\n",
+	bprintf("[G7615] Updated U-Boot env bootcmd/orig/order (blk=%u, %d pages)\n",
 		env_blk, npages);
 	return 1;
 }
@@ -2029,7 +2029,7 @@ static int write_verified_good_blocks(uint32_t start_blk, uint32_t nr_blks,
 		if ((good_done & 15U) == 0U)
 			led_set(GPIO_LED_WAN, (int)((good_done >> 4) & 1U));
 		if ((good_done & 63U) == 0U)
-			bprintf("[BootWeb] Restore %s progress: %u blocks\n", tag, good_done);
+			bprintf("[G7615] Restore %s progress: %u blocks\n", tag, good_done);
 	}
 	led_set(GPIO_LED_WAN, 1);
 	return 0;
@@ -2190,7 +2190,7 @@ static int uboot_env_restore_oem(char *msg_buf, size_t msg_sz)
 	if (npages < 0)
 		return -1;
 
-	bprintf("[BootWeb] Restored OEM U-Boot env (blk=%u, %d pages)\n", env_blk, npages);
+	bprintf("[G7615] Restored OEM U-Boot env (blk=%u, %d pages)\n", env_blk, npages);
 	return 0;
 }
 
@@ -2236,7 +2236,7 @@ int mtd_restore_partition(uint32_t mtd_idx, const uint8_t *img, size_t img_len,
 		}
 	}
 
-	bprintf("[BootWeb] Restoring mtd%u (%s), %u bytes (%u good blocks)...\n",
+	bprintf("[G7615] Restoring mtd%u (%s), %u bytes (%u good blocks)...\n",
 		mtd_idx, tbl[mtd_idx].name, good_sz, good_cnt);
 
 	nand_set_restore_unlock(1);
@@ -2289,12 +2289,12 @@ int bootweb_boot_oem_once(char *msg_buf, size_t msg_sz)
 	}
 	st.mode = ZXBW_MODE_OEM_ONCE;
 	if (zxbw_save_state(&st) != 0) {
-		bsnprintf(msg_buf, msg_sz, "写入 BootWeb 启动状态失败，请重试");
+		bsnprintf(msg_buf, msg_sz, "写入 G7615 loader 启动状态失败，请重试");
 		return -1;
 	}
 
 	bsnprintf(msg_buf, msg_sz,
-		  "已设置引导进入原厂系统（保留 BootWeb），设备正在重启...");
+		  "已设置引导进入原厂系统（保留 G7615 loader），设备正在重启...");
 	return 0;
 }
 
@@ -2308,7 +2308,7 @@ int bootweb_restore_oem_boot(char *msg_buf, size_t msg_sz)
 		return -1;
 	}
 
-	/* Restore U-Boot env FIRST so partial middleware erase cannot leave BootWeb bootcmd orphaned */
+	/* Restore U-Boot env FIRST so partial middleware erase cannot leave G7615 loader bootcmd orphaned */
 	if (uboot_env_restore_oem(msg_buf, msg_sz) != 0)
 		return -1;
 
@@ -2317,13 +2317,13 @@ int bootweb_restore_oem_boot(char *msg_buf, size_t msg_sz)
 		if (nand_block_is_bad(blk))
 			continue;
 		if (nand_erase_block(blk) != 0) {
-			bsnprintf(msg_buf, msg_sz, "清空 BootWeb 所在分区物理块 %u 失败", blk);
+			bsnprintf(msg_buf, msg_sz, "清空 G7615 loader 所在分区物理块 %u 失败", blk);
 			return -1;
 		}
 	}
 
 	bsnprintf(msg_buf, msg_sz,
-		  "已卸载 BootWeb 并恢复原厂 U-Boot 引导（已清空 BootWeb 分区），设备正在重启进入原厂系统...");
+		  "已卸载 G7615 loader 并恢复原厂 U-Boot 引导（已清空 G7615 loader 分区），设备正在重启进入原厂系统...");
 	return 0;
 }
 
@@ -2614,6 +2614,16 @@ int su_gate_range(const uint8_t *dtb, uint32_t dtb_len,
 		return -1;
 	}
 	end = off + size;
+	/* Conservative layout hard boundary: only 0x7700000 (kernel 8M) and
+	 * 0x7f00000 (ubi 128M) may ever be written. Everything below 0x7700000
+	 * (OEM boot/cal/oem_kernel1/2) and bbt (>= 0xff00000) is untouchable,
+	 * even if a firmware DTB omits read-only tags. */
+	if (off < 0x07700000UL || end > 0x0ff00000UL) {
+		bsnprintf(msg, msg_sz,
+		          "门控: 目标 0x%x+0x%x 超出保守可写区 (0x7700000..0xff00000)，拒绝写入",
+		          off, size);
+		return -1;
+	}
 	for (i = 0; i < n; i++) {
 		uint32_t ps = parts[i].off, pe = parts[i].off + parts[i].size;
 		/* overlap check */
