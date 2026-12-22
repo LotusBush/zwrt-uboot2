@@ -151,6 +151,20 @@ static const struct probe_site probe_sites[] = {
 	{ 0xE31614u, 0xE45394u, 'G' }, /* bl __pi_early_map_kernel */
 	{ 0xE47A64u, 0x03ABFCu, 'H' }, /* __primary_switched: bl set_cpu_boot_mode_flag */
 	{ 0xE47A74u, 0xE40748u, 'I' }, /* bl start_kernel */
+	{ 0xE4076Cu, 0x051A2Cu, 'J' }, /* start_kernel: bl set_task_stack_end_magic */
+	{ 0xE40770u, 0xE4333Cu, 'K' }, /* bl smp_setup_processor_id */
+	{ 0xE40774u, 0xE51560u, 'L' }, /* bl cgroup_init_early */
+	{ 0xE40790u, 0xE498BCu, 'M' }, /* bl boot_cpu_init */
+	{ 0xE407A4u, 0x0159C0u, 'N' }, /* bl _printk (Linux version banner) */
+	{ 0xE407ACu, 0xE43370u, 'O' }, /* bl setup_arch */
+	{ 0xE433BCu, 0x25C5E0u, 'P' }, /* setup_arch: bl setup_initial_init_mm */
+	{ 0xE433D0u, 0xE48A80u, 'Q' }, /* bl early_fixmap_init */
+	{ 0xE43404u, 0xE48BA4u, 'R' }, /* bl fixmap_remap_fdt */
+	{ 0xE4342Cu, 0xE79AA0u, 'S' }, /* bl early_init_dt_scan */
+	{ 0xE43448u, 0x0159C0u, 'T' }, /* bl _printk */
+	{ 0xE434A8u, 0xE4069Cu, 'U' }, /* bl parse_early_param */
+	{ 0xE4359Cu, 0xE47B3Cu, 'V' }, /* bl arm64_memblock_init */
+	{ 0xE435A4u, 0xE486FCu, 'W' }, /* bl paging_init */
 };
 
 #define PROBE_STUB_OFF 0xB26000UL /* .text end pad gap, inside kernel idmap */
