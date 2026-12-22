@@ -7,36 +7,80 @@
 
 static uint32_t g_once = 0x474c4f41U;
 
-static void print_menu(const struct loader_board *bd)
+/* UART (PL011-like, ZX279132): DR=0x04, FR=0x14, RXFE=bit4 */
+#define U_FR 0x14
+#define U_DR 0x04
+
+static int uart_getc_poll(void)
 {
-	bprintf("\n  %s Boot Menu\n", bd->name);
-	bprintf("  ========================================\n");
-	bprintf("    [0] Boot system\n");
-	bprintf("    [1] Web recovery\n");
-	bprintf("    [2] Command line\n");
-	bprintf("    [3] Reboot\n");
-	bprintf("  ========================================\n");
-	bprintf("  UP/DOWN to move, ENTER to select (or press 0-3)\n");
+	uint32_t fr = mmio_r32(UART0_BASE + U_FR);
+	if (fr & (1U << 4))          /* RXFE set => no data */
+		return -1;
+	return (int)(mmio_r32(UART0_BASE + U_DR) & 0xff);
 }
 
-/* Read a single char from UART (polling). Returns -1 if none within timeout. */
-static int uart_getc_timeout(uint64_t ms)
+static int menu_getkey(int timeout_ms)
 {
 	uint64_t t0 = get_time_ms();
-	while ((get_time_ms() - t0) < ms) {
-		/* UART data-ready register for pl011 @0x10d0d000 */
-		uint32_t fr = mmio_r32(0x10d0d000UL + 0x18);
-		if (!(fr & (1U << 4)))  /* RXFE clear => data available */
-			return (int)(mmio_r32(0x10d0d000UL + 0x00) & 0xff);
+	for (;;) {
+		int c = uart_getc_poll();
+		if (c >= 0)
+			return c;
+		if ((get_time_ms() - t0) >= (uint64_t)timeout_ms)
+			return -1;
+		mdelay(5);
 	}
-	return -1;
+}
+
+static const char *const menu_items[] = {
+	"Boot system",
+	"Web recovery   (HTTP upload)",
+	"Command line   (U-Boot shell)",
+	"Reboot",
+};
+#define MENU_COUNT 4
+
+static void menu_draw(int sel, int remain)
+{
+	int i;
+	bprintf("\033[2J\033[H");
+	bprintf("\n");
+	bprintf("  %s Boot Menu\n", board_get()->name);
+	bprintf("  ========================================\n");
+	for (i = 0; i < MENU_COUNT; i++)
+		bprintf("  %c [%d] %s\n", i == sel ? '>' : ' ', i, menu_items[i]);
+	bprintf("  ========================================\n");
+	if (remain >= 0)
+		bprintf("  Booting system in %d s  (press any key to stop)\n", remain);
+	else
+		bprintf("  UP/DOWN to move, ENTER to select (or press 0-3)\n");
+}
+
+static void run_mode(int sel)
+{
+	switch (sel) {
+	case 0:
+		bprintf("\n[BOOT] Boot system\n");
+		if (fit_boot() != 0)
+			bprintf("[BOOT] boot failed\n");
+		break;
+	case 1:
+		bprintf("\n[WEB] Web recovery - not wired yet\n");
+		break;
+	case 2:
+		bprintf("\n[CMD] Command line - not wired yet\n");
+		break;
+	case 3:
+		bprintf("\n[BOOT] Rebooting...\n");
+		soc_reset();
+		break;
+	}
 }
 
 int loader_main(int argc, char *const argv[])
 {
 	uint8_t id[4];
-	int sel = 0;
-	int key;
+	int sel = 0, remain = 5, key;
 
 	(void)argc; (void)argv;
 	if (g_once != 0x474c4f41U) return 0;
@@ -47,9 +91,6 @@ int loader_main(int argc, char *const argv[])
 	bprintf("\n[G7615] loader (NAND ID=%02x %02x %02x %02x)\n",
 		id[0], id[1], id[2], id[3]);
 
-	/* Persist env for next boot — ONLY on boards that have the ZTE OEM
-	 * plaintext env block. Third-party devices skip this entirely; the
-	 * generic flash_write_blob() logic is reusable if they ever need it. */
 	{
 		const struct loader_board *bd = board_get();
 		bprintf("[BOARD] %s\n", bd->name);
@@ -64,28 +105,50 @@ int loader_main(int argc, char *const argv[])
 		}
 	}
 
-	print_menu(board_get());
-	bprintf("  Auto boot in 5s...\n");
-	key = uart_getc_timeout(5000);
-	if (key >= '0' && key <= '3') sel = key - '0';
+	menu_draw(sel, remain);
+	for (;;) {
+		key = menu_getkey(1000);
+		if (key < 0) {
+			if (remain >= 0) {
+				remain--;
+				if (remain <= 0) {
+					menu_draw(sel, -1);
+					run_mode(sel);
+					remain = 5;
+				}
+				menu_draw(sel, remain);
+			}
+			continue;
+		}
 
-	bprintf("  -> selection %d\n", sel);
-	switch (sel) {
-	case 0:
-		bprintf("[BOOT] Boot system\n");
-		if (fit_boot() != 0)
-			bprintf("[BOOT] boot failed; halting\n");
-		break;
-	case 1:
-		bprintf("[WEB] Web recovery — not wired yet\n");
-		break;
-	case 2:
-		bprintf("[CMD] Command line — not wired yet\n");
-		break;
-	case 3:
-		bprintf("[BOOT] Rebooting...\n");
-		soc_reset();
-		break;
+		/* any key stops the countdown */
+		remain = -1;
+
+		if (key == 0x1b) { /* ESC -> arrow sequence ESC [ A/B */
+			if (menu_getkey(100) == '[') {
+				int c = menu_getkey(100);
+				if (c == 'A') sel = (sel + MENU_COUNT - 1) % MENU_COUNT;
+				else if (c == 'B') sel = (sel + 1) % MENU_COUNT;
+			}
+			menu_draw(sel, remain);
+			continue;
+		}
+		if (key >= '0' && key <= '0' + MENU_COUNT - 1) {
+			sel = key - '0';
+			menu_draw(sel, -1);
+			run_mode(sel);
+			remain = 5;
+			menu_draw(sel, remain);
+			continue;
+		}
+		if (key == '\r' || key == '\n') {
+			menu_draw(sel, -1);
+			run_mode(sel);
+			remain = 5;
+			menu_draw(sel, remain);
+			continue;
+		}
+		menu_draw(sel, remain);
 	}
 	return 0;
 }
