@@ -52,8 +52,11 @@ int gunzip_inflate(const unsigned char *src, unsigned long src_len,
 /* zlib checksum functions required by inflate.c (standard signatures). */
 unsigned int crc32(unsigned int crc, const unsigned char *buf, unsigned int len)
 {
+	/* zlib semantics: pre/post invert, matching zlib's crc32() used by
+	 * gzip trailer validation. Using raw CRC here makes every gzip
+	 * stream fail inflate with Z_DATA_ERROR. */
 	if (!buf) return 0;
-	return crc32_ubi_raw((uint32_t)crc, buf, len);
+	return crc32_ubi_raw((uint32_t)crc ^ 0xffffffffU, buf, len) ^ 0xffffffffU;
 }
 
 unsigned long adler32(unsigned long adler, const unsigned char *buf, unsigned int len)

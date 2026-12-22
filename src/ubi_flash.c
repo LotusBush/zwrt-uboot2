@@ -1229,14 +1229,6 @@ int ubi_rebuild_region(uint32_t start_blk, uint32_t nr_blks,
 		return -1;
 	}
 
-	{
-		struct zxbw_state st;
-		zxbw_load_state(&st);
-		st.mode = ZXBW_MODE_OWRT;
-		st.reserved0 |= ZXBW_FLAG_UBI_REBUILT;
-		zxbw_save_state(&st);
-	}
-
 	ubi_invalidate_cache();
 	bsnprintf(msg_buf, msg_sz, "重建 UBI 完成，请继续选择固件上传刷机");
 	return 0;
@@ -1363,14 +1355,6 @@ int flash_raw_ubi_region(uint32_t start_blk, uint32_t nr_blks,
 		led_set(GPIO_LED_WAN, (i & 1U) ? 1 : 0);
 	}
 	led_set(GPIO_LED_WAN, 1);
-
-	{
-		struct zxbw_state st;
-		zxbw_load_state(&st);
-		st.mode = ZXBW_MODE_OWRT;
-		st.reserved0 |= ZXBW_FLAG_UBI_REBUILT;
-		zxbw_save_state(&st);
-	}
 
 	ubi_invalidate_cache();
 	bsnprintf(msg_buf, msg_sz, "固件写入并校验完成");

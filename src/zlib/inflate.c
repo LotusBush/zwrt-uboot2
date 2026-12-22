@@ -736,7 +736,11 @@ __rcode int ZEXPORT inflate(z_streamp strm, int flush)
             fallthrough;
         case LEN:
 	    schedule();
-            if (have >= 6 && left >= 258) {
+            /* inflate_fast() in this U-Boot zlib port corrupts output on
+             * 64-bit (unsigned long hold) -- verified by host replay:
+             * first byte mismatch at offset 26 and bad gzip CRC. The
+             * generic path is correct; keep it for the loader. */
+            if (0 && have >= 6 && left >= 258) {
                 RESTORE();
                 inflate_fast(strm, out);
                 LOAD();
