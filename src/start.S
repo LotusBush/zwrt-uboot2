@@ -1,6 +1,15 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
 	.section .text.boot, "ax"
+	/* Raw UART0 polled byte marker (does not disturb x0/x1/x9/x10). */
+	.macro EMIT ch
+	ldr x11, =0x10d0d000
+1:	ldr w12, [x11, #0x14]
+	tst w12, #0x20
+	b.ne 1b
+	mov w12, #\ch
+	str w12, [x11, #0x04]
+	.endm
 	.global _start
 _start:
 	/* Save U-Boot callee-saved registers, x18 (gd_t), lr, sp */
@@ -144,6 +153,7 @@ read_cntpct:
 	.section .text.boot, "ax"
 	.global boot_kernel_el1
 boot_kernel_el1:
+	EMIT	'A'
 	mov	x9, x1			/* kernel entry */
 	mov	x10, x0			/* dtb */
 	/* --- EL3 -> EL2: U-Boot armv8_switch_to_el2_m --- */
@@ -170,6 +180,7 @@ boot_kernel_el1:
 	eret
 
 g7615_el2_cont:
+	EMIT	'B'
 	/* --- EL2 -> EL1: U-Boot armv8_switch_to_el1_m --- */
 	mrs	x6, cnthctl_el2
 	orr	x6, x6, #3		/* EL1PCEN | EL1PCTEN */
@@ -196,6 +207,7 @@ g7615_el2_cont:
 	mov	x6, #0x3c5		/* EL1h, DAIF masked */
 	msr	spsr_el2, x6
 	mov	x0, x10			/* dtb in x0 */
+	EMIT	'C'
 	dsb	sy
 	isb
 	eret
