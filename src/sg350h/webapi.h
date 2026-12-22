@@ -25,4 +25,7 @@ int webapi_handle(const char *method, const char *path,
 /* Implemented in eth_httpd.c: prepare mtd backup map, return byte size. */
 uint32_t web_prepare_mtd_backup(int mtd_idx);
 
+/* Append a line to the web log buffer (U-Boot-style log endpoint). */
+void web_log_add(const char *s);
+
 #endif

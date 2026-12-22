@@ -1666,6 +1666,7 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 	web_leds_flash();
 
 	ubi_get_status(NULL, NULL, NULL, NULL, NULL);
+	if (g_ubi_dbg[0]) { web_log_add(g_ubi_dbg); web_log_add("\n"); }
 	zx_eth_hw_init(g_mac);
 
 	for (;;) {

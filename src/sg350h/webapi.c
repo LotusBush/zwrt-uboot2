@@ -67,6 +67,8 @@ static void log_add(const char *s)
 	}
 }
 
+void web_log_add(const char *s) { log_add(s); }
+
 static void job_done(int code, const char *err)
 {
 	g_job.state = JOB_DONE;
