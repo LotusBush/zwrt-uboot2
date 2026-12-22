@@ -4,6 +4,7 @@
 #include "hw.h"
 #include "board.h"
 #include "webapi.h"
+#include "flash.h"
 #include "fit.h"
 #include "page_data.h"
 #include <stdarg.h>
@@ -300,17 +301,21 @@ static int flash_loader(const uint8_t *img, uint32_t len)
 {
 	const struct loader_board *bd = board_get();
 	uint32_t blk = bd->loader_phys / NAND_BLOCK_SIZE;
+	uint32_t max_blk = bd->loader_max / NAND_BLOCK_SIZE;
 	uint32_t nblk = (len + NAND_BLOCK_SIZE - 1) / NAND_BLOCK_SIZE;
 	static uint8_t pg[NAND_PAGE_SIZE];
 	uint32_t b, p, off;
 
 	if (len < 64 || len > bd->loader_max)
 		return -1;
-	for (b = 0; b < nblk; b++) {
+	/* Erase the whole loader slot so no stale bytes from a previous image remain */
+	for (b = 0; b < max_blk; b++) {
 		if (nand_block_is_bad(blk + b))
 			return -2;
 		if (nand_erase_block(blk + b) != 0)
 			return -3;
+	}
+	for (b = 0; b < nblk; b++) {
 		for (p = 0; p < NAND_PAGES_PER_BLK; p++) {
 			off = (b * NAND_PAGES_PER_BLK + p) * NAND_PAGE_SIZE;
 			bw_memset(pg, 0xff, NAND_PAGE_SIZE);
@@ -333,9 +338,24 @@ static int do_commit(void)
 	msg[0] = 0;
 
 	if (bw_strcmp(g_w.op, "uboot") == 0) {
+		const struct loader_board *bd = board_get();
 		rc = flash_loader((const uint8_t *)WEB_STAGE_ADDR, g_w.size);
-		if (rc) bsnprintf(msg, sizeof(msg), "写 loader 失败 (%d)", rc);
-		else bsnprintf(msg, sizeof(msg), "U-Boot 已写入 (%u 字节)", g_w.size);
+		if (rc) {
+			bsnprintf(msg, sizeof(msg), "写 loader 失败 (%d)", rc);
+		} else if (bd->has_env_block) {
+			int eret = flash_write_blob(bd->env_phys, bd->env_size,
+			                            bd->env_template, bd->env_template_len,
+			                            0xff);
+			bprintf("[ENV] write template ret=%d crc=0x%08x\n", eret,
+			        *(uint32_t *)bd->env_template);
+			if (eret)
+				bsnprintf(msg, sizeof(msg), "loader 已写入，但 env 写入失败 (%d)", eret);
+			else
+				bsnprintf(msg, sizeof(msg), "loader 与 env 已写入 (%u 字节)，重启生效", g_w.size);
+			rc = eret;
+		} else {
+			bsnprintf(msg, sizeof(msg), "loader 已写入 (%u 字节)，重启生效", g_w.size);
+		}
 	} else if (bw_strcmp(g_w.op, "sysupgrade") == 0) {
 		rc = flash_sysupgrade_dynamic((const uint8_t *)WEB_STAGE_ADDR, g_w.size,
 		                              msg, sizeof(msg));

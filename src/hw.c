@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include "hw.h"
+#include "board.h"
 #include <stdarg.h>
 
 void *bw_memcpy(void *dst, const void *src, size_t n)
@@ -767,9 +768,15 @@ void nand_set_restore_unlock(int allow)
 
 static int is_writable_block(uint32_t block)
 {
+	const struct loader_board *bd = board_get();
 	/* Bootrom + RSA-signed U-Boot code blocks (< MTD1_ENV_START_BLK) are NEVER writable */
 	if (block < MTD1_ENV_START_BLK || block >= NAND_TOTAL_BLOCKS)
 		return 0;
+	/* Our standalone loader slot inside "others" tail (e.g. 0x320000..0x500000) */
+	if (bd->loader_max &&
+	    block >= bd->loader_phys / NAND_BLOCK_SIZE &&
+	    block < (bd->loader_phys + bd->loader_max) / NAND_BLOCK_SIZE)
+		return 1;
 	if (block >= MTD1_ENV_START_BLK && block < MTD1_ENV_START_BLK + MTD1_ENV_NR_BLKS)
 		return 1;
 	if (block >= MTD6_MW_START_BLK && block < MTD6_MW_START_BLK + MTD6_MW_NR_BLKS)
