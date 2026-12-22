@@ -13,7 +13,7 @@ scripts/build-all.sh  全机型回归
 docs/<MODEL>.md       机型事实
 ```
 
-当前 `src/g7615/`（G7615 CT / ZX279132）已实现；`src/sg350h/` 待用新框架重做。
+当前 `src/g7615/`（G7615 CT / ZX279132）已实机验证；`src/sg350h/`（SG350H / ZX279133）已实现并编译通过，待实机验证。
 机型隔离规则见 [MODELS.md](MODELS.md)，构建体系见 [BUILD-SYSTEM.md](BUILD-SYSTEM.md)。
 **机型之间不共享板级/驱动代码**，下层表格的文件均指 `src/<model>/` 下的文件。
 

@@ -24,10 +24,21 @@ model_get() {
                 publish)     echo "g7615-loader-full" ;;
                 *) return 1 ;;
             esac ;;
+        sg350h)
+            case "$key" in
+                name)        echo "SG350H (ZX279133)" ;;
+                soc)         echo "ZX279133" ;;
+                srcdir)      echo "$LL_ROOT/src/sg350h" ;;
+                image)       echo "loader.uImage" ;;
+                image_name)  echo "SG350H loader" ;;
+                loadaddr)    echo "0x93000000" ;;
+                publish)     echo "sg350h-loader-full" ;;
+                *) return 1 ;;
+            esac ;;
         *)
             echo "unknown model: $m" >&2
             return 1 ;;
     esac
 }
 
-model_list() { echo "g7615"; }
+model_list() { echo "g7615 sg350h"; }

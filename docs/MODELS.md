@@ -10,8 +10,11 @@
 - G7615（ZX279132）：原厂 U-Boot 由明文 env 块（`0x280000`）的 `bootcmd` 控制；
   loader 槽在 `others` 分区尾部空白区（`0x320000` 起 8M 槽内保留）；保守布局只允许写
   `kernel@0x7700000`(8M) + `ubi@0x7f00000`(128M)；Web 恢复动态读固件 DTB 的 `linux,ubi`。
-- SG350H（ZX279133）：原厂 U-Boot 按 `others` 的 `BootImageNum` 选槽；loader 在 `0x200000`；
-  Web 恢复写 loader/kernel1/UBI（`ubiconcat0` + `ubiconcat1`）。（待用新框架重做）
+- SG350H（ZX279133）：原厂 U-Boot 由 mtd1+0x180000（128 KiB vendor env，4 字节 vendor 头 + NUL
+  `key=value` 体）的 `bootcmd` 控制；loader 放 `others` 空闲区 0x4300000（槽 0x480000），不改 ZWRT
+  官方 DTS；Web 写 kernel1（0x2200000+0x1e0 ZTE slot + FIT）和固定 UBI concat
+  （ubiconcat0 0x200000 32M + ubiconcat1 0x4c00000 179M = 0xd300000 / 1688 blocks）。
+  详见 [SG350H.md](SG350H.md)。
 
 所以：**不做公共框架抽取**。每个机型复制一套骨架（`src/<model>/`）再按本机型改。
 唯一共用的是 `scripts/`（构建入口/注册表）与文档；注册行只加不改别的机型。
@@ -28,10 +31,10 @@
 
 ## 机型对照
 
-| 类别 | G7615（已实现） | SG350H（待重做） |
+| 类别 | G7615（已实现） | SG350H（已实现，待实机） |
 |---|---|---|
 | SoC | ZX279132 | ZX279133 |
-| 源码目录 | `src/g7615/` | `src/sg350h/`（规划） |
+| 源码目录 | `src/g7615/` | `src/sg350h/` |
 | 自己的 Makefile | `src/g7615/Makefile`（`-DSOC_ZX279132`） | `src/sg350h/Makefile`（`-DSOC_ZX279133`） |
 | 镜像 | `loader.uImage`（uImage 封装 standalone，load/entry 0x93000000） | 同（load/entry 0x93000000） |
 | 发布目录 | `/home/work/firmware/g7615-loader-full/` | `/home/work/firmware/sg350h-loader-full/` |

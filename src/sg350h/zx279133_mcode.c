@@ -1,0 +1,482 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* ZX279133 native PPU image loader, adapted from ZWRT zx279133-np.c. */
+
+#include <asm/io.h>
+#include <asm/unaligned.h>
+#include <linux/errno.h>
+#include <linux/iopoll.h>
+#include <u-boot/crc.h>
+#include "zx279133.h"
+
+#define MCODE_SIZE		103456
+#define MCODE_CRC32		0xef1d7647
+#define MCODE_MAGIC		0xffffaaaa
+#define MCODE_SLOTS		12288
+#define MCODE_HEADER		16
+#define MCODE_TAIL_SLOTS	80
+#define MCODE_TAIL_PC		(MCODE_SLOTS - MCODE_TAIL_SLOTS)
+#define MCODE_TAG_OFFSET	(MCODE_HEADER + MCODE_SLOTS * 8)
+#define TAG_PACKET		0xbdbdbdbd
+#define TAG_DUP			0xcccccccc
+#define TAG_VERSION		0xaaaaaaaa
+#define TAG_PORT_FLOW		0xbbbbbbbb
+#define TAG_SKIP		0xdddddddd
+
+#define PPU_AGCLK		0x001c
+#define PPU_CORE_AGCLK		BIT(3)
+#define PPU_REORDER_AGCLK	BIT(12)
+#define PPU_CLUSTER_PC		0x90d00
+#define PPU_CLUSTER_RDY		0x90d04
+#define PPU_INST_LO		0x90d0c
+#define PPU_INST_HI		0x90d10
+#define PPU_IKEY_AFULL		0x9043c
+#define PPU_DUP_RDY		0x800d0
+#define PPU_DUP_INDEX		0x800d4
+#define PPU_DUP_DATA		0x800d8
+#define PPU_TIMEOUT_US		1000
+
+static int ppu_write_block(void __iomem *pps, u32 pc, const u8 *data)
+{
+	u32 status;
+	int i, ret;
+
+	ret = readl_poll_sleep_timeout(pps + PPU_CLUSTER_RDY, status,
+				 status & BIT(0), 1, PPU_TIMEOUT_US);
+	if (ret)
+		return ret;
+	for (i = 0; i < 4; i++) {
+		writel(get_unaligned_be32(data + 8 * i + 4),
+		       pps + PPU_INST_LO + 8 * i);
+		clrsetbits_le32(pps + PPU_INST_HI + 8 * i, GENMASK(26, 0),
+				get_unaligned_be32(data + 8 * i));
+	}
+	clrsetbits_le32(pps + PPU_CLUSTER_PC, GENMASK(12, 0), pc >> 2);
+	return readl_poll_sleep_timeout(pps + PPU_CLUSTER_PC, status,
+				  status & BIT(0), 1, PPU_TIMEOUT_US);
+}
+
+static int ppu_write_verified(void __iomem *pps, u32 pc, const u64 *inst)
+{
+	u8 data[32];
+	u32 status;
+	unsigned int i;
+	int ret;
+
+	for (i = 0; i < 4; i++)
+		put_unaligned_be64(inst[i], data + 8 * i);
+	ret = ppu_write_block(pps, pc, data);
+	if (ret)
+		return ret;
+	ret = readl_poll_sleep_timeout(pps + PPU_CLUSTER_RDY, status,
+				      status & BIT(0), 1, PPU_TIMEOUT_US);
+	if (ret)
+		return ret;
+	clrsetbits_le32(pps + PPU_CLUSTER_PC, GENMASK(12, 0), BIT(12) | (pc >> 2));
+	ret = readl_poll_sleep_timeout(pps + PPU_CLUSTER_PC, status,
+				      status & BIT(0), 1, PPU_TIMEOUT_US);
+	if (ret)
+		return ret;
+	for (i = 0; i < 4; i++) {
+		u64 actual = (u64)(readl(pps + 0x90d5c + 8 * i) & GENMASK(26, 0)) << 32;
+
+		actual |= readl(pps + 0x90d58 + 8 * i);
+		if (actual != inst[i])
+			return -EIO;
+	}
+	return 0;
+}
+
+/* ZWRT direct multi-port instruction patches, with PON disabled. */
+static int ppu_multi_port_patch(void __iomem *pps, const u8 *image)
+{
+	static const u64 sg351_pppoe_tramp[8] = {
+		0x001080000000001fULL, /* 6856: SPR[2] = 0 (IPv4 / 4in6 default) */
+		0x0290d70780016041ULL, /* 6857: if WANID.tun_4in6 == 2 (decap->v4) -> 6859 */
+		0x0100800004002867ULL, /* 6858: if SPR[10][3] == 0 (single-pass IPv6) SPR[2]=2 */
+		0x0290230680014041ULL, /* 6859: if WANID.pppoe == 2 (POP)  -> PC 1098 */
+		0x0290230680036021ULL, /* 6860: if WANID.pppoe == 1 (PUSH) -> PC 1115 */
+		0x01080d6701940520ULL, /* 6861: else -> PC 808 */
+		0x0000000000000000ULL, /* 6862: pad */
+		0x0000000000000000ULL, /* 6863: pad */
+	};
+	static const u64 sg351_v4_up_prep_tramp[4] = {
+		0x0503c13000000525ULL, /* SPR[15][5:0] = fast[20][5:0] */
+		0x050401300000052fULL, /* SPR[16][15:0] = fast[20..21] (gemport) */
+		0x0103c00000004d25ULL, /* Active-Low (== OEM PC 159): fast[29] BIT(1)==0 -> SPR[15]=0 */
+		0x01080d4c014e8520ULL, /* -> PC 669 */
+	};
+	static const u64 sg351_v6_up_prep_tramp[4] = {
+		0x0503c0d800000525ULL, /* SPR[15][5:0] = SPR[27][5:0] */
+		0x050400d80000052fULL, /* SPR[16][15:0] = SPR[27][15:0] (gemport) */
+		0x0103c00000002525ULL, /* Active-Low: SPR[9] BIT(9)==0 -> SPR[15]=0 */
+		0x01080d4e06d10520ULL, /* -> PC 3490 */
+	};
+	static const u64 sg351_up_egress_tramp[4] = {
+		0x02900a7800054007ULL, /* if SPR[15] == 0 -> PC 362 (TM USCH/UOPC) */
+		0x010801a608e05820ULL, /* else original PC 843 -> PC 4544 / PC 844 */
+		0x0000000000000000ULL,
+		0x0000000000000000ULL,
+	};
+	static const u64 sg351_pppoe_pop_proto_tramp[4] = {
+		0x0290221000020007ULL, /* 6816: if SPR[2].0 == 0 -> PC 1104 (0x0800) */
+		0x0100c10dba00052fULL, /* 6817: IPv6: SPR[3][15:0] = 0x86dd */
+		0x01080d5182280520ULL, /* 6818: -> PC 1104 (NOP before ST_PKT) */
+		0x0000000000000000ULL, /* 6819: pad */
+	};
+	static const u64 sg351_pppoe_proto_tramp[4] = {
+		0x0290d5078004c021ULL, /* 6820: if WANID.tun_4in6 == 1 -> PC 6822 */
+		0x0290221000068007ULL, /* 6821: if SPR[2].0 == 0 -> PC 1140 (0x0021) */
+		0x0107c000ae00052fULL, /* 6822: IPv6 / 4in6: SPR[31][15:0] = 0x0057 */
+		0x01080d54023a0520ULL, /* 6823: -> PC 1140 */
+	};
+	static const u64 sg351_pppoe_ret_tramp[4] = {
+		0x0290181000050007ULL, /* 6824: if SPR[2] == 0 -> PC 808 (IPv4 / 4in6) */
+		0x0290181000050047ULL, /* 6825: if SPR[2] == 2 -> PC 808 (single-pass IPv6) */
+		0x050180a400000527ULL, /* 6826: Pass-2 IPv6: displaced PC 3579 (SPR[6]=SPR[20].2) */
+		0x01080d5606fe0520ULL, /* 6827: -> PC 3580 */
+	};
+	static const u64 sg351_v6_pppoe_tramp[8] = {
+		0x0100800002000527ULL, /* 6840: SPR[2].0 = 1 (IPv6 caller at PC 3579) */
+		0x0290230680014041ULL, /* 6841: if WANID.pppoe == 2 (POP)  -> PC 1098 */
+		0x0290230680036021ULL, /* 6842: if WANID.pppoe == 1 (PUSH) -> PC 1115 */
+		0x050180a400000527ULL, /* 6843: displaced PC 3579: SPR[6] = SPR[20].2 */
+		0x01080d5e86fe0520ULL, /* 6844: -> PC 3580 */
+		0x0000000000000000ULL, /* 6845: pad */
+		0x0000000000000000ULL, /* 6846: pad */
+		0x0000000000000000ULL, /* 6847: pad */
+	};
+	u64 sg351_xmac0_ctrl_tramp[8] = {
+		0x0700c00018580523ULL, /* 6848: LD_META SPR[3] <- meta[0x1858] (PC 5) */
+		0x0000000000000000ULL, /* 6849: NOP (PC 6) */
+		0x0100f40000000525ULL | (5ULL << 25),
+				       /* 6850: MOVI SPR[3][31:26] <- primary_hw_port (5 or 6) */
+		0x0000000000000000ULL, /* 6851: NOP (PC 8) */
+		0x040000180000059bULL, /* 6852: ST_META meta[0x1858] <- SPR[3] (PC 9) */
+		0x01080d6301188520ULL, /* 6853: JMP -> PC 561 (direct UNI entry) */
+		0x0000000000000000ULL, /* 6854: pad */
+		0x0000000000000000ULL, /* 6855: pad */
+	};
+	/*
+	 * D-14 v2 @ PC 8192..8207 (hook PC 612 My-MAC==1: 622 -> 8192,
+	 * releasing legacy D-14 v1 PC 7024..7031 back to the <8192 IDLE pool):
+	 * Direct multi-port L3/PPPoE-only LAN ingress SMAC upload PLCR
+	 * (CALL 2450, buckets 0x414+slot). By hooking PC 612 yes_pc (My-MAC==1)
+	 * instead of PC 606 no_pc, pure L2 bridged LAN<->LAN traffic (My-MAC==0)
+	 * never touches CALL 2450 (fixing Issue #39), while L3/PPPoE WAN-bound
+	 * traffic re-queries SDT 9 after PC 609 (SDT 4) overwrote RES[4..7].
+	 * Zero CBR and zero 0x533/0x30..0x33 -> native on ZX279133 & ZX279132.
+	 */
+	static const u64 sg351_mac_up_plcr_v2_tramp[16] = {
+		0x0108100081375f40ULL, /* 8192: if !mac_global (SPR[23][26]==0) -> PC 622 */
+		0x0108100101373220ULL, /* 8193: if iswanport  (SPR[12][17]==1)  -> PC 622 */
+		0x0010c0000000001fULL, /* 8194: MOVI SPR[3] <- 0 (OEM PC 598) */
+		0x0500c09c00005a0bULL, /* 8195: copy SPR[3][11:0] <- SPR[19] VID if vid_en (PC 599) */
+		0x0000000000000000ULL, /* 8196: NOP (1-cycle RAW guard; OEM PC 600) */
+		0x0550001800000521ULL, /* 8197: copy KEY[0..1] <- SPR[3][15:0] (OEM PC 601) */
+		0x07502000080c0525ULL, /* 8198: LD KEY[2..7] <- PKT[L2+6] SA MAC (OEM PC 602) */
+		0x0018000120800004ULL, /* 8199: ZCAM SDT 9 lookup -> RES[4..7] (OEM PC 603) */
+		0x0108100481374be0ULL, /* 8200: if SDT 9 miss (!RES[4][31]) -> PC 622 */
+		0x0502012fc0000520ULL, /* 8201: SPR[8][0] <- RES[5][31] (upload_limit; OEM PC 82) */
+		0x0000000000000000ULL, /* 8202: NOP (1-cycle RAW guard; OEM PC 83) */
+		0x0110000004c91800ULL, /* 8203: CALL 2450 if SPR[8][0]==1 (SMAC PLCR 0x414+slot) */
+		0x0102000000000520ULL, /* 8204: MOVI SPR[8][0] <- 0 (clean state) */
+		0x0108100701370520ULL, /* 8205: JMP -> PC 622 (L3/PPPoE entry) */
+		0x0000000000000000ULL, /* 8206: pad */
+		0x0000000000000000ULL, /* 8207: pad */
+	};
+	u64 block[4];
+	unsigned int i;
+	int ret;
+
+	if (get_unaligned_be64(image + MCODE_HEADER + 5 * 8) !=
+		    0x0700c00018580523ULL ||
+	    get_unaligned_be64(image + MCODE_HEADER + 7 * 8) !=
+		    0x0100f4000a000525ULL ||
+	    get_unaligned_be64(image + MCODE_HEADER + 9 * 8) !=
+		    0x040000180000059bULL ||
+	    get_unaligned_be64(image + MCODE_HEADER + 606 * 8) !=
+		    0x0108012f88114bc0ULL ||
+	    get_unaligned_be64(image + MCODE_HEADER + 607 * 8) !=
+		    0x0290128c00144127ULL ||
+	    get_unaligned_be64(image + MCODE_HEADER + 612 * 8) !=
+		    0x0108013281372840ULL ||
+	    get_unaligned_be64(image + MCODE_HEADER + 668 * 8) !=
+		    0x0503c13000000525ULL ||
+	    get_unaligned_be64(image + MCODE_HEADER + 807 * 8) !=
+		    0x0290230680014041ULL ||
+	    get_unaligned_be64(image + MCODE_HEADER + 843 * 8) !=
+		    0x010801a608e05820ULL ||
+	    get_unaligned_be64(image + MCODE_HEADER + 1103 * 8) !=
+		    0x0100c10dba00286fULL ||
+	    get_unaligned_be64(image + MCODE_HEADER + 1114 * 8) !=
+		    0x0108022d81940520ULL ||
+	    get_unaligned_be64(image + MCODE_HEADER + 1138 * 8) !=
+		    0x0107c000ae00286fULL ||
+	    get_unaligned_be64(image + MCODE_HEADER + 1144 * 8) !=
+		    0x0108023c80918520ULL ||
+	    get_unaligned_be64(image + MCODE_HEADER + 3489 * 8) !=
+		    0x0503c0d800000525ULL ||
+	    get_unaligned_be64(image + MCODE_HEADER + 3579 * 8) !=
+		    0x050180a400000527ULL)
+		return -ESTALE;
+
+	ret = ppu_write_verified(pps, 6804, sg351_v4_up_prep_tramp);
+	if (ret)
+		return ret;
+	ret = ppu_write_verified(pps, 6808, sg351_v6_up_prep_tramp);
+	if (ret)
+		return ret;
+	ret = ppu_write_verified(pps, 6812, sg351_up_egress_tramp);
+	if (ret)
+		return ret;
+	ret = ppu_write_verified(pps, 6816, sg351_pppoe_pop_proto_tramp);
+	if (ret)
+		return ret;
+	ret = ppu_write_verified(pps, 6820, sg351_pppoe_proto_tramp);
+	if (ret)
+		return ret;
+	ret = ppu_write_verified(pps, 6824, sg351_pppoe_ret_tramp);
+	if (ret)
+		return ret;
+	ret = ppu_write_verified(pps, 6840, &sg351_v6_pppoe_tramp[0]);
+	if (ret)
+		return ret;
+	ret = ppu_write_verified(pps, 6844, &sg351_v6_pppoe_tramp[4]);
+	if (ret)
+		return ret;
+	ret = ppu_write_verified(pps, 6848, &sg351_xmac0_ctrl_tramp[0]);
+	if (ret)
+		return ret;
+	ret = ppu_write_verified(pps, 6852, &sg351_xmac0_ctrl_tramp[4]);
+	if (ret)
+		return ret;
+	ret = ppu_write_verified(pps, 6856, &sg351_pppoe_tramp[0]);
+	if (ret)
+		return ret;
+	ret = ppu_write_verified(pps, 6860, &sg351_pppoe_tramp[4]);
+	if (ret)
+		return ret;
+	for (i = 0; i < ARRAY_SIZE(sg351_mac_up_plcr_v2_tramp); i++) {
+		if (get_unaligned_be64(image + MCODE_HEADER + (8192U + i) * 8) !=
+		    0x0018000000000040ULL)
+			return -ESTALE;
+	}
+	for (i = 0; i < ARRAY_SIZE(sg351_mac_up_plcr_v2_tramp); i += 4) {
+		ret = ppu_write_verified(pps, 8192U + i,
+					      &sg351_mac_up_plcr_v2_tramp[i]);
+		if (ret)
+			return ret;
+	}
+
+	for (i = 0; i < 4; i++)
+		block[i] = get_unaligned_be64(image + MCODE_HEADER + (604 + i) * 8);
+	/* PC 606: no_pc -> 607, yes_pc -> 1145 (RES[4][30] sa_drop; PC 605 punts roam) */
+	block[2] = 0x0108012f823ccbc0ULL;
+	ret = ppu_write_verified(pps, 604, block);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < 4; i++)
+		block[i] = get_unaligned_be64(image + MCODE_HEADER + (612 + i) * 8);
+	/* PC 612: My-MAC==1 -> 8192 (D-14 v2 L3/PPPoE upload PLCR), no -> 613 */
+	block[0] = 0x0108013290002840ULL;
+	ret = ppu_write_verified(pps, 612, block);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < 4; i++)
+		block[i] = get_unaligned_be64(image + MCODE_HEADER + (804 + i) * 8);
+	block[3] = 0x010801940d640520ULL;
+	ret = ppu_write_verified(pps, 804, block);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < 4; i++)
+		block[i] = get_unaligned_be64(image + MCODE_HEADER + (1100 + i) * 8);
+	block[3] = 0x010802280d500520ULL;
+	ret = ppu_write_verified(pps, 1100, block);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < 4; i++)
+		block[i] = get_unaligned_be64(image + MCODE_HEADER + (1112 + i) * 8);
+	block[2] = 0x0108022d8d540520ULL;
+	ret = ppu_write_verified(pps, 1112, block);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < 4; i++)
+		block[i] = get_unaligned_be64(image + MCODE_HEADER + (1136 + i) * 8);
+	block[2] = 0x010802398d520520ULL;
+	ret = ppu_write_verified(pps, 1136, block);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < 4; i++)
+		block[i] = get_unaligned_be64(image + MCODE_HEADER + (1144 + i) * 8);
+	block[0] = 0x0108023c8d540520ULL;
+	ret = ppu_write_verified(pps, 1144, block);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < 4; i++)
+		block[i] = get_unaligned_be64(image + MCODE_HEADER + (668 + i) * 8);
+	block[0] = 0x0108014e8d4a0520ULL;
+	ret = ppu_write_verified(pps, 668, block);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < 4; i++)
+		block[i] = get_unaligned_be64(image + MCODE_HEADER + (3488 + i) * 8);
+	block[1] = 0x010806d10d4c0520ULL;
+	ret = ppu_write_verified(pps, 3488, block);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < 4; i++)
+		block[i] = get_unaligned_be64(image + MCODE_HEADER + (3576 + i) * 8);
+	block[3] = 0x010806fe0d5c0520ULL;
+	ret = ppu_write_verified(pps, 3576, block);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < 4; i++)
+		block[i] = get_unaligned_be64(image + MCODE_HEADER + (840 + i) * 8);
+	block[3] = 0x010801a60d4e0520ULL;
+	return ppu_write_verified(pps, 840, block);
+}
+
+static int ppu_write_dup(void __iomem *pps, u32 index, u32 value)
+{
+	u32 gate = readl(pps + PPU_AGCLK);
+	u32 status;
+	int ret;
+
+	if (gate & PPU_REORDER_AGCLK)
+		writel(gate & ~PPU_REORDER_AGCLK, pps + PPU_AGCLK);
+	ret = readl_poll_sleep_timeout(pps + PPU_DUP_RDY, status,
+				 status & BIT(0), 1, PPU_TIMEOUT_US);
+	if (!ret) {
+		clrsetbits_le32(pps + PPU_DUP_DATA, GENMASK(23, 0), value);
+		clrsetbits_le32(pps + PPU_DUP_INDEX, GENMASK(6, 0), index);
+	}
+	if (gate & PPU_REORDER_AGCLK)
+		writel(gate, pps + PPU_AGCLK);
+	return ret;
+}
+
+static int ppu_walk_tags(void __iomem *nppt, void __iomem *pps,
+			 const u8 *image, size_t size, bool load)
+{
+	unsigned int packet = 0;
+	bool version = false;
+	size_t offset = MCODE_TAG_OFFSET;
+
+	while (offset < size) {
+		u32 tag, value, index, entry;
+		int ret = 0;
+
+		if (size - offset < 8)
+			return -EINVAL;
+		tag = get_unaligned_be32(image + offset);
+		value = get_unaligned_be32(image + offset + 4);
+		offset += 8;
+		switch (tag) {
+		case TAG_PACKET:
+			if (packet >= 512)
+				return -EINVAL;
+			entry = 0;
+			if (value & BIT(25))
+				entry = (value & 0x3fff) | (((value >> 16) & 0x3f) << 14) |
+					(((value >> 22) & 7) << 20) | BIT(23);
+			if (load)
+				ret = zx279133_spa_access(nppt, 64, packet, &entry, false);
+			packet++;
+			break;
+		case TAG_DUP:
+			index = value >> 24;
+			if (index > 127)
+				return -EINVAL;
+			entry = value & BIT(23);
+			if (entry)
+				entry |= (value & BIT(22)) | ((value & 0xffff) << 6) |
+					 ((value >> 16) & 0x3f);
+			if (load)
+				ret = ppu_write_dup(pps, index, entry);
+			break;
+		case TAG_PORT_FLOW:
+			index = value >> 26;
+			if (!load || !(value & BIT(25)) || index == 62)
+				break;
+			ret = zx279133_spa_access(nppt, index, 0, &entry, true);
+			if (ret)
+				break;
+			entry = (entry & ~GENMASK(23, 0)) | ((value & 0x3fff) << 1) |
+				(((value >> 16) & 0x3f) << 15) | (((value >> 22) & 7) << 21) |
+				BIT(0);
+			ret = zx279133_spa_access(nppt, index, 0, &entry, false);
+			break;
+		case TAG_VERSION:
+			if (size - offset < 8 || version || value != 0x10001 ||
+			    get_unaligned_be32(image + offset) != 1)
+				return -EINVAL;
+			version = true;
+			offset += 8;
+			break;
+		case TAG_SKIP:
+			if (size - offset < 16)
+				return -EINVAL;
+			offset += 16;
+			break;
+		default:
+			return -EINVAL;
+		}
+		if (ret)
+			return ret;
+	}
+
+	return packet == 512 && version ? 0 : -EINVAL;
+}
+
+/* Caller owns the verified image and has blocked packet admission. */
+int zx279133_ppu_load_native(void __iomem *nppt, void __iomem *pps,
+			     const u8 *image, size_t size)
+{
+	u32 first, pc, gate;
+	int ret;
+
+	if (!image || size != MCODE_SIZE ||
+	    get_unaligned_be32(image) != MCODE_MAGIC ||
+	    get_unaligned_be32(image + 8) != MCODE_SLOTS ||
+	    crc32(0, image, size) != MCODE_CRC32)
+		return -EINVAL;
+	first = get_unaligned_be32(image + 12);
+	if (!first || first > MCODE_TAIL_PC)
+		return -EINVAL;
+	first = ALIGN(first, 4);
+	ret = ppu_walk_tags(NULL, NULL, image, size, false);
+	if (ret)
+		return ret;
+
+	gate = readl(pps + PPU_AGCLK);
+	if (gate & PPU_CORE_AGCLK)
+		writel(gate & ~PPU_CORE_AGCLK, pps + PPU_AGCLK);
+	for (pc = 0; pc < first; pc += 4) {
+		ret = ppu_write_block(pps, pc, image + MCODE_HEADER + pc * 8);
+		if (ret)
+			goto restore;
+	}
+	clrbits_le32(pps + PPU_IKEY_AFULL, GENMASK(4, 0));
+	for (pc = MCODE_TAIL_PC; pc < MCODE_SLOTS; pc += 4) {
+		ret = ppu_write_block(pps, pc, image + MCODE_HEADER + pc * 8);
+		if (ret)
+			goto restore;
+	}
+	ret = ppu_multi_port_patch(pps, image);
+	if (ret)
+		goto restore;
+	ret = ppu_walk_tags(nppt, pps, image, size, true);
+restore:
+	writel(gate, pps + PPU_AGCLK);
+	return ret;
+}
