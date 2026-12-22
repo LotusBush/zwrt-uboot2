@@ -1594,6 +1594,44 @@ static void eth_poll_rx(void)
 }
 #endif /* !SOC_ZX279132 && !SOC_ZX279133 */
 
+/* G7615 (ZX279132) front-panel lamps, from the board DTS gpio-leds:
+ * power, pon, los, net, lan1..4, usb, wlan, wps, phone (all active-low). */
+#if defined(SOC_ZX279132)
+static const uint32_t g_panel_leds[] = {
+	GPIO_LED_POWER, GPIO_LED_PON, GPIO_LED_FAULT, GPIO_LED_WAN,
+	37, 69, 70, 71, 65, GPIO_LED_WLAN, 38, 13,
+};
+#else
+static const uint32_t g_panel_leds[] = {
+	GPIO_LED_POWER, GPIO_LED_PON, GPIO_LED_FAULT, GPIO_LED_WAN, GPIO_LED_WLAN,
+};
+#endif
+
+/* Entering Web recovery: flash every panel lamp for 5 s (same indication
+ * as the SG350H framework), then leave only the power lamp steady on. */
+static void web_leds_flash(void)
+{
+	uint64_t t0 = get_time_ms();
+	unsigned i, n = sizeof(g_panel_leds) / sizeof(g_panel_leds[0]);
+	int phase = -1;
+
+	for (;;) {
+		uint64_t dt = get_time_ms() - t0;
+		int p = (int)((dt / 200ULL) & 1ULL);
+		if (dt >= 5000ULL)
+			break;
+		if (p != phase) {
+			phase = p;
+			for (i = 0; i < n; i++)
+				led_set(g_panel_leds[i], p);
+		}
+		mdelay(10);
+	}
+	for (i = 0; i < n; i++)
+		led_set(g_panel_leds[i], 0);
+	led_set(GPIO_LED_POWER, 1);
+}
+
 static int g_web_exit_requested = 0;
 static uint64_t g_web_exit_at_ms = 0;
 
@@ -1618,14 +1656,11 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 
 	bprintf("[G7615] Starting HTTP Recovery Server (http://192.168.0.1/)...\n");
 
+	/* All lamps flash 5 s to signal recovery entry, then only power stays on. */
+	web_leds_flash();
+
 	ubi_get_status(NULL, NULL, NULL, NULL, NULL);
 	zx_eth_hw_init(g_mac);
-	/* Recovery mode: power LED steady on, PON/LOS (and the rest of the
-	 * panel) off.  No blinking here: a blinking PON lamp looks like a
-	 * PON registration failure and is not a recovery indicator. */
-	led_set(GPIO_LED_POWER, 1);
-	led_set(GPIO_LED_PON, 0);
-	led_set(GPIO_LED_FAULT, 0);
 
 	for (;;) {
 		uint64_t now = get_time_ms();
