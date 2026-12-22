@@ -234,6 +234,12 @@ static uint32_t wbe32(const uint8_t *p)
 	       ((uint32_t)p[2] << 8) | p[3];
 }
 
+static uint32_t wle32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+	       ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
 /* Load the DTB of the currently installed kernel FIT (probe kernel slots). */
 int load_current_dtb(uint8_t *dtb, uint32_t max, uint32_t *dtb_len)
 {
@@ -314,12 +320,14 @@ static int validate_sg350h_slot(const uint8_t *p, uint32_t len)
 		return -1;
 	if (bw_memcmp(p, magic, 16) != 0)
 		return -1;
-	hdr_size = wbe32(p + 0x5c);
-	fit_total = wbe32(p + 0x54);
-	fit_size = wbe32(p + 0x58);
-	fit_crc = wbe32(p + 0x60);
+	hdr_size = wle32(p + 0x5c);
+	fit_total = wle32(p + 0x54);
+	fit_size = wle32(p + 0x58);
+	fit_crc = wle32(p + 0x60);
 	if (hdr_size != SG350H_ZTE_SLOT_HDR || fit_total > len ||
 	    fit_size > len - SG350H_ZTE_SLOT_HDR || fit_size == 0)
+		return -1;
+	if (crc32_ieee(p + 0x14, 0x110 - 0x14) != wle32(p + 0x110))
 		return -1;
 	if (wbe32(p + SG350H_ZTE_SLOT_HDR) != 0xd00dfeedU)
 		return -1;
@@ -361,6 +369,8 @@ static int flash_loader(const uint8_t *img, uint32_t len)
 	}
 	return 0;
 }
+
+static char g_commit_msg[160];
 
 static int do_commit(void)
 {
@@ -436,6 +446,12 @@ static int do_commit(void)
 	}
 	if (msg[0]) log_add(msg);
 	if (msg[0]) log_add("\n");
+	{
+		uint32_t n = bw_strlen(msg);
+		if (n > sizeof(g_commit_msg) - 1) n = sizeof(g_commit_msg) - 1;
+		bw_memcpy(g_commit_msg, msg, n);
+		g_commit_msg[n] = 0;
+	}
 	return rc ? -1 : 0;
 }
 
@@ -719,7 +735,7 @@ static int h_job(const char *body, struct web_resp *r)
 		g_job.state = JOB_RUNNING;
 		{
 			int rc = do_commit();
-			job_done(rc ? -1 : 0, rc ? "commit failed" : NULL);
+			job_done(rc ? -1 : 0, rc ? (g_commit_msg[0] ? g_commit_msg : "commit failed") : NULL);
 			g_w.state = rc ? WS_FAILED : WS_DONE;
 		}
 		bsnprintf(g_json, sizeof(g_json), "{\"job\":%u}", g_job.id);
