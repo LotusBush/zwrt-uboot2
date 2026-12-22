@@ -782,9 +782,21 @@ static void handle_arp(int port, const uint8_t *pkt, uint32_t len)
 	    arp[4] != 6 || arp[5] != 4 || be16_r(arp + 6) != 1)
 		return;
 	tpa = be32_r(arp + 24);
+	spa = be32_r(arp + 14);
+	{
+		static uint32_t arp_dbg;
+		if (arp_dbg < 16U) {
+			arp_dbg++;
+			bprintf("[ARP] rx op=%u spa=%u.%u.%u.%u tpa=%u.%u.%u.%u len=%u\n",
+			        be16_r(arp + 6),
+			        (spa >> 24) & 255, (spa >> 16) & 255,
+			        (spa >> 8) & 255, spa & 255,
+			        (tpa >> 24) & 255, (tpa >> 16) & 255,
+			        (tpa >> 8) & 255, tpa & 255, len);
+		}
+	}
 	if (!is_our_ip(tpa))
 		return;
-	spa = be32_r(arp + 14);
 
 	bw_memcpy(reply, arp + 8, 6);
 	bw_memcpy(reply + 6, g_mac, 6);
