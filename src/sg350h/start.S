@@ -264,3 +264,55 @@ el1_fault_common:
 el1_fault_stack:
 	.space 2048
 el1_fault_stack_top:
+
+/* ---- Loader (EL3) fault dump: print ESR/ELR/FAR and stop ----------------
+ * zxboot's own abort handler is in VBAR_EL3 at loader start; install ours
+ * so a loader crash shows the real fault registers instead of just
+ * "Synchronous Abort" + watchdog reset.
+ */
+	.section .text.faultvec, "ax"
+	.align 11
+	.global loader_fault_vectors
+loader_fault_vectors:
+	.irp n,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
+	.align 7
+	mov	x16, #\n
+	b	loader_fault_common
+	.endr
+
+	.align 7
+loader_fault_common:
+	mov	x18, sp
+	adrp	x17, loader_fault_stack_top
+	add	x17, x17, :lo12:loader_fault_stack_top
+	mov	sp, x17
+	adrp	x0, .Lloader_fault_fmt
+	add	x0, x0, :lo12:.Lloader_fault_fmt
+	mov	x1, x16
+	mrs	x2, esr_el3
+	mrs	x3, elr_el3
+	mrs	x4, far_el3
+	mrs	x5, spsr_el3
+	mov	x6, x18
+	bl	bprintf
+1:	wfi
+	b	1b
+
+	.section .rodata, "a"
+.Lloader_fault_fmt:
+	.asciz "[EL3!] vec=%lu esr=0x%lx elr=0x%lx far=0x%lx spsr=0x%lx sp=0x%lx\n"
+
+	.section .bss
+	.align 4
+loader_fault_stack:
+	.space 2048
+loader_fault_stack_top:
+
+	.section .text, "ax"
+	.global loader_fault_init
+loader_fault_init:
+	adrp	x0, loader_fault_vectors
+	add	x0, x0, :lo12:loader_fault_vectors
+	msr	vbar_el3, x0
+	isb
+	ret

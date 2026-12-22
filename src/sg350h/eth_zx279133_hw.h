@@ -286,6 +286,14 @@ static void eth_poll_rx(void)
 	if (src == 3) port = 1;
 	else if (src == 4) port = 2;
 	else if (src == 2) port = 0;
+	{
+		static uint32_t rx_dbg;
+		if (rx_dbg < 8U) {
+			rx_dbg++;
+			bprintf("[RX] len=%d src=%d port=%d eth=%02x%02x\n",
+			        len, src, port, pkt[12], pkt[13]);
+		}
+	}
 	process_eth_frame(port, pkt, (uint32_t)len);
 	zx279133_idm_free_pkt(&g_ring, pkt, (unsigned int)len);
 }

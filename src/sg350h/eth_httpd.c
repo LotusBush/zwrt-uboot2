@@ -769,6 +769,7 @@ static void send_ipv4_pkt(int port, const uint8_t dst_mac[6], uint32_t src_ip,
 }
 
 /* ---------- ARP / ICMP / DHCP ---------- */
+__attribute__((noinline))
 static void handle_arp(int port, const uint8_t *pkt, uint32_t len)
 {
 	const uint8_t *arp = pkt + 14;
@@ -796,6 +797,7 @@ static void handle_arp(int port, const uint8_t *pkt, uint32_t len)
 	be32_w(reply + 38, spa);
 
 	eth_tx_send(port, reply, sizeof(reply));
+	bprintf("[ARP] reply LAN%d\n", port + 2);
 }
 
 static void handle_icmp(int port, const uint8_t *eth_src, uint32_t src_ip,
@@ -815,6 +817,7 @@ static void handle_icmp(int port, const uint8_t *eth_src, uint32_t src_ip,
 	send_ipv4_pkt(port, eth_src, dst_ip, src_ip, 1, buf, icmp_len);
 }
 
+__attribute__((noinline))
 static void handle_dhcp(int port, const uint8_t *udp, uint32_t udp_len)
 {
 	static uint8_t resp[360];
@@ -1470,6 +1473,7 @@ static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
 		tcp_pump_tx(c);
 }
 
+__attribute__((noinline))
 static void process_eth_frame(int port, const uint8_t *pkt, uint32_t len)
 {
 	uint16_t ethertype;
@@ -1647,6 +1651,24 @@ void web_request_exit(void)
 	g_web_exit_at_ms = get_time_ms() + 1500ULL; /* flush HTTP response first */
 }
 
+__attribute__((noinline))
+static void sg350h_dbg_line(void)
+{
+	int bmsr, bmcr;
+	mdio_read_reg(12, 1);
+	bmsr = mdio_read_reg(12, 1);
+	bmcr = mdio_read_reg(12, 0);
+	bprintf("[DBG] rx=%u tx=%u st=%d,%d,%d bmsr12=%04x bmcr12=%04x idm=%u,%u,%u,%u txd=%u p=%d f=%d\n",
+	        g_eth_rx_cnt, g_eth_tx_cnt,
+	        g_phy_state[0], g_phy_state[1], g_phy_state[2],
+	        bmsr & 0xffff, bmcr & 0xffff,
+	        zx279133_idm_rx_count((void *)NPPT_BASE, 0),
+	        zx279133_idm_rx_count((void *)NPPT_BASE, 1),
+	        zx279133_idm_rx_count((void *)NPPT_BASE, 2),
+	        zx279133_idm_rx_count((void *)NPPT_BASE, 3),
+	        g_ring.tx_done & 0xffff, g_ring.paused, g_ring.faulted);
+}
+
 void bootweb_server_run(const uint8_t mac[6], const char *sn)
 {
 	uint64_t last_phy_ms = 0, last_tcp_ms = 0;
@@ -1683,20 +1705,8 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 		tx_reclaim();
 		now = get_time_ms();
 		if (now - last_dbg_ms >= 2000ULL) {
-			int bmsr, bmcr;
 			last_dbg_ms = now;
-			mdio_read_reg(12, 1);
-			bmsr = mdio_read_reg(12, 1);
-			bmcr = mdio_read_reg(12, 0);
-			bprintf("[DBG] rx=%u tx=%u st=%d,%d,%d bmsr12=%04x bmcr12=%04x idm=%u,%u,%u,%u txd=%u p=%d f=%d\n",
-			        g_eth_rx_cnt, g_eth_tx_cnt,
-			        g_phy_state[0], g_phy_state[1], g_phy_state[2],
-			        bmsr & 0xffff, bmcr & 0xffff,
-			        zx279133_idm_rx_count((void *)NPPT_BASE, 0),
-			        zx279133_idm_rx_count((void *)NPPT_BASE, 1),
-			        zx279133_idm_rx_count((void *)NPPT_BASE, 2),
-			        zx279133_idm_rx_count((void *)NPPT_BASE, 3),
-			        g_ring.tx_done & 0xffff, g_ring.paused, g_ring.faulted);
+			sg350h_dbg_line();
 		}
 
 		/* Pump TCP responses every loop so ACKs drain immediately;

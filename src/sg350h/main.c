@@ -109,6 +109,7 @@ int loader_main(int argc, char *const argv[])
 	if (g_once != 0x474c4f41U) return 0;
 	g_once = 0;
 
+	{ extern void loader_fault_init(void); loader_fault_init(); }
 	timer_init();
 	if (nand_init(id) != 0) { bprintf("[SG350H] NAND init FAILED\n"); return -1; }
 	bprintf("\n[SG350H] loader (NAND UI=%02x%02x%02x%02x)\n",
