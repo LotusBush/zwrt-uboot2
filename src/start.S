@@ -218,8 +218,9 @@ boot_kernel_el1:
 	msr	sctlr_el2, x6
 	mov	x6, sp
 	msr	sp_el2, x6
-	ldr	x6, =el3_vectors
-	msr	vbar_el3, x6
+	/* Keep the previous-stage (OEM) EL3 vector for PSCI SMC calls,
+	 * exactly like SG350H's start.S. */
+	mrs	x6, vbar_el3
 	msr	vbar_el2, x6
 	mov	x6, #0x531
 	msr	scr_el3, x6
