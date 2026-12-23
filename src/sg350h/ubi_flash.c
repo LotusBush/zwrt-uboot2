@@ -1223,6 +1223,10 @@ static int sg350h_phys_writable(uint32_t off, uint32_t size)
 	uint32_t i;
 	if (!size || off > 0xffffffffU - size)
 		return 0;
+	/* UBI concat span = ubiconcat0 + ubiconcat1 (the logical UBI device
+	 * spans both; ubi_phys_blk() skips the partitions in between). */
+	if (off == 0x00400000U && size == 0x0d100000U)
+		return 1;
 	for (i = 0; i < sizeof(r) / sizeof(r[0]); i++)
 		if (off >= r[i].o && off + size <= r[i].o + r[i].s)
 			return 1;
