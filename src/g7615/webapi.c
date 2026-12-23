@@ -910,7 +910,13 @@ static int h_backup_get(const char *path, struct web_resp *r)
 	r->is_backup = 1;
 	r->code = 200;
 	r->ctype = "application/octet-stream";
-	r->extra_hdr = "Content-Disposition: attachment; filename=\"backup.bin\"\r\n";
+	{
+		static char bk_hdr[160];
+		bsnprintf(bk_hdr, sizeof(bk_hdr),
+		          "Content-Disposition: attachment; filename=\"%s\"\r\n",
+		          g_b.name);
+		r->extra_hdr = bk_hdr;
+	}
 	if (g_b.mtd_idx >= 0) {
 		r->body = NULL;
 		r->len = g_b.size;
