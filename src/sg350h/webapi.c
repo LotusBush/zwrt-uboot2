@@ -27,6 +27,13 @@ static struct {
 	uint32_t done, total;
 } g_job;
 static uint32_t g_job_ids;
+/* Async job queue: 1 = write-commit (do_commit), 2 = ubi-rebuild. */
+static int g_async_kind;
+/* UBI status hint to avoid scanning 1672 blocks while a job runs / pumps. */
+static int g_ubi_hint_ready;
+static uint64_t g_ubi_hint_until_ms;
+static char g_status_json[8192];
+static char g_log_json[8192];
 
 enum { WS_NONE, WS_OPEN, WS_FAILED, WS_DONE };
 static const char *const ws_state_names[] = {"none", "open", "failed", "done"};
@@ -522,12 +529,19 @@ static int do_commit(void)
 /* ---- handlers ---- */
 static int h_status(struct web_resp *r)
 {
-	struct jb j = { g_json, sizeof(g_json), 0 };
+	struct jb j = { g_status_json, sizeof(g_status_json), 0 };
 	int ubi_ready = 0;
 	int attached;
+	int fast = (g_job.state == JOB_RUNNING) || g_web_pumping ||
+	           get_time_ms() < g_ubi_hint_until_ms;
 
 	backup_poll();
-	ubi_get_status(&ubi_ready, NULL, NULL, NULL, NULL);
+	if (fast) {
+		ubi_ready = g_ubi_hint_ready;
+	} else {
+		ubi_get_status(&ubi_ready, NULL, NULL, NULL, NULL);
+		g_ubi_hint_ready = ubi_ready;
+	}
 	attached = ubi_ready;
 
 	jb_printf(&j, "{\"protocol\":%d,\"busy\":%s,\"job\":{\"id\":%u,\"op\":",
@@ -553,7 +567,7 @@ static int h_status(struct web_resp *r)
 	jb_str(&j, g_b.name);
 	jb_printf(&j, ",\"size\":%u,\"sent\":%u},\"ubi\":{\"attached\":%s,\"part\":\"ubi\",\"free\":0,\"volumes\":[",
 	          g_b.size, g_b.sent, attached ? "true" : "false");
-	if (attached) {
+	if (attached && !fast) {
 		struct ubi_vol_entry vols[16];
 		int nv = ubi_list_volumes(vols, 16), i;
 		for (i = 0; i < nv; i++) {
@@ -571,7 +585,7 @@ static int h_status(struct web_resp *r)
 
 	r->code = 200;
 	r->ctype = "application/json";
-	r->body = (const uint8_t *)g_json;
+	r->body = (const uint8_t *)g_status_json;
 	r->len = j.len;
 	return 1;
 }
@@ -623,7 +637,7 @@ static int h_info(struct web_resp *r)
 
 static int h_log(const char *path, struct web_resp *r)
 {
-	struct jb j = { g_json, sizeof(g_json), 0 };
+	struct jb j = { g_log_json, sizeof(g_log_json), 0 };
 	uint32_t from = 0, n;
 	char piece[4097];
 
@@ -641,7 +655,7 @@ static int h_log(const char *path, struct web_resp *r)
 
 	r->code = 200;
 	r->ctype = "application/json";
-	r->body = (const uint8_t *)g_json;
+	r->body = (const uint8_t *)g_log_json;
 	r->len = j.len;
 	return 1;
 }
@@ -814,6 +828,13 @@ static int h_job(const char *body, struct web_resp *r)
 		r->len = 21;
 		return 1;
 	}
+	if (g_job.state == JOB_QUEUED || g_job.state == JOB_RUNNING) {
+		r->code = 409;
+		r->ctype = "application/json";
+		r->body = (const uint8_t *)"{\"error\":\"device busy\"}";
+		r->len = 26;
+		return 1;
+	}
 
 	if (bw_strcmp(op, "write-commit") == 0) {
 		uint32_t id = 0;
@@ -827,11 +848,10 @@ static int h_job(const char *body, struct web_resp *r)
 		}
 		job_new("write-commit");
 		g_job.state = JOB_RUNNING;
-		{
-			int rc = do_commit();
-			job_done(rc ? -1 : 0, rc ? (g_commit_msg[0] ? g_commit_msg : "commit failed") : NULL);
-			g_w.state = rc ? WS_FAILED : WS_DONE;
-		}
+		g_job.phase[0] = 0;
+		g_job.done = g_job.total = 0;
+		g_async_kind = 1;
+		g_ubi_hint_until_ms = get_time_ms() + 3000;
 		bsnprintf(g_json, sizeof(g_json), "{\"job\":%u}", g_job.id);
 		r->code = 200;
 		r->ctype = "application/json";
@@ -881,26 +901,13 @@ static int h_job(const char *body, struct web_resp *r)
 		return 1;
 	}
 	if (bw_strcmp(op, "ubi-rebuild") == 0) {
-		char msg[160];
-		int rc;
 		log_reset();
 		job_new("ubi-rebuild");
 		g_job.state = JOB_RUNNING;
-		{
-			uint32_t uo = 0, us = 0;
-			if (find_current_ubi(&uo, &us) == 0 &&
-			    gate_current(uo, us, msg, sizeof(msg)) == 0)
-				rc = ubi_rebuild_region(uo / NAND_BLOCK_SIZE,
-				                        us / NAND_BLOCK_SIZE,
-				                        msg, sizeof(msg));
-			else {
-				rc = -1;
-				if (!msg[0])
-					bsnprintf(msg, sizeof(msg), "门控: 无法定位可写 UBI 分区");
-			}
-		}
-		log_add(msg); log_add("\n");
-		job_done(rc ? -1 : 0, rc ? msg : NULL);
+		g_job.phase[0] = 0;
+		g_job.done = g_job.total = 0;
+		g_async_kind = 2;
+		g_ubi_hint_until_ms = get_time_ms() + 3000;
 		bsnprintf(g_json, sizeof(g_json), "{\"job\":%u}", g_job.id);
 		r->code = 200;
 		r->ctype = "application/json";
@@ -1103,12 +1110,74 @@ static void backup_poll(void)
 }
 
 /* ---- entry ---- */
+void web_job_progress(const char *phase, uint32_t done, uint32_t total)
+{
+	if (phase) {
+		uint32_t n = bw_strlen(phase);
+		if (n > sizeof(g_job.phase) - 1) n = sizeof(g_job.phase) - 1;
+		bw_memcpy(g_job.phase, phase, n);
+		g_job.phase[n] = 0;
+	}
+	g_job.done = done;
+	g_job.total = total;
+}
+
+/* Advance one queued long job.  Called from the HTTP server main loop after
+ * the request that queued it has already been answered (202/job id); the
+ * NAND layer pumps eth_poll_rx() every few page ops so status/ping stay alive. */
+void webapi_poll(void)
+{
+	int kind = g_async_kind;
+	if (!kind)
+		return;
+	g_async_kind = 0;
+	if (kind == 1) {
+		int rc = do_commit();
+		job_done(rc ? -1 : 0, rc ? (g_commit_msg[0] ? g_commit_msg : "commit failed") : NULL);
+		g_w.state = rc ? WS_FAILED : WS_DONE;
+		if (!rc && bw_strcmp(g_w.op, "sysupgrade") == 0)
+			g_ubi_hint_ready = 1;
+		g_ubi_hint_until_ms = get_time_ms() + 2000;
+	} else if (kind == 2) {
+		char msg[160];
+		int rc;
+		uint32_t uo = 0, us = 0;
+		msg[0] = 0;
+		if (find_current_ubi(&uo, &us) == 0 &&
+		    gate_current(uo, us, msg, sizeof(msg)) == 0)
+			rc = ubi_rebuild_region(uo / NAND_BLOCK_SIZE,
+			                        us / NAND_BLOCK_SIZE,
+			                        msg, sizeof(msg));
+		else {
+			rc = -1;
+			if (!msg[0])
+				bsnprintf(msg, sizeof(msg), "门控: 无法定位可写 UBI 分区");
+		}
+		log_add(msg); log_add("\n");
+		job_done(rc ? -1 : 0, rc ? msg : NULL);
+		if (!rc)
+			g_ubi_hint_ready = 1;
+		g_ubi_hint_until_ms = get_time_ms() + 3000;
+	}
+}
+
 int webapi_handle(const char *method, const char *path,
                   const uint8_t *body, uint32_t body_len,
                   struct web_resp *r)
 {
 	bw_memset(r, 0, sizeof(*r));
 	r->stream_mtd = -1;
+
+	/* While a long job pumps the network from inside the NAND layer, only
+	 * serve the lightweight GET status/log endpoints (nested requests must
+	 * not touch the upload buffer or start new flash ops). */
+	if (g_web_pumping) {
+		if (bw_strcmp(method, "GET") == 0 &&
+		    bw_strcmp(path, "/api/status") == 0) return h_status(r);
+		if (bw_strcmp(method, "GET") == 0 &&
+		    bw_strncmp(path, "/api/log", 8) == 0) return h_log(path, r);
+		return 0;
+	}
 
 	if (bw_strcmp(method, "GET") == 0 && bw_strcmp(path, "/") == 0) {
 		r->code = 200;

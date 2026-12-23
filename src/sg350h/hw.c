@@ -661,9 +661,24 @@ int nand_block_is_bad(uint32_t block)
 	return (oob[0] != 0xff || oob[1] != 0xff) ? 1 : 0;
 }
 
+static void (*s_nand_pump)(void);
+static uint32_t s_nand_pump_cnt;
+
+void nand_set_pump(void (*fn)(void))
+{
+	s_nand_pump = fn;
+}
+
+static void nand_pump_maybe(void)
+{
+	if (s_nand_pump && ((++s_nand_pump_cnt & 15U) == 0U))
+		s_nand_pump();
+}
+
 int nand_read_page(uint32_t block, uint32_t page, uint8_t *buf)
 {
 	uint32_t total = g_dn_page_size + g_dn_oob_size;
+	nand_pump_maybe();
 	static uint8_t raw[2200];
 	uint32_t steps = g_dn_page_size / g_dn_ecc_step;
 	uint32_t i, pos, len, out = 0;
@@ -753,6 +768,7 @@ int nand_erase_block(uint32_t block)
 {
 	uint32_t page = block * g_dn_pages_per_blk;
 	uint32_t st;
+	nand_pump_maybe();
 
 	if (block >= NAND_TOTAL_BLOCKS || nand_block_is_bad(block))
 		return -1;
@@ -771,6 +787,7 @@ int nand_write_page(uint32_t block, uint32_t page, const uint8_t *buf)
 	uint32_t page_idx = block * g_dn_pages_per_blk + page;
 	static uint8_t dma_buf[NAND_PAGE_SIZE] __attribute__((aligned(64)));
 	uint32_t addr, st, mode = DENALI_MAP10;
+	nand_pump_maybe();
 
 	if (block >= NAND_TOTAL_BLOCKS || page >= g_dn_pages_per_blk)
 		return -1;

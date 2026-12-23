@@ -1668,6 +1668,26 @@ static void sg350h_dbg_line(void)
 	        g_ring.tx_done & 0xffff, g_ring.paused, g_ring.faulted);
 }
 
+int g_web_pumping;
+
+/* Called from the NAND layer while a long flash job / chunk write is running:
+ * service incoming packets (status/log GETs, ICMP) without re-entering the
+ * job scheduler. */
+static void web_pump_net(void)
+{
+	int i;
+
+	if (g_web_pumping)
+		return;
+	g_web_pumping = 1;
+	eth_poll_rx();
+	for (i = 0; i < TCP_SLOTS; i++) {
+		if (g_conns[i].state != TS_FREE && g_conns[i].resp_active)
+			tcp_pump_tx(&g_conns[i]);
+	}
+	g_web_pumping = 0;
+}
+
 void bootweb_server_run(const uint8_t mac[6], const char *sn)
 {
 	uint64_t last_phy_ms = 0, last_tcp_ms = 0;
@@ -1691,6 +1711,7 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 	 * on demand (status / ubi-attach / backup / flash) once the link is
 	 * already usable. */
 	zx_eth_hw_init(g_mac);
+	nand_set_pump(web_pump_net);
 
 	{
 	uint64_t last_dbg_ms = 0, last_wdt_ms = 0;
@@ -1731,6 +1752,8 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 			phy_poll_once();
 		}
 		td = get_time_ms();
+
+		webapi_poll();
 
 		if (g_reboot_requested && now >= g_reboot_at_ms)
 			soc_reset();

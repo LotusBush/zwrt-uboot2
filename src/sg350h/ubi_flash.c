@@ -2,6 +2,7 @@
 #include "hw.h"
 #include "fit.h"
 #include "board.h"
+#include "webapi.h"
 
 #define UBI_EC_MAGIC		0x55424923U /* "UBI#" */
 #define UBI_VID_MAGIC		0x55424921U /* "UBI!" */
@@ -734,6 +735,7 @@ int ubi_rebuild_region(uint32_t start_blk, uint32_t nr_blks,
 			return -1;
 		}
 		formatted++;
+		web_job_progress("write", i + 1U, nr_blks);
 		if ((formatted % 32U) == 0U)
 			led_set(GPIO_LED_WAN, (formatted >> 5) & 1U);
 		if ((formatted % 128U) == 0U || i + 1U == nr_blks)
@@ -904,6 +906,10 @@ int flash_raw_ubi_region(uint32_t start_blk, uint32_t nr_blks,
 				bprintf("[SG350H] Cleared %u / %u blocks\n",
 				        cleared, nr_blks - need_pebs);
 		}
+		if (wrote_peb < need_pebs)
+			web_job_progress("write", wrote_peb, need_pebs);
+		else
+			web_job_progress("erase", cleared, nr_blks - need_pebs);
 		led_set(GPIO_LED_WAN, (i & 1U) ? 1 : 0);
 	}
 	}
@@ -1305,6 +1311,7 @@ static int su_flash_raw(uint32_t start_blk, uint32_t max_blks,
 	for (b = 0; b < max_blks && done < need; b++) {
 		uint32_t blk = start_blk + b;
 		uint32_t p;
+		web_job_progress("write", done, need);
 		if (nand_block_is_bad(blk))
 			continue;
 		if (nand_erase_block(blk) != 0) {
@@ -1515,6 +1522,7 @@ int mtd_restore_partition(uint32_t mtd_idx, const uint8_t *img, size_t img_len,
 			}
 		}
 		done++;
+		web_job_progress("write", done, need_blks);
 	}
 	if (done < need_blks) {
 		bsnprintf(msg_buf, msg_sz, "好块不足");
@@ -1578,6 +1586,7 @@ int restore_full_chunk(uint32_t off, const uint8_t *buf, uint32_t len,
 			break;
 	}
 	nand_restore_raw(0);
+	web_job_progress("write", off + len, board_get()->flash_size);
 	return rc;
 }
 

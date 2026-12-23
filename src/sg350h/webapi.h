@@ -22,6 +22,13 @@ int webapi_handle(const char *method, const char *path,
                   const uint8_t *body, uint32_t body_len,
                   struct web_resp *r);
 
+/* Cooperative background job (long flash ops) run from the HTTP server loop. */
+void webapi_poll(void);
+void web_job_progress(const char *phase, uint32_t done, uint32_t total);
+
+/* 1 while the NAND-layer network pump is servicing requests inside a job. */
+extern int g_web_pumping;
+
 /* Implemented in eth_httpd.c: prepare mtd backup map, return byte size. */
 uint32_t web_prepare_mtd_backup(int mtd_idx);
 
