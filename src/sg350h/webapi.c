@@ -1137,7 +1137,7 @@ void webapi_poll(void)
 		g_w.state = rc ? WS_FAILED : WS_DONE;
 		if (!rc && bw_strcmp(g_w.op, "sysupgrade") == 0)
 			g_ubi_hint_ready = 1;
-		g_ubi_hint_until_ms = get_time_ms() + 2000;
+		g_ubi_hint_until_ms = 0;
 	} else if (kind == 2) {
 		char msg[160];
 		int rc;
@@ -1157,7 +1157,7 @@ void webapi_poll(void)
 		job_done(rc ? -1 : 0, rc ? msg : NULL);
 		if (!rc)
 			g_ubi_hint_ready = 1;
-		g_ubi_hint_until_ms = get_time_ms() + 3000;
+		g_ubi_hint_until_ms = 0;
 	}
 }
 
