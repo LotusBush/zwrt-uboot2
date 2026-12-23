@@ -494,10 +494,27 @@ static int do_commit(void)
 			          g_w.next, g_w.size);
 			rc = -1;
 		} else {
+			char cur[160], eerr[64];
+			const char *envtail = "";
 			ubi_invalidate_cache();
-			bsnprintf(msg, sizeof(msg),
-			          "整片恢复完成: 保留 mtd1，其余按地址回写（流式，%u 字节）",
-			          g_w.size);
+			/* Factory restore: env is inside the preserved mtd1, so the
+			 * old bootcmd (e.g. env-boot pointing to mt7) would survive
+			 * and the factory zxboot chain would not be taken.  Check
+			 * env and force bootcmd back to zxboot. */
+			if (sg350h_env_get_bootcmd(cur, sizeof(cur)) != 0 ||
+			    bw_strcmp(cur, "zxboot") != 0) {
+				if (sg350h_env_set_bootcmd("zxboot", eerr, sizeof(eerr)) != 0) {
+					bsnprintf(msg, sizeof(msg),
+					          "整片恢复完成，但 env 校正失败: %s", eerr);
+					rc = -1;
+				} else {
+					envtail = "；env bootcmd 已校正为 zxboot";
+				}
+			}
+			if (!rc)
+				bsnprintf(msg, sizeof(msg),
+				          "整片恢复完成: 保留 mtd1，其余按地址回写（流式，%u 字节）%s",
+				          g_w.size, envtail);
 		}
 	} else if (bw_strcmp(g_w.op, "ram") == 0) {
 		/* staged image at WEB_STAGE_ADDR: boot it directly */
