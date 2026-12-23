@@ -74,8 +74,7 @@ static void run_mode(int sel)
 {
 	switch (sel) {
 	case 0:
-		bprintf("\n[BOOT] Boot system (t=%llu ms)\n",
-		        (unsigned long long)get_time_ms());
+		bprintf("\n[BOOT] Boot system\n");
 		if (fit_boot() != 0) {
 			bprintf("[BOOT] 0x2200000 无有效系统，直接进入 Web 恢复模式\n");
 			run_mode(1);
@@ -110,34 +109,10 @@ int loader_main(int argc, char *const argv[])
 	if (g_once != 0x474c4f41U) return 0;
 	g_once = 0;
 
-	{
-		uint64_t el;
-		__asm__ volatile("mrs %0, CurrentEL" : "=r"(el));
-		bprintf("\n[SG350H] entry at EL%llu\n",
-		        (unsigned long long)((el >> 2) & 3U));
-	}
-	{
-		uint64_t el, sctlr = 0;
-		__asm__ volatile("mrs %0, CurrentEL" : "=r"(el));
-		el = (el >> 2) & 3U;
-		if (el == 3) __asm__ volatile("mrs %0, SCTLR_EL3" : "=r"(sctlr));
-		else if (el == 2) __asm__ volatile("mrs %0, SCTLR_EL2" : "=r"(sctlr));
-		else __asm__ volatile("mrs %0, SCTLR_EL1" : "=r"(sctlr));
-		bprintf("[SG350H] SCTLR_EL%llu=0x%llx\n",
-		        (unsigned long long)el, (unsigned long long)sctlr);
-	}
 	{ extern void loader_fault_init(void); loader_fault_init(); }
-	bprintf("[SG350H] fault vectors ready\n");
 	{ extern void loader_mmu_enable(void); loader_mmu_enable(); }
-	bprintf("[SG350H] mmu enabled\n");
 	timer_init();
-	bprintf("[SG350H] timer init done\n");
-	{ uint64_t t; extern uint64_t get_time_ms(void); t = get_time_ms();
-	  bprintf("[SG350H] t=%llu ms: timer ready\n", (unsigned long long)t); }
 	if (nand_init(id) != 0) { bprintf("[SG350H] NAND init FAILED\n"); return -1; }
-	{ extern uint64_t get_time_ms(void);
-	  bprintf("[SG350H] t=%llu ms: NAND init done\n",
-	          (unsigned long long)get_time_ms()); }
 	bprintf("\n[SG350H] loader (NAND UI=%02x%02x%02x%02x)\n",
 		id[0], id[1], id[2], id[3]);
 

@@ -199,7 +199,6 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 	 * zx_ge_phy_wait_link() then poll. */
 	mdelay(300);
 	g_phy_restart_ms = get_time_ms();
-	bprintf("[ETH] t=%llu ms: phy restart done\n", (unsigned long long)get_time_ms());
 
 	g_cfg.base = (void *)NPPT_BASE;
 	g_cfg.pps = (void *)PPS_BASE;
@@ -220,9 +219,7 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 	g_ring.size = 0x00c00000UL;
 	g_ring.regs = NULL;
 
-	bprintf("[ETH] t=%llu ms: pp init done\n", (unsigned long long)get_time_ms());
 	ret = zx279133_nppt_prepare(&g_cfg, &g_state, mac, &stage);
-	bprintf("[ETH] t=%llu ms: nppt prepare ret=%d\n", (unsigned long long)get_time_ms(), ret);
 	if (ret) {
 		bprintf("[SG350H] NPPT %s failed (%d)\n", stage ? stage : "?", ret);
 		return;
@@ -233,7 +230,6 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 		return;
 	}
 	ret = zx279133_idm_resume(&g_ring);
-	bprintf("[ETH] t=%llu ms: idm resume ret=%d\n", (unsigned long long)get_time_ms(), ret);
 	if (ret) {
 		bprintf("[SG350H] IDM resume failed (%d)\n", ret);
 		return;
@@ -245,9 +241,7 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 	}
 	g_eth_started = 1;
 	(void)zero;
-	bprintf("[ETH] t=%llu ms: link poll\n", (unsigned long long)get_time_ms());
 	phy_poll_once();
-	bprintf("[ETH] t=%llu ms: eth init end\n", (unsigned long long)get_time_ms());
 }
 
 static void tx_reclaim(void) { }
@@ -287,9 +281,6 @@ static void eth_poll_rx(void)
 	if (len <= 0)
 		return;
 	g_eth_rx_cnt++;
-	if (g_eth_rx_cnt == 1U)
-		bprintf("[NET] first RX at t=%llu ms (len=%d)\n",
-		        (unsigned long long)get_time_ms(), len);
 	src = (int)((le32_r(&g_ring.held->length_flags) >> 16) & 0x3f);
 	port = 0;
 	if (src == 3) port = 1;

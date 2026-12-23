@@ -251,14 +251,6 @@ dcache_clean_inval_all_sw:
 	isb
 	ret
 
-	.macro DBGCHAR c
-	ldr	x10, =0x10d0d000
-9:	ldr	w11, [x10, #0x14]
-	tst	w11, #0x20
-	b.ne	9b
-	mov	w11, #\c
-	str	w11, [x10, #4]
-	.endm
 
 	.section .text, "ax"
 	.global loader_mmu_enable
@@ -271,7 +263,6 @@ loader_mmu_enable:
 	stp	x29, x30, [sp, #-16]!
 	mrs	x27, CurrentEL
 	lsr	x27, x27, #2
-	DBGCHAR 'M'
 	/* If the previous stage already enabled the MMU, keep its tables. */
 	cmp	x27, #3
 	b.eq	71f
@@ -284,10 +275,8 @@ loader_mmu_enable:
 72:	mrs	x4, sctlr_el2
 70:	tst	x4, #1
 	b.eq	73f
-	DBGCHAR 'S'
 	b	74f
 73:	bl	dcache_clean_inval_all_sw
-	DBGCHAR '1'
 	/* Turn off whatever MMU/caches the previous stage left on. */
 	cmp	x27, #3
 	b.eq	93f
@@ -316,7 +305,7 @@ loader_mmu_enable:
 	tlbi	alle3
 	dsb	sy
 	isb
-90:	DBGCHAR '2'
+90:
 	adrp	x1, loader_l1_ttb
 	add	x1, x1, :lo12:loader_l1_ttb
 	mov	x2, #0
@@ -350,7 +339,6 @@ loader_mmu_enable:
 	msr	ttbr0_el3, x1
 1:	dsb	sy
 	isb
-	DBGCHAR '3'
 	cmp	x27, #3
 	b.eq	13f
 	cmp	x27, #2
@@ -360,7 +348,6 @@ loader_mmu_enable:
 	orr	x4, x4, x5
 	msr	sctlr_el1, x4
 	isb
-	DBGCHAR '4'
 	tlbi	vmalle1
 	b	11f
 12:	mov	x5, #0x1005
@@ -368,7 +355,6 @@ loader_mmu_enable:
 	orr	x4, x4, x5
 	msr	sctlr_el2, x4
 	isb
-	DBGCHAR '4'
 	tlbi	alle2
 	b	11f
 13:	mov	x5, #0x1005
@@ -376,14 +362,12 @@ loader_mmu_enable:
 	orr	x4, x4, x5
 	msr	sctlr_el3, x4
 	isb
-	DBGCHAR '4'
 	tlbi	alle3
 11:	dsb	sy
 	isb
 	ic	iallu
 	dsb	sy
 	isb
-	DBGCHAR '5'
 74:	ldp	x29, x30, [sp], #16
 	ldp	x27, x28, [sp], #16
 	ldp	x25, x26, [sp], #16

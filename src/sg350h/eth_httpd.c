@@ -814,14 +814,6 @@ static void handle_icmp(int port, const uint8_t *eth_src, uint32_t src_ip,
 	buf[2] = (uint8_t)(csum >> 8);
 	buf[3] = (uint8_t)csum;
 	send_ipv4_pkt(port, eth_src, dst_ip, src_ip, 1, buf, icmp_len);
-	{
-		static uint32_t icmp_ok_dbg;
-		if (icmp_ok_dbg < 3U) {
-			icmp_ok_dbg++;
-			bprintf("[NET] ICMP reply at t=%llu ms\n",
-			        (unsigned long long)get_time_ms());
-		}
-	}
 }
 
 __attribute__((noinline))
@@ -1689,21 +1681,16 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 	g_bkp_cached_lidx = 0xffffffffU;
 	bw_memset(g_bkp_map_ready, 0, sizeof(g_bkp_map_ready));
 
-	bprintf("[SG350H] t=%llu ms: Starting HTTP Recovery Server (http://192.168.0.1/)...\n",
-	        (unsigned long long)get_time_ms());
+	bprintf("[SG350H] Starting HTTP Recovery Server (http://192.168.0.1/)...\n");
 
 	/* All lamps flash 5 s to signal recovery entry, then only power stays on. */
 	web_leds_flash();
-	bprintf("[SG350H] t=%llu ms: LED flash done\n",
-	        (unsigned long long)get_time_ms());
 
 	/* Do NOT scan UBI (1669 blocks on the slow Denali PIO NAND driver)
 	 * before bringing up the network: the Web API calls ubi_get_status()
 	 * on demand (status / ubi-attach / backup / flash) once the link is
 	 * already usable. */
 	zx_eth_hw_init(g_mac);
-	bprintf("[SG350H] t=%llu ms: eth init done\n",
-	        (unsigned long long)get_time_ms());
 
 	{
 	uint64_t last_dbg_ms = 0, last_wdt_ms = 0;
@@ -1744,17 +1731,6 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 			phy_poll_once();
 		}
 		td = get_time_ms();
-		if ((tb - ta) > 100ULL || (tc - tb) > 100ULL || (td - tc) > 100ULL) {
-			static uint32_t slow_dbg;
-			if (slow_dbg < 30U) {
-				slow_dbg++;
-				bprintf("[SLOW] t=%llu rx=%llu conn=%llu phy=%llu\n",
-				        (unsigned long long)td,
-				        (unsigned long long)(tb - ta),
-				        (unsigned long long)(tc - tb),
-				        (unsigned long long)(td - tc));
-			}
-		}
 
 		if (g_reboot_requested && now >= g_reboot_at_ms)
 			soc_reset();
