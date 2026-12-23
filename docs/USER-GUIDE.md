@@ -5,7 +5,7 @@
 1. 原厂 U-Boot（或它的 env `bootcmd`）把 NAND `0x320000` 的 loader 加载并 `bootm` 起来。
    调试时可临时用 TFTP 内存启动（不刷 NAND）：
    ```
-   tftp 0x88000000 g7615_loader_full.uImage
+   tftp 0x88000000 g7615_loader.uImage
    bootm 0x88000000
    ```
 2. loader 启动后写 env 模板（保活），显示 5 秒倒计时菜单：
@@ -45,9 +45,18 @@
 
 ## 刷入 loader 到 NAND（首次/升级）
 
-- 在 Web 恢复模式 →「更新 U-Boot」上传 loader 镜像即可（页面会提示"loader 与 env 已写入"）；
-  或原厂 U-Boot 下手动：`nand erase 0x320000 0x1e0000` + `nand write 0x88000000 0x320000 0xaa800`。
-- 写入后原厂 env 的 `bootcmd` 指向本 loader；重启即进菜单。
+三种方式任选其一：
+
+1. **原厂 Linux 下用 `zx27913x-uboot2-tools`（推荐）**：Web 页上传 `g7615_loader.uImage`（或 Windows 一键助手，
+   自动识别 `g7615v1`）。工具写 others 槽 `0x320000`（`others` 内 offset 0x20000，1.9 MiB）并整块写
+   `0x280000` 的 128 KiB env 模板，逐块读回校验。原厂 4.19 内核上 `/dev/mtdblockN` 写会 EPERM，
+   工具会自动走 `/dev/mtdN` 字符节点写并用字符节点读回（细节见 tools 仓库 `docs/MODELS.md`）。
+2. **loader Web 恢复模式** →「更新 U-Boot」上传 `g7615_loader.uImage`（只写 0x320000 + 0x280000）。
+3. **原厂 U-Boot 控制台**（TTL）：
+   `tftp 0x88000000 g7615_loader.uImage` / `nand erase 0x320000 0x1e0000` /
+   `nand write 0x88000000 0x320000 0xaa800` / 重启。
+
+写入后原厂 env 的 `bootcmd` 指向本 loader（`mw.l 0x8c000000 0; nand read 0x8e000000 0x320000 0xaa800; bootm 0x8e000000; ...; run bootcmd_orig`）；重启即进菜单。
 
 ## 红线（不得绕过）
 
