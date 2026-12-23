@@ -1519,7 +1519,11 @@ int restore_full_chunk(uint32_t off, const uint8_t *buf, uint32_t len,
 		uint32_t blk = off / NAND_BLOCK_SIZE + b;
 		uint32_t boff = blk * NAND_BLOCK_SIZE;
 		if (blk >= NAND_TOTAL_BLOCKS) { rc = -1; break; }
-		if (boff < SG350H_RESTORE_SKIP)
+		/* Preserve OEM U-Boot (mtd1 0x0..0x180000) but restore the
+		 * env block inside mtd1 verbatim from the 256 MiB backup. */
+		if (boff < SG350H_RESTORE_SKIP &&
+		    !(boff >= SG350H_ENV_REGION_PHYS &&
+		      boff < SG350H_ENV_REGION_PHYS + SG350H_ENV_REGION_SIZE))
 			continue;
 		if (nand_block_is_bad(blk))
 			continue;
@@ -1563,7 +1567,10 @@ int restore_full_selective(const uint8_t *img, size_t img_len,
 	nand_restore_raw(1);
 	for (blk = 0; blk < NAND_TOTAL_BLOCKS; blk++) {
 		uint32_t off = blk * NAND_BLOCK_SIZE;
-		if (off < SG350H_RESTORE_SKIP || nand_block_is_bad(blk)) {
+		if ((off < SG350H_RESTORE_SKIP &&
+		     !(off >= SG350H_ENV_REGION_PHYS &&
+		       off < SG350H_ENV_REGION_PHYS + SG350H_ENV_REGION_SIZE)) ||
+		    nand_block_is_bad(blk)) {
 			skipped++;
 			continue;
 		}
