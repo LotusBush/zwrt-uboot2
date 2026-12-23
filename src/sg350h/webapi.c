@@ -496,7 +496,7 @@ static int do_commit(void)
 		} else {
 			ubi_invalidate_cache();
 			bsnprintf(msg, sizeof(msg),
-			          "整片恢复完成: 仅回写可写分区（流式，%u 字节）",
+			          "整片恢复完成: 保留 mtd1，其余按地址回写（流式，%u 字节）",
 			          g_w.size);
 		}
 	} else if (bw_strcmp(g_w.op, "ram") == 0) {

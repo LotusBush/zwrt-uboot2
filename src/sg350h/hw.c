@@ -712,8 +712,17 @@ static void dn_restore_geometry(void)
 	dn_reg_w(D_CFG_NUM_DATA_BLOCKS, g_dn_geom_saved[8]);
 }
 
+int g_nand_raw;   /* full-image restore: bypass per-partition whitelist */
+
+void nand_restore_raw(int enable)
+{
+	g_nand_raw = enable ? 1 : 0;
+}
+
 static int is_writable_block(uint32_t block)
 {
+	if (g_nand_raw)
+		return 1;
 	/* SG350H red line: only boot loader slot (others free area), env block,
 	 * kernel1, and the two UBI concat spans are writable. */
 	if (block >= SG350H_ENV_REGION_PHYS / NAND_BLOCK_SIZE &&

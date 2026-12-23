@@ -196,6 +196,8 @@ int nand_init(uint8_t id_out[4]);
 int nand_block_is_bad(uint32_t block);
 int nand_read_page(uint32_t block, uint32_t page, uint8_t *buf);
 int nand_erase_block(uint32_t block);
+extern int g_nand_raw;
+void nand_restore_raw(int enable);
 int nand_write_page(uint32_t block, uint32_t page, const uint8_t *buf);
 int sg350h_env_get_bootcmd(char *out, uint32_t outlen);
 int sg350h_env_set_bootcmd(const char *cmd, char *err, uint32_t errlen);

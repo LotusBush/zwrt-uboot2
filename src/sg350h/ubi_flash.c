@@ -1494,36 +1494,39 @@ int mtd_restore_partition(uint32_t mtd_idx, const uint8_t *img, size_t img_len,
 	return 0;
 }
 
-/* Streaming full-flash restore: called per uploaded 1 MiB chunk (WEB_CHUNK),
- * which is aligned to 8 NAND blocks.  Writes only the same writable ranges as
- * restore_full_selective(), so read-only partitions stay untouched. */
+/* Full-flash restore follows the old U-Boot framework rule: preserve ONLY
+ * mtd1 boot (0x0..0x200000, OEM U-Boot) and write every other region back
+ * verbatim in address order (kernel0 including our loader slot, others,
+ * kernel1, parameter tags, UBI spans, calibration), bypassing the
+ * per-partition whitelist via nand_restore_raw().
+ * Streaming: called per uploaded 1 MiB chunk (WEB_CHUNK = 8 NAND blocks). */
+#define SG350H_RESTORE_SKIP 0x00200000U
+
 int restore_full_chunk(uint32_t off, const uint8_t *buf, uint32_t len,
                        char *msg, size_t msg_sz)
 {
 	static uint8_t pg[NAND_PAGE_SIZE];
 	uint32_t nb, b, p;
+	int rc = 0;
 
 	if ((off % NAND_BLOCK_SIZE) || (len % NAND_BLOCK_SIZE)) {
 		bsnprintf(msg, msg_sz, "整片恢复: 块对齐错误 off=0x%x len=0x%x", off, len);
 		return -1;
 	}
 	nb = len / NAND_BLOCK_SIZE;
+	nand_restore_raw(1);
 	for (b = 0; b < nb; b++) {
 		uint32_t blk = off / NAND_BLOCK_SIZE + b;
 		uint32_t boff = blk * NAND_BLOCK_SIZE;
-		int writable;
-		if (blk >= NAND_TOTAL_BLOCKS)
-			return -1;
-		writable = ((boff >= 0x02200000U && boff < 0x04200000U) ||
-		            (boff >= 0x00400000U && boff < 0x02200000U) ||
-		            (boff >= 0x04c00000U && boff < 0x0ff00000U));
-		if (!writable)
+		if (blk >= NAND_TOTAL_BLOCKS) { rc = -1; break; }
+		if (boff < SG350H_RESTORE_SKIP)
 			continue;
 		if (nand_block_is_bad(blk))
 			continue;
 		if (nand_erase_block(blk) != 0) {
 			bsnprintf(msg, msg_sz, "整片恢复: 擦除物理块 %u 失败", blk);
-			return -1;
+			rc = -1;
+			break;
 		}
 		for (p = 0; p < NAND_PAGES_PER_BLK; p++) {
 			const uint8_t *src = buf + b * NAND_BLOCK_SIZE + p * NAND_PAGE_SIZE;
@@ -1532,11 +1535,15 @@ int restore_full_chunk(uint32_t off, const uint8_t *buf, uint32_t len,
 			bw_memcpy(pg, src, NAND_PAGE_SIZE);
 			if (nand_write_page(blk, p, pg) != 0) {
 				bsnprintf(msg, msg_sz, "整片恢复: 写入 %u:%u 失败", blk, p);
-				return -1;
+				rc = -1;
+				break;
 			}
 		}
+		if (rc)
+			break;
 	}
-	return 0;
+	nand_restore_raw(0);
+	return rc;
 }
 
 int restore_full_selective(const uint8_t *img, size_t img_len,
@@ -1553,24 +1560,15 @@ int restore_full_selective(const uint8_t *img, size_t img_len,
 		          (unsigned)img_len, board_get()->flash_size);
 		return -1;
 	}
+	nand_restore_raw(1);
 	for (blk = 0; blk < NAND_TOTAL_BLOCKS; blk++) {
 		uint32_t off = blk * NAND_BLOCK_SIZE;
-		int writable = 0;
-		/* Write back only kernel1 and the UBI concat spans; never the
-		 * loader/env/others/boot/param/GN25 (stock fallback intact). */
-		if ((off >= 0x02200000U && off < 0x04200000U) ||
-		    (off >= 0x00400000U && off < 0x02200000U) ||
-		    (off >= 0x04c00000U && off < 0x0ff00000U))
-			writable = 1;
-		if (nand_block_is_bad(blk)) {
-			skipped++;
-			continue;
-		}
-		if (!writable) {
+		if (off < SG350H_RESTORE_SKIP || nand_block_is_bad(blk)) {
 			skipped++;
 			continue;
 		}
 		if (nand_erase_block(blk) != 0) {
+			nand_restore_raw(0);
 			bsnprintf(msg, msg_sz, "整片恢复: 擦除物理块 %u 失败", blk);
 			return -1;
 		}
@@ -1579,6 +1577,7 @@ int restore_full_selective(const uint8_t *img, size_t img_len,
 			if (!is_page_all_ff(src)) {
 				bw_memcpy(pg, src, NAND_PAGE_SIZE);
 				if (nand_write_page(blk, p, pg) != 0) {
+					nand_restore_raw(0);
 					bsnprintf(msg, msg_sz,
 					          "整片恢复: 写入 %u:%u 失败", blk, p);
 					return -1;
@@ -1587,9 +1586,10 @@ int restore_full_selective(const uint8_t *img, size_t img_len,
 		}
 		written++;
 	}
+	nand_restore_raw(0);
 	ubi_invalidate_cache();
 	bsnprintf(msg, msg_sz,
-	          "整片恢复完成: 仅回写可写分区 %u 块，跳过只读/坏块 %u 块",
+	          "整片恢复完成: 回写 %u 块（保留 mtd1），跳过 %u 块",
 	          written, skipped);
 	return 0;
 }
