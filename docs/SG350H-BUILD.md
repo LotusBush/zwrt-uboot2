@@ -12,10 +12,12 @@
 | 树内直编 | `cd src/sg350h && make -j8` | `cd src/sg350h && make -j8 ENV_BOOT=1` |
 | 产物（写入版） | `sg350h_loader_slot.bin`（ZTE slot：0x1e0 厂商头 + FIT） | `sg350h_loader_env.bin`（U-Boot legacy uImage） |
 | 产物（RAM 测试版） | `loader.uImage`（legacy uImage，用于旧 U-Boot `tftp` + `bootm`） | 同左（`loader.uImage`，内容与 env 版 uImage 相同） |
-| 发布目录 | `/home/work/firmware/sg350h-loader-full/`（nginx 8090） | `/home/work/firmware/sg350h-loader-env/` |
+| 发布目录 | `/home/work/firmware/sg350h-loader-full/`（自用） | `/home/work/firmware/sg350h-loader-env/`（**公开发布版**） |
 | loader 存放位置 | kernel0 前 2 MiB：`0x200000..0x400000`（块 16..31） | others(mtd7) 空白区：`0x4300000..0x4400000`（1 MiB，块 536..543） |
 | 引导方式 | 原厂 zxboot 读 others `BootImageNum=0` → 引导 kernel0 槽内 ZTE slot FIT | 原厂 zxboot 执行 env `bootcmd`：`nand read 0x88000000 0x4300000 0x100000; bootm 0x88000000` → 引导 mt7 里的 uImage |
 | env 处理 | 检查 `bootcmd`，**不是 `zxboot` 就主动改写回 `zxboot`**（只改 bootcmd 并重算 env CRC），然后写槽 | 每次 Web 更新 U-Boot 都把 `bootcmd` 写成上面的 `nand read ...; bootm ...` |
+
+> 对外发布只发布 **env 引导模式**（`sg350h_loader_env.bin` / `loader.uImage`）：它不改原厂 U-Boot/env/分区布局之外的东西，官方 ZWRT 固件无需改 DTS 可直接刷。kernel 槽模式为自用：官方固件的 DTS 会把 `0x200000` 起划给 UBI，启动后覆盖 loader 槽，必须改 DTS 保留 kernel0 前 2 MiB 才能用，所以不对外发布。
 
 两种模式共用的事实：
 

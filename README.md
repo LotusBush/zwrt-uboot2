@@ -12,7 +12,7 @@ protocol 3 API）、UBI 管理/重建、动态 sysupgrade、备份/整片选择�
 | 机型 | SoC | 目录 | 状态 |
 |---|---|---|---|
 | G7615 CT（G7615 第一代电信版） | ZX279132 | `src/g7615/` | 实机验证 |
-| SG350H | ZX279133 | `src/sg350h/` | 已实机验证（kernel 槽模式）；env 引导模式已实现待实机 |
+| SG350H | ZX279133 | `src/sg350h/` | 已实机验证；公开发布 env 引导模式（`sg350h_loader_env.bin`），kernel 槽模式自用不发布 |
 
 `src/<model>/` 内含自己的 Makefile、start.S、驱动(hw)、fit、解压、菜单、Web、UBI。
 唯一的全局注册点是 `scripts/lib/models.sh`（机型注册表）。
@@ -31,7 +31,7 @@ docs/                 架构、机型规则、构建体系、使用手册、机�
 scripts/build.sh g7615            # 编译并打印镜像大小/SHA256
 scripts/build.sh sg350h           # 编译 SG350H
 scripts/build.sh sg350h --publish       # 发布到 /home/work/firmware/sg350h-loader-full/
-scripts/build.sh sg350h --env --publish # env 引导版，发布到 sg350h-loader-env/
+scripts/build.sh sg350h --env --publish # env 引导版（公开发布版），发布到 sg350h-loader-env/
 scripts/build.sh g7615 --publish  # 额外发布到 /home/work/firmware/g7615-loader-full/
 scripts/build-all.sh              # 回归：编译全部注册机型
 ```
