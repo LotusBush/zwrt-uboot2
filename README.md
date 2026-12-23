@@ -44,5 +44,6 @@ scripts/build-all.sh              # 回归：编译全部注册机型
 - [docs/USER-GUIDE.md](docs/USER-GUIDE.md) — 用户操作手册（菜单/Web 恢复/刷写/备份）
 - [docs/G7615.md](docs/G7615.md) — G7615 机型事实（布局/引导链/硬件）
 - [docs/SG350H.md](docs/SG350H.md) — SG350H 机型事实（布局/引导链/硬件）
+- [docs/SG350H-BUILD.md](docs/SG350H-BUILD.md) — SG350H 双引导模式（kernel 槽 / env）编译与维护说明
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — 框架分层与内核交接
 - [docs/FLASH_GATE.md](docs/FLASH_GATE.md) — 刷写门控与退路红线

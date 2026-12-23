@@ -15,6 +15,13 @@ CFLAGS := -Os -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie
 ZCFLAGS := $(CFLAGS) -include zlib/zlib_pre.h
 LDFLAGS := -nostdlib -static -T boot.ld
 
+# Switching ENV_BOOT changes CFLAGS; make would otherwise reuse stale .o
+# files. Track the last mode in .mode and force a clean when it changes.
+MODE_TAG := $(if $(filter 1,$(ENV_BOOT)),env,kernel)
+ifneq ($(shell cat .mode 2>/dev/null),$(MODE_TAG))
+$(shell rm -f *.o loader.elf loader.bin loader.uImage sg350h_loader_slot.bin sg350h_loader_env.bin zlib/*.o; echo $(MODE_TAG) > .mode)
+endif
+
 OBJS := start.o psci_loader.o psci_board.o hw.o main.o fit.o gunzip.o board.o flash.o eth_httpd.o webapi.o ubi_flash.o zlib/inflate.o zlib/inftrees.o zlib/inffast.o zlib/zutil.o \
 	zx279133_idm.o zx279133_idm_ring.o zx279133_mcode.o zx279133_np_runtime.o zx279133_nppt.o zx279133_route.o zx279133_se.o zx279133_smac.o zx279133_tm_core.o zx279133_tm_lan.o ppu_image.o zx_compat.o
 
@@ -56,6 +63,6 @@ sg350h_loader_env.bin: loader.uImage
 	cp $< $@
 
 clean:
-	rm -f *.o *.elf loader.bin loader.uImage sg350h_loader_slot.bin sg350h_loader_env.bin zlib/*.o
+	rm -f *.o *.elf loader.bin loader.uImage sg350h_loader_slot.bin sg350h_loader_env.bin zlib/*.o .mode
 
 .PHONY: all clean
