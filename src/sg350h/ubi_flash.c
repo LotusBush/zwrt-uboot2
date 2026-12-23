@@ -1515,7 +1515,7 @@ int restore_full_chunk(uint32_t off, const uint8_t *buf, uint32_t len,
 		if (blk >= NAND_TOTAL_BLOCKS)
 			return -1;
 		writable = ((boff >= 0x02200000U && boff < 0x04200000U) ||
-		            (boff >= 0x00200000U && boff < 0x02200000U) ||
+		            (boff >= 0x00400000U && boff < 0x02200000U) ||
 		            (boff >= 0x04c00000U && boff < 0x0ff00000U));
 		if (!writable)
 			continue;
@@ -1559,7 +1559,7 @@ int restore_full_selective(const uint8_t *img, size_t img_len,
 		/* Write back only kernel1 and the UBI concat spans; never the
 		 * loader/env/others/boot/param/GN25 (stock fallback intact). */
 		if ((off >= 0x02200000U && off < 0x04200000U) ||
-		    (off >= 0x00200000U && off < 0x02200000U) ||
+		    (off >= 0x00400000U && off < 0x02200000U) ||
 		    (off >= 0x04c00000U && off < 0x0ff00000U))
 			writable = 1;
 		if (nand_block_is_bad(blk)) {
