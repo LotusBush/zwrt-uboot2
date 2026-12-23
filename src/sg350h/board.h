@@ -30,6 +30,7 @@ struct loader_board {
 	uint32_t loader_phys;     /* U-Boot loader slot offset */
 	uint32_t loader_max;      /* loader slot max bytes */
 	int      loader_zte_slot; /* 1 = ZTE slot image (0x1e0 hdr + FIT), 0 = uImage */
+	int      loader_env_boot; /* 1 = env bootcmd loads loader from others (mt7) */
 
 	/* Candidate kernel slots (raw FIT). Boot probes these in order and
 	 * boots from the first one that holds a valid FIT (d00dfeed). */

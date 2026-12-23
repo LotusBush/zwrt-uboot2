@@ -13,9 +13,17 @@ static const struct loader_board board_sg350h = {
 	.fit_hdr_off = 0x1e0U,
 	.has_env_block = 0,
 	.flash_size  = 0x10000000UL,
-	.loader_phys = 0x00200000UL,
+#ifdef SG350H_ENV_BOOT
+	.loader_phys = 0x04300000UL,	/* others (mtd7) + 1 MiB free area */
+	.loader_max  = 0x00100000UL,
+	.loader_zte_slot = 0,		/* raw legacy uImage for U-Boot bootm */
+	.loader_env_boot = 1,		/* env bootcmd reads this area + bootm */
+#else
+	.loader_phys = 0x00200000UL,	/* kernel0 front 2 MiB ZTE slot */
 	.loader_max  = 0x00200000UL,
 	.loader_zte_slot = 1,
+	.loader_env_boot = 0,
+#endif
 	.kern_slots  = { 0x02200000UL },
 	.kern_slot_size = { 0x02000000UL },
 	.nr_kern_slots = 1,

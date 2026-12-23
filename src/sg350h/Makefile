@@ -5,16 +5,24 @@ OBJCOPY := $(CROSS)objcopy
 MKIMAGE ?= /home/work/zx21973x/Project/openwrt/ZWRT-mainline/staging_dir/host/bin/mkimage
 DTC_DIR ?= /home/work/pontrees/uboot-ext/build/vendorkit/u-boot/scripts/dtc
 
+ENV_BOOT ?= 0
+ifeq ($(ENV_BOOT),1)
+CFLAGS_ENV := -DSG350H_ENV_BOOT
+endif
 CFLAGS := -Os -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie \
 	-mstrict-align -mgeneral-regs-only -ffixed-x18 -Wall -Wextra \
-	-I. -Istub -Izlib -D__LITTLE_ENDIAN=1234 -DSOC_ZX279133 -DSG350H
+	-I. -Istub -Izlib -D__LITTLE_ENDIAN=1234 -DSOC_ZX279133 -DSG350H $(CFLAGS_ENV)
 ZCFLAGS := $(CFLAGS) -include zlib/zlib_pre.h
 LDFLAGS := -nostdlib -static -T boot.ld
 
 OBJS := start.o psci_loader.o psci_board.o hw.o main.o fit.o gunzip.o board.o flash.o eth_httpd.o webapi.o ubi_flash.o zlib/inflate.o zlib/inftrees.o zlib/inffast.o zlib/zutil.o \
 	zx279133_idm.o zx279133_idm_ring.o zx279133_mcode.o zx279133_np_runtime.o zx279133_nppt.o zx279133_route.o zx279133_se.o zx279133_smac.o zx279133_tm_core.o zx279133_tm_lan.o ppu_image.o zx_compat.o
 
+ifeq ($(ENV_BOOT),1)
+all: loader.uImage sg350h_loader_env.bin
+else
 all: loader.uImage sg350h_loader_slot.bin
+endif
 
 HEADERS := $(wildcard *.h)
 
@@ -42,7 +50,12 @@ loader.uImage: loader.bin mkimage_standalone.py
 sg350h_loader_slot.bin: loader.bin sg350h.dtb mkimage_slot.py
 	PATH="$(DTC_DIR):$$PATH" MKIMAGE="$(MKIMAGE)" python3 mkimage_slot.py loader.bin sg350h.dtb $@
 
+# Env-boot mode: the image flashed to others (mt7) is the same standalone
+# legacy uImage that U-Boot's `bootm` accepts.
+sg350h_loader_env.bin: loader.uImage
+	cp $< $@
+
 clean:
-	rm -f *.o *.elf loader.bin loader.uImage sg350h_loader_slot.bin zlib/*.o
+	rm -f *.o *.elf loader.bin loader.uImage sg350h_loader_slot.bin sg350h_loader_env.bin zlib/*.o
 
 .PHONY: all clean

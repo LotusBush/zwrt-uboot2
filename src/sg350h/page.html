@@ -224,7 +224,7 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 <div class="settings-page"><div class="settings-section">
 <h3 class="settings-heading">精简系统镜像</h3>
 <div class="i w"><strong>提示</strong>
-<ul><li>镜像写入 <span data-dev="boot"></span>（<span data-dev="boot_bytes"></span>，mt3 前 2 MiB），为 zxboot 槽镜像（0x1e0 厂商头 + FIT，内含 micro U-Boot）</li><li>只擦写这 2 MiB：原厂 boot（mtd1）与 UBI（ubiconcat0 起点 0x400000）均不受影响</li></ul></div>
+<ul><li id="ubH1">镜像写入 <span data-dev="boot"></span>（<span data-dev="boot_bytes"></span>，mt3 前 2 MiB），为 zxboot 槽镜像（0x1e0 厂商头 + FIT，内含 micro U-Boot）</li><li id="ubH2">只擦写这 2 MiB：原厂 boot（mtd1）与 UBI（ubiconcat0 起点 0x400000）均不受影响</li></ul></div>
 <label class="file"><input id="ubootFile" type="file"><b>选择文件</b><span>未选择文件</span></label>
 </div></div>
 </div>
@@ -564,6 +564,10 @@ async function run(fn,opts){
 /* ── 设备信息与目标 ── */
 async function refreshInfo(){
  INFO=await api('GET','/api/info');
+ if(INFO.boot_mode==='env'){
+  el('ubH1').textContent='镜像写入 others（mt7）0x4300000 起 1 MiB 槽，为 U-Boot legacy uImage（env bootcmd 通过 nand read + bootm 引导）';
+  el('ubH2').textContent='同时更新 mtd1+0x180000 的 env bootcmd（512 KiB，重算 CRC32）；原厂 boot 其余区域与 UBI 均不受影响';
+ }
  if(INFO.protocol!==PROTOCOL)logLine('✘ 页面协议 '+PROTOCOL+' 与设备协议 '+INFO.protocol+' 不一致','err');
  const bd=INFO.board||{};
  text('deviceInfo','机型：'+INFO.model+(bd.ports?'（'+bd.ports+'）':'')+' · SoC：ZX279133 · U-Boot：'+INFO.version+' · RAM / Flash：'+bytes(INFO.ram_bytes)+' / '+bytes(INFO.flash_bytes)+' · 分区 '+(INFO.mtd||[]).length+' 个 · 可用内存：'+bytes(limit('ram_max',0)));

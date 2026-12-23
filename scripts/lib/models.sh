@@ -33,6 +33,8 @@ model_get() {
                 image_name)  echo "SG350H loader" ;;
                 loadaddr)    echo "0x93000000" ;;
                 publish)     echo "sg350h-loader-full" ;;
+                env_image)   echo "sg350h_loader_env.bin" ;;
+                env_publish) echo "sg350h-loader-env" ;;
                 *) return 1 ;;
             esac ;;
         *)

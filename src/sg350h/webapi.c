@@ -336,6 +336,15 @@ static int validate_sg350h_slot(const uint8_t *p, uint32_t len)
 	return 0;
 }
 
+static int validate_legacy_uimage(const uint8_t *p, uint32_t len)
+{
+	if (len < 64 || p[0] != 0x27 || p[1] != 0x05 || p[2] != 0x19 || p[3] != 0x56)
+		return -1;
+	if (wbe32(p + 12) == 0 || 64U + wbe32(p + 12) > len)
+		return -1;
+	return 0;
+}
+
 static int flash_loader(const uint8_t *img, uint32_t len)
 {
 	const struct loader_board *bd = board_get();
@@ -402,14 +411,28 @@ static int do_commit(void)
 
 	if (bw_strcmp(g_w.op, "uboot") == 0) {
 		const struct loader_board *bd = board_get();
-		if (bd->loader_zte_slot &&
-		    validate_sg350h_slot((const uint8_t *)WEB_STAGE_ADDR, g_w.size) != 0) {
-			bsnprintf(msg, sizeof(msg), "镜像格式错误：需要 ZTE slot（0x99999999 头 + 0x1e0 + FIT）");
+		if (bd->loader_zte_slot) {
+			if (validate_sg350h_slot((const uint8_t *)WEB_STAGE_ADDR, g_w.size) != 0) {
+				bsnprintf(msg, sizeof(msg), "镜像格式错误：需要 ZTE slot（0x99999999 头 + 0x1e0 + FIT）");
+				return -1;
+			}
+		} else if (validate_legacy_uimage((const uint8_t *)WEB_STAGE_ADDR, g_w.size) != 0) {
+			bsnprintf(msg, sizeof(msg), "镜像格式错误：需要 U-Boot legacy uImage");
 			return -1;
 		}
 		rc = flash_loader((const uint8_t *)WEB_STAGE_ADDR, g_w.size);
 		if (rc) {
 			bsnprintf(msg, sizeof(msg), "写 loader 失败 (%d)", rc);
+		} else if (bd->loader_env_boot) {
+			char eerr[64];
+			eerr[0] = 0;
+			rc = sg350h_env_set_bootcmd(SG350H_ENV_BOOTCMD, eerr, sizeof(eerr));
+			if (rc)
+				bsnprintf(msg, sizeof(msg), "loader 已写入，但 env 更新失败：%s", eerr);
+			else
+				bsnprintf(msg, sizeof(msg),
+				          "loader 已写入 mt7 并更新 env bootcmd（%u 字节），重启生效",
+				          g_w.size);
 		} else if (bd->has_env_block) {
 			int eret = flash_write_blob(bd->env_phys, bd->env_size,
 			                            bd->env_template, bd->env_template_len,
@@ -560,7 +583,7 @@ static int h_info(struct web_resp *r)
 		jb_printf(&j, ",\"size\":%u,\"erasesize\":%u,\"whole\":false}",
 		          t[i].size, NAND_BLOCK_SIZE);
 	}
-	jb_printf(&j, "],\"board_data\":[]}");
+	jb_printf(&j, "],\"board_data\":[],\"boot_mode\":\"%s\"}", bd->loader_env_boot ? "env" : "kernel");
 
 	r->code = 200;
 	r->ctype = "application/json";

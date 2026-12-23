@@ -37,8 +37,8 @@
 | 源码目录 | `src/g7615/` | `src/sg350h/` |
 | 自己的 Makefile | `src/g7615/Makefile`（`-DSOC_ZX279132`） | `src/sg350h/Makefile`（`-DSOC_ZX279133`） |
 | 镜像 | `loader.uImage`（uImage 封装 standalone，load/entry 0x93000000） | 同（load/entry 0x93000000） |
-| 发布目录 | `/home/work/firmware/g7615-loader-full/` | `/home/work/firmware/sg350h-loader-full/` |
-| 产物 | `loader.uImage` | `sg350h_loader_slot.bin`（ZTE slot 写入版）+ `loader.uImage`（RAM 测试） |
+| 发布目录 | `/home/work/firmware/g7615-loader-full/` | `/home/work/firmware/sg350h-loader-full/`（kernel 槽模式）、`sg350h-loader-env/`（env 引导模式） |
+| 产物 | `loader.uImage` | kernel 槽：`sg350h_loader_slot.bin`；env 模式：`sg350h_loader_env.bin`；均含 `loader.uImage`（RAM 测试） |
 
 ## 加新机型 SOP
 

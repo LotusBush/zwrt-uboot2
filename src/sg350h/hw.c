@@ -716,11 +716,20 @@ static int is_writable_block(uint32_t block)
 {
 	/* SG350H red line: only boot loader slot (others free area), env block,
 	 * kernel1, and the two UBI concat spans are writable. */
+#ifdef SG350H_ENV_BOOT
+	if (block >= SG350H_ENV_REGION_PHYS / NAND_BLOCK_SIZE &&
+	    block < (SG350H_ENV_REGION_PHYS + SG350H_ENV_REGION_SIZE) / NAND_BLOCK_SIZE)
+		return 1;			/* env region 0x180000..0x200000 */
+	if (block >= SG350H_ENV_LOADER_PHYS / NAND_BLOCK_SIZE &&
+	    block < (SG350H_ENV_LOADER_PHYS + SG350H_ENV_LOADER_MAX) / NAND_BLOCK_SIZE)
+		return 1;			/* loader in others (mt7) free area */
+#else
 	if (block == 12U)			/* env 0x180000 */
 		return 1;
 	if (block >= 0x00200000U / NAND_BLOCK_SIZE &&
 	    block <  0x00400000U / NAND_BLOCK_SIZE)
 		return 1;			/* loader slot (mt3 front 2M) */
+#endif
 	if (block >= 0x02200000U / NAND_BLOCK_SIZE &&
 	    block <  0x04200000U / NAND_BLOCK_SIZE)
 		return 1;			/* kernel1 */
@@ -789,10 +798,122 @@ int nand_write_page(uint32_t block, uint32_t page, const uint8_t *buf)
 	return 0;
 }
 
+
+#ifndef SG350H_ENV_BOOT
+int sg350h_env_set_bootcmd(const char *cmd, char *err, uint32_t errlen)
+{
+	(void)cmd; (void)err; (void)errlen; return -1;
+}
+#else
+static uint32_t sg_le32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+	       ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void sg_put_le32(uint8_t *p, uint32_t v)
+{
+	p[0] = (uint8_t)v;
+	p[1] = (uint8_t)(v >> 8);
+	p[2] = (uint8_t)(v >> 16);
+	p[3] = (uint8_t)(v >> 24);
+}
+
+/* Rewrite bootcmd in the SG350H plain U-Boot env (mtd1+0x180000, 512 KiB,
+ * 4-byte LE CRC32 over the remaining 524284 bytes) and write it back.
+ * Returns 0 on success, negative on error. */
+int sg350h_env_set_bootcmd(const char *cmd, char *err, uint32_t errlen)
+{
+	static uint8_t in[SG350H_ENV_REGION_SIZE];
+	static uint8_t out[SG350H_ENV_REGION_SIZE];
+	uint32_t p, outpos, n = SG350H_ENV_REGION_SIZE, i;
+	uint32_t blk0 = SG350H_ENV_REGION_PHYS / NAND_BLOCK_SIZE;
+	uint32_t nblk = SG350H_ENV_REGION_SIZE / NAND_BLOCK_SIZE;
+	int found = 0;
+
+	for (i = 0; i < nblk; i++) {
+		uint32_t pg;
+		for (pg = 0; pg < NAND_PAGES_PER_BLK; pg++) {
+			uint32_t off = (i * NAND_PAGES_PER_BLK + pg) * NAND_PAGE_SIZE;
+			if (nand_read_page(blk0 + i, pg, in + off) != 0) {
+				bsnprintf(err, errlen, "读 env 失败 blk=%u", blk0 + i);
+				return -1;
+			}
+		}
+	}
+	if (sg_le32(in) != crc32_ieee(in + 4, SG350H_ENV_REGION_SIZE - 4)) {
+		bsnprintf(err, errlen, "env CRC 校验失败");
+		return -1;
+	}
+	bw_memset(out, 0, sizeof(out));
+	bw_memset(out + 4, 0, SG350H_ENV_REGION_SIZE - 4);
+	outpos = 4;
+	p = 4;
+	while (p < n && in[p]) {
+		uint32_t s = p, e = p;
+		while (e < n && in[e]) e++;
+		if (!bw_memcmp(in + s, "bootcmd=", 8)) {
+			uint32_t cl = (uint32_t)bw_strlen(cmd);
+			bw_memcpy(out + outpos, "bootcmd=", 8); outpos += 8;
+			bw_memcpy(out + outpos, cmd, cl); outpos += cl;
+			out[outpos++] = 0;
+			found = 1;
+		} else {
+			uint32_t l = e - s + 1;
+			bw_memcpy(out + outpos, in + s, l);
+			outpos += l;
+		}
+		p = e + 1;
+	}
+	if (!found) {
+		uint32_t cl = (uint32_t)bw_strlen(cmd);
+		bw_memcpy(out + outpos, "bootcmd=", 8); outpos += 8;
+		bw_memcpy(out + outpos, cmd, cl); outpos += cl;
+		out[outpos++] = 0;
+	}
+	out[outpos] = 0;
+	out[outpos + 1 < SG350H_ENV_REGION_SIZE ? outpos + 1 : outpos] = 0;
+	sg_put_le32(out, crc32_ieee(out + 4, SG350H_ENV_REGION_SIZE - 4));
+
+	for (i = 0; i < nblk; i++) {
+		if (nand_erase_block(blk0 + i) != 0) {
+			bsnprintf(err, errlen, "擦除 env 块 %u 失败", blk0 + i);
+			return -1;
+		}
+	}
+	for (i = 0; i < nblk; i++) {
+		uint32_t pg;
+		for (pg = 0; pg < NAND_PAGES_PER_BLK; pg++) {
+			uint32_t off = (i * NAND_PAGES_PER_BLK + pg) * NAND_PAGE_SIZE;
+			if (nand_write_page(blk0 + i, pg, out + off) != 0) {
+				bsnprintf(err, errlen, "写 env 失败 blk=%u", blk0 + i);
+				return -1;
+			}
+		}
+	}
+	for (i = 0; i < nblk; i++) {
+		uint32_t pg;
+		for (pg = 0; pg < NAND_PAGES_PER_BLK; pg++) {
+			uint32_t off = (i * NAND_PAGES_PER_BLK + pg) * NAND_PAGE_SIZE;
+			if (nand_read_page(blk0 + i, pg, in + off) != 0 ||
+			    bw_memcmp(in + off, out + off, NAND_PAGE_SIZE) != 0) {
+				bsnprintf(err, errlen, "env 读回校验失败 blk=%u", blk0 + i);
+				return -1;
+			}
+		}
+	}
+	return 0;
+}
+#endif
+
 /* SG350H factory/ZWRT physical partition table (256 MiB, 128 KiB blocks) */
 static const struct mtd_info_entry g_mtd_table_sg350h[] = {
 	{ "boot",           0x0000000U, 0x0200000U },
+#ifdef SG350H_ENV_BOOT
+	{ "loader",         0x4300000U, 0x0100000U },
+#else
 	{ "loader",         0x0200000U, 0x0200000U },
+#endif
 	{ "ubiconcat0",     0x0400000U, 0x1e00000U },
 	{ "kernel1",        0x2200000U, 0x2000000U },
 	{ "others",         0x4200000U, 0x0600000U },

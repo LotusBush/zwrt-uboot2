@@ -82,6 +82,17 @@
 #define SG350H_ENV_PHYS		0x00180000UL
 #define SG350H_ENV_SIZE		0x00020000UL
 #define SG350H_ENV_HDR_LEN	4U
+/* Full U-Boot env region at mtd1+0x180000: 4-byte LE CRC32 + 524284 bytes
+ * of NUL-separated key=value text, zero padded (CONFIG_ENV_SIZE=0x80000). */
+#define SG350H_ENV_REGION_PHYS	0x00180000UL
+#define SG350H_ENV_REGION_SIZE	0x00080000UL
+#ifdef SG350H_ENV_BOOT
+#define SG350H_ENV_LOADER_PHYS	0x04300000UL
+#define SG350H_ENV_LOADER_MAX	0x00100000UL
+#define SG350H_ENV_BOOTCMD	"nand read 0x88000000 0x4300000 0x100000; bootm 0x88000000"
+#else
+#define SG350H_ENV_BOOTCMD	"bootm 0x88000000"
+#endif
 
 #define BOOTWEB_VERSION		"v1.0"
 #define BOOTWEB_MAX_UIMAGE_SIZE	0x40000U
@@ -185,6 +196,7 @@ int nand_block_is_bad(uint32_t block);
 int nand_read_page(uint32_t block, uint32_t page, uint8_t *buf);
 int nand_erase_block(uint32_t block);
 int nand_write_page(uint32_t block, uint32_t page, const uint8_t *buf);
+int sg350h_env_set_bootcmd(const char *cmd, char *err, uint32_t errlen);
 int nand_read_mtd_range(uint32_t mtd_idx, uint32_t offset, uint8_t *out, uint32_t len);
 const struct mtd_info_entry *get_mtd_table(uint32_t *count);
 int hw_is_f7610m0(void);
