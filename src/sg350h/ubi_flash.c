@@ -1494,6 +1494,51 @@ int mtd_restore_partition(uint32_t mtd_idx, const uint8_t *img, size_t img_len,
 	return 0;
 }
 
+/* Streaming full-flash restore: called per uploaded 1 MiB chunk (WEB_CHUNK),
+ * which is aligned to 8 NAND blocks.  Writes only the same writable ranges as
+ * restore_full_selective(), so read-only partitions stay untouched. */
+int restore_full_chunk(uint32_t off, const uint8_t *buf, uint32_t len,
+                       char *msg, size_t msg_sz)
+{
+	static uint8_t pg[NAND_PAGE_SIZE];
+	uint32_t nb, b, p;
+
+	if ((off % NAND_BLOCK_SIZE) || (len % NAND_BLOCK_SIZE)) {
+		bsnprintf(msg, msg_sz, "整片恢复: 块对齐错误 off=0x%x len=0x%x", off, len);
+		return -1;
+	}
+	nb = len / NAND_BLOCK_SIZE;
+	for (b = 0; b < nb; b++) {
+		uint32_t blk = off / NAND_BLOCK_SIZE + b;
+		uint32_t boff = blk * NAND_BLOCK_SIZE;
+		int writable;
+		if (blk >= NAND_TOTAL_BLOCKS)
+			return -1;
+		writable = ((boff >= 0x02200000U && boff < 0x04200000U) ||
+		            (boff >= 0x00200000U && boff < 0x02200000U) ||
+		            (boff >= 0x04c00000U && boff < 0x0ff00000U));
+		if (!writable)
+			continue;
+		if (nand_block_is_bad(blk))
+			continue;
+		if (nand_erase_block(blk) != 0) {
+			bsnprintf(msg, msg_sz, "整片恢复: 擦除物理块 %u 失败", blk);
+			return -1;
+		}
+		for (p = 0; p < NAND_PAGES_PER_BLK; p++) {
+			const uint8_t *src = buf + b * NAND_BLOCK_SIZE + p * NAND_PAGE_SIZE;
+			if (is_page_all_ff(src))
+				continue;
+			bw_memcpy(pg, src, NAND_PAGE_SIZE);
+			if (nand_write_page(blk, p, pg) != 0) {
+				bsnprintf(msg, msg_sz, "整片恢复: 写入 %u:%u 失败", blk, p);
+				return -1;
+			}
+		}
+	}
+	return 0;
+}
+
 int restore_full_selective(const uint8_t *img, size_t img_len,
                            const uint8_t *dtb, uint32_t dtb_len,
                            char *msg, size_t msg_sz)

@@ -486,17 +486,18 @@ static int do_commit(void)
 			}
 		}
 	} else if (bw_strcmp(g_w.op, "nand") == 0) {
-		/* Full stock backup upload: write back ONLY the DTB writable
-		 * partitions (kernel + ubi); read-only regions are skipped. */
-		static uint8_t cur_dtb[0x8000];
-		uint32_t dl = 0;
-		if (load_current_dtb(cur_dtb, sizeof(cur_dtb), &dl) != 0) {
+		/* Streaming full restore: chunks were written directly to NAND
+		 * by h_write_chunk()/restore_full_chunk(), only writable
+		 * partitions; verify the full image arrived. */
+		if (g_w.next != g_w.size || g_w.size != board_get()->flash_size) {
+			bsnprintf(msg, sizeof(msg), "整片恢复: 上传不完整 (%u/%u)",
+			          g_w.next, g_w.size);
 			rc = -1;
-			bsnprintf(msg, sizeof(msg), "整片恢复: 读不到当前固件 DTB");
 		} else {
-			rc = restore_full_selective((const uint8_t *)WEB_STAGE_ADDR,
-			                            g_w.size, cur_dtb, dl,
-			                            msg, sizeof(msg));
+			ubi_invalidate_cache();
+			bsnprintf(msg, sizeof(msg),
+			          "整片恢复完成: 仅回写可写分区（流式，%u 字节）",
+			          g_w.size);
 		}
 	} else if (bw_strcmp(g_w.op, "ram") == 0) {
 		/* staged image at WEB_STAGE_ADDR: boot it directly */
@@ -682,12 +683,17 @@ static int h_write_open(const char *body, struct web_resp *r)
 		r->len = 28;
 		return 1;
 	}
-	if (size > WEB_STAGE_MAX) {
-		r->code = 400;
-		r->ctype = "application/json";
-		r->body = (const uint8_t *)"{\"error\":\"image too large\"}";
-		r->len = 25;
-		return 1;
+	{
+		uint32_t maxsz = WEB_STAGE_MAX;
+		if (bw_strcmp(op, "nand") == 0)	/* streaming full restore */
+			maxsz = board_get()->flash_size;
+		if (size > maxsz) {
+			r->code = 400;
+			r->ctype = "application/json";
+			r->body = (const uint8_t *)"{\"error\":\"image too large\"}";
+			r->len = 25;
+			return 1;
+		}
 	}
 
 	bw_memset(&g_w, 0, sizeof(g_w));
@@ -750,7 +756,22 @@ static int h_write_chunk(const char *path, const uint8_t *body, uint32_t body_le
 		r->len = 30;
 		return 1;
 	}
-	bw_memcpy((void *)(WEB_STAGE_ADDR + off), body, body_len);
+	if (bw_strcmp(g_w.op, "nand") == 0) {
+		char err[96];
+		err[0] = 0;
+		if (restore_full_chunk(off, body, body_len, err, sizeof(err)) != 0) {
+			uint32_t n = (uint32_t)bw_strlen(err);
+			r->code = 500;
+			r->ctype = "application/json";
+			bsnprintf(g_json, sizeof(g_json), "{\"error\":\"%s\"}", err[0] ? err : "restore failed");
+			r->body = (const uint8_t *)g_json;
+			r->len = (uint32_t)bw_strlen(g_json);
+			(void)n;
+			return 1;
+		}
+	} else {
+		bw_memcpy((void *)(WEB_STAGE_ADDR + off), body, body_len);
+	}
 	g_w.next += body_len;
 
 	bsnprintf(g_json, sizeof(g_json), "{\"job\":0}");
