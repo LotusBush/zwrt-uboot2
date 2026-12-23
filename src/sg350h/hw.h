@@ -196,6 +196,7 @@ int nand_block_is_bad(uint32_t block);
 int nand_read_page(uint32_t block, uint32_t page, uint8_t *buf);
 int nand_erase_block(uint32_t block);
 int nand_write_page(uint32_t block, uint32_t page, const uint8_t *buf);
+int sg350h_env_get_bootcmd(char *out, uint32_t outlen);
 int sg350h_env_set_bootcmd(const char *cmd, char *err, uint32_t errlen);
 int nand_read_mtd_range(uint32_t mtd_idx, uint32_t offset, uint8_t *out, uint32_t len);
 const struct mtd_info_entry *get_mtd_table(uint32_t *count);

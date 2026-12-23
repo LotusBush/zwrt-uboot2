@@ -412,6 +412,18 @@ static int do_commit(void)
 	if (bw_strcmp(g_w.op, "uboot") == 0) {
 		const struct loader_board *bd = board_get();
 		if (bd->loader_zte_slot) {
+			char bc[128];
+			if (sg350h_env_get_bootcmd(bc, sizeof(bc)) != 0) {
+				bsnprintf(msg, sizeof(msg),
+				          "无法读取 env bootcmd（env 区 CRC 错误？），未写入");
+				return -1;
+			}
+			if (bw_strcmp(bc, "zxboot") != 0) {
+				bsnprintf(msg, sizeof(msg),
+				          "env bootcmd=\"%s\"，kernel 槽模式需要 bootcmd=zxboot；未写入（请先在 zxboot 控制台 setenv bootcmd zxboot; saveenv）",
+				          bc);
+				return -1;
+			}
 			if (validate_sg350h_slot((const uint8_t *)WEB_STAGE_ADDR, g_w.size) != 0) {
 				bsnprintf(msg, sizeof(msg), "镜像格式错误：需要 ZTE slot（0x99999999 头 + 0x1e0 + FIT）");
 				return -1;

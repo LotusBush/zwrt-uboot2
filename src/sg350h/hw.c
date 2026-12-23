@@ -799,18 +799,60 @@ int nand_write_page(uint32_t block, uint32_t page, const uint8_t *buf)
 }
 
 
-#ifndef SG350H_ENV_BOOT
-int sg350h_env_set_bootcmd(const char *cmd, char *err, uint32_t errlen)
-{
-	(void)cmd; (void)err; (void)errlen; return -1;
-}
-#else
 static uint32_t sg_le32(const uint8_t *p)
 {
 	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
 	       ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
+static int sg_env_read(uint8_t *buf)
+{
+	uint32_t blk0 = SG350H_ENV_REGION_PHYS / NAND_BLOCK_SIZE;
+	uint32_t nblk = SG350H_ENV_REGION_SIZE / NAND_BLOCK_SIZE;
+	uint32_t i;
+
+	for (i = 0; i < nblk; i++) {
+		uint32_t pg;
+		for (pg = 0; pg < NAND_PAGES_PER_BLK; pg++) {
+			uint32_t off = (i * NAND_PAGES_PER_BLK + pg) * NAND_PAGE_SIZE;
+			if (nand_read_page(blk0 + i, pg, buf + off) != 0)
+				return -1;
+		}
+	}
+	if (sg_le32(buf) != crc32_ieee(buf + 4, SG350H_ENV_REGION_SIZE - 4))
+		return -1;
+	return 0;
+}
+
+/* Read bootcmd from the vendor env (read-only). Returns 0 if found. */
+int sg350h_env_get_bootcmd(char *out, uint32_t outlen)
+{
+	static uint8_t env[SG350H_ENV_REGION_SIZE];
+	uint32_t p = 4, n = SG350H_ENV_REGION_SIZE;
+
+	if (sg_env_read(env) != 0)
+		return -1;
+	while (p < n && env[p]) {
+		uint32_t e = p;
+		while (e < n && env[e]) e++;
+		if (!bw_memcmp(env + p, "bootcmd=", 8)) {
+			uint32_t l = e - (p + 8);
+			if (l >= outlen) l = outlen - 1;
+			bw_memcpy(out, env + p + 8, l);
+			out[l] = 0;
+			return 0;
+		}
+		p = e + 1;
+	}
+	return -1;
+}
+
+#ifndef SG350H_ENV_BOOT
+int sg350h_env_set_bootcmd(const char *cmd, char *err, uint32_t errlen)
+{
+	(void)cmd; (void)err; (void)errlen; return -1;
+}
+#else
 static void sg_put_le32(uint8_t *p, uint32_t v)
 {
 	p[0] = (uint8_t)v;
