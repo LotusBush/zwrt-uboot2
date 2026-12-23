@@ -716,16 +716,14 @@ static int is_writable_block(uint32_t block)
 {
 	/* SG350H red line: only boot loader slot (others free area), env block,
 	 * kernel1, and the two UBI concat spans are writable. */
-#ifdef SG350H_ENV_BOOT
 	if (block >= SG350H_ENV_REGION_PHYS / NAND_BLOCK_SIZE &&
 	    block < (SG350H_ENV_REGION_PHYS + SG350H_ENV_REGION_SIZE) / NAND_BLOCK_SIZE)
 		return 1;			/* env region 0x180000..0x200000 */
+#ifdef SG350H_ENV_BOOT
 	if (block >= SG350H_ENV_LOADER_PHYS / NAND_BLOCK_SIZE &&
 	    block < (SG350H_ENV_LOADER_PHYS + SG350H_ENV_LOADER_MAX) / NAND_BLOCK_SIZE)
 		return 1;			/* loader in others (mt7) free area */
 #else
-	if (block == 12U)			/* env 0x180000 */
-		return 1;
 	if (block >= 0x00200000U / NAND_BLOCK_SIZE &&
 	    block <  0x00400000U / NAND_BLOCK_SIZE)
 		return 1;			/* loader slot (mt3 front 2M) */
@@ -847,12 +845,6 @@ int sg350h_env_get_bootcmd(char *out, uint32_t outlen)
 	return -1;
 }
 
-#ifndef SG350H_ENV_BOOT
-int sg350h_env_set_bootcmd(const char *cmd, char *err, uint32_t errlen)
-{
-	(void)cmd; (void)err; (void)errlen; return -1;
-}
-#else
 static void sg_put_le32(uint8_t *p, uint32_t v)
 {
 	p[0] = (uint8_t)v;
@@ -946,7 +938,6 @@ int sg350h_env_set_bootcmd(const char *cmd, char *err, uint32_t errlen)
 	}
 	return 0;
 }
-#endif
 
 /* SG350H factory/ZWRT physical partition table (256 MiB, 128 KiB blocks) */
 static const struct mtd_info_entry g_mtd_table_sg350h[] = {

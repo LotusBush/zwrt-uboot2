@@ -419,10 +419,16 @@ static int do_commit(void)
 				return -1;
 			}
 			if (bw_strcmp(bc, "zxboot") != 0) {
-				bsnprintf(msg, sizeof(msg),
-				          "env bootcmd=\"%s\"，kernel 槽模式需要 bootcmd=zxboot；未写入（请先在 zxboot 控制台 setenv bootcmd zxboot; saveenv）",
-				          bc);
-				return -1;
+				char eerr[64];
+				eerr[0] = 0;
+				if (sg350h_env_set_bootcmd("zxboot", eerr, sizeof(eerr)) != 0) {
+					bsnprintf(msg, sizeof(msg),
+					          "env bootcmd=\"%s\"，修正回 zxboot 失败：%s",
+					          bc, eerr);
+					return -1;
+				}
+				bprintf("[ENV] bootcmd \"%s\" -> zxboot\n", bc);
+				log_add("env bootcmd 已修正为 zxboot\n");
 			}
 			if (validate_sg350h_slot((const uint8_t *)WEB_STAGE_ADDR, g_w.size) != 0) {
 				bsnprintf(msg, sizeof(msg), "镜像格式错误：需要 ZTE slot（0x99999999 头 + 0x1e0 + FIT）");
