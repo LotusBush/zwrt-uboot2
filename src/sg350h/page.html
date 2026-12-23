@@ -575,7 +575,7 @@ async function refreshInfo(){
  applyDevice();targetsKey='';
 }
 function allTargets(){
- const list=(INFO.mtd||[]).map(v=>({kind:'mtd',name:v.name,size:v.size,whole:v.whole}));
+ const list=(INFO.mtd||[]).map(v=>({kind:'mtd',name:v.name,size:v.size,whole:v.whole,writable:v.writable}));
  const u=STATUS.ubi||{};
  if(u.attached)(u.volumes||[]).forEach(v=>list.push({kind:'ubi',name:v.name,size:v.size,reserved:v.reserved}));
  return list;
@@ -588,7 +588,7 @@ function renderTargets(){
  for(const id of ['backupTarget','writeTarget']){
   const prev=el(id).value;el(id).replaceChildren();
   list.forEach(v=>{
-   if(id==='writeTarget'&&(v.whole))return;
+   if(id==='writeTarget'&&(v.whole||v.writable===false))return;
    const o=document.createElement('option');o.value=key(v);
    o.textContent=(v.whole?'整片 Flash':v.name)+' · '+(v.kind==='ubi'?'UBI':'MTD')+' · '+bytes(v.kind==='ubi'&&id==='writeTarget'?v.reserved:v.size);
    el(id).appendChild(o);

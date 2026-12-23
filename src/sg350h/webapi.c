@@ -597,10 +597,20 @@ static int h_info(struct web_resp *r)
 	          "\"ubi\":\"ubi\",\"fit\":\"kernel\",\"overlay\":\"rootfs_data\"},");
 	jb_printf(&j, "\"mtd\":[");
 	for (i = 0; i < cnt; i++) {
+		uint32_t a = t[i].offset, b = a + t[i].size;
+		int wr = 0;
+		if (a == bd->loader_phys && b == a + bd->loader_max)
+			wr = 1;
+		else if (a == 0x00400000U && b == 0x02200000U) /* ubiconcat0 */
+			wr = 1;
+		else if (a == 0x02200000U && b == 0x04200000U) /* kernel1 */
+			wr = 1;
+		else if (a == 0x04c00000U && b == 0x0ff00000U) /* ubiconcat1 */
+			wr = 1;
 		jb_printf(&j, "%s{\"name\":", i ? "," : "");
 		jb_str(&j, t[i].name);
-		jb_printf(&j, ",\"size\":%u,\"erasesize\":%u,\"whole\":false}",
-		          t[i].size, NAND_BLOCK_SIZE);
+		jb_printf(&j, ",\"size\":%u,\"erasesize\":%u,\"whole\":false,\"writable\":%s}",
+		          t[i].size, NAND_BLOCK_SIZE, wr ? "true" : "false");
 	}
 	jb_printf(&j, "],\"board_data\":[],\"boot_mode\":\"%s\"}", bd->loader_env_boot ? "env" : "kernel");
 
