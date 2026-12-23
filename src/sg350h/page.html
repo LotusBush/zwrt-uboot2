@@ -204,7 +204,7 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 <div class="card-main">
 <div class="sysinfo" id="deviceInfo">正在读取设备信息…</div>
 <div class="i w"><strong>ZWRT 一键刷机</strong>
-<ul><li>上传 ZWRT <b>squashfs-sysupgrade.tar</b>：kernel FIT 写入固定 <b>kernel1 0x2200000</b>（32M），root squashfs 写入 <b>UBI</b>（ubiconcat0 0x400000 30M + ubiconcat1 0x4c00000 179M，共 209M）；只读分区一律拒绝写入</li><li>刷机流程会自行重建 UBI 卷布局（dynamic rootfs + rootfs_data）；首次安装也可先在「UBI 管理」重建</li></ul></div>
+<ul><li>上传 ZWRT <b>squashfs-sysupgrade.tar</b>：kernel FIT 写入固定 <b>kernel1 0x2200000</b>（32M），root squashfs 写入 <b>UBI</b>（ubiconcat0 0x400000 30M + ubiconcat1 0x4c00000 179M，共 209M）；只读分区一律拒绝写入</li><li>刷机前会检查 UBI：未创建则自动创建，已创建则直接使用；写入 dynamic rootfs + rootfs_data 卷布局</li></ul></div>
 <div class="settings-page"><div class="settings-section">
 <h3 class="settings-heading">ZWRT sysupgrade 固件</h3>
 <p class="settings-help">整包先在内存解析 tar：kernel FIT 写 0x2200000（32M，ZTE slot 0x1e0 + FIT），root squashfs 写入 UBI（ubiconcat0 0x400000 30M + ubiconcat1 0x4c00000 179M）的 rootfs 卷，剩余空间建 rootfs_data；只读分区（boot、env、parameter tags、others、GN25L95）绝不触碰。</p>

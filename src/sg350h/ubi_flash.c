@@ -761,6 +761,26 @@ int ubi_rebuild_partition(char *msg_buf, size_t msg_sz)
 				  msg_buf, msg_sz);
 }
 
+/* Firmware flashing rule: check whether UBI is already formatted; if not,
+ * create it automatically; if it already exists, keep/use it as is. */
+static int su_ensure_ubi(char *msg, size_t sz)
+{
+	int ready = 0;
+	char uem[160];
+
+	ubi_get_status(&ready, NULL, NULL, NULL, NULL);
+	if (ready)
+		return 0;
+	bprintf("[SG350H] UBI not created, auto creating...\n");
+	if (ubi_rebuild_region(SG350H_UBI0_START_BLK, UBI_PART_NR_BLKS,
+	                       uem, sizeof(uem)) != 0) {
+		bsnprintf(msg, sz, "%s", uem);
+		return -1;
+	}
+	ubi_invalidate_cache();
+	return 0;
+}
+
 int flash_raw_ubi_region(uint32_t start_blk, uint32_t nr_blks,
 			 const uint8_t *ubi, size_t ubi_len,
 			 char *msg_buf, size_t msg_sz)
@@ -905,12 +925,12 @@ static int flash_raw_ubi_to_part(const uint8_t *ubi, size_t ubi_len,
 
 int mtd8_flash_image(const uint8_t *img, size_t img_len, char *msg_buf, size_t msg_sz)
 {
-	int ubi_ready = 0;
-
-	ubi_get_status(&ubi_ready, NULL, NULL, NULL, NULL);
-	if (!ubi_ready) {
-		bsnprintf(msg_buf, msg_sz, "首次刷机请先点击「重建 UBI」，完成后再上传固件刷机");
-		return -1;
+	{
+		char umsg[160];
+		if (su_ensure_ubi(umsg, sizeof(umsg)) != 0) {
+			bsnprintf(msg_buf, msg_sz, "自动创建 UBI 失败: %s", umsg);
+			return -1;
+		}
 	}
 
 	if (img_len >= 512 && be32_r(img) == UBI_EC_MAGIC) {
@@ -1399,6 +1419,13 @@ int flash_sysupgrade_dynamic(const uint8_t *tar, size_t tar_len,
 	if (kern_len > k_size) {
 		bsnprintf(msg_buf, msg_sz, "kernel 超出分区");
 		return -1;
+	}
+	{
+		char umsg[160];
+		if (su_ensure_ubi(umsg, sizeof(umsg)) != 0) {
+			bsnprintf(msg_buf, msg_sz, "自动创建 UBI 失败: %s", umsg);
+			return -1;
+		}
 	}
 	if (su_flash_raw(k_off / NAND_BLOCK_SIZE, k_size / NAND_BLOCK_SIZE,
 	                 kern_ptr, (uint32_t)kern_len, msg_buf, msg_sz) != 0)
