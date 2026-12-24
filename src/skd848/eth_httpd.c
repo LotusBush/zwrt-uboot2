@@ -17,23 +17,24 @@ static void process_eth_frame(int port, const uint8_t *pkt, uint32_t len);
 
 /* ---------- Physical memory layout for PP (0x80000000 .. 0x9cc00000) ---------- */
 #define BW_NR_PORTS		4
-#define BW_BP_NORMAL_NUM	12288U
+#define BW_BP_NORMAL_NUM	2048U
 #define BW_BP_JUMBO_NUM		512U
 #define BW_BP_STRIDE		0x800U
 #define BW_PKT_HEADROOM		0x10U
 #define BW_RX_RING_DEPTH	4096U
 #define BW_TX_RING_DEPTH	1024U
 
-/* Pool: 12800 buffers x 0x800 = 25 MiB at 0x80000000; ring area at
- * 0x81900000: RX 16*4096*16B = 1 MiB, TX0/TX1 1024*32B each, BP tables. */
+/* PP memory layout identical to sg350h/g7615 (proven-good geometry):
+ * 2048 normal BP x 0x800 at 0x80000000, POOL1 at 0x80400000,
+ * RX rings 0x80500000, TX0/TX1 ring, BP tables at 0x80620000. */
 #define POOL0_PA		0x80000000UL
-#define POOL1_PA		(POOL0_PA + (uintptr_t)BW_BP_NORMAL_NUM * BW_BP_STRIDE)
-#define RX_RINGS_PA		0x81900000UL
-#define TX0_PA			0x81a00000UL
-#define TX1_PA			0x81a10000UL
-#define BP_TBL0_PA		0x81a20000UL
-#define BP_TBL1_PA		0x81a22000UL
-#define PP_MEM_TOTAL		0x01a30000UL
+#define POOL1_PA		0x80400000UL
+#define RX_RINGS_PA		0x80500000UL
+#define TX0_PA			0x80600000UL
+#define TX1_PA			0x80610000UL
+#define BP_TBL0_PA		0x80620000UL
+#define BP_TBL1_PA		0x80622000UL
+#define PP_MEM_TOTAL		0x00630000UL
 
 /* PP register offsets */
 #define PP_BP_TBL0_PA		0x00e8U
@@ -297,8 +298,6 @@ static void usch_write_ram(uint32_t ramid, uint32_t addr, uint32_t d0)
 static int bmu_alloc_bp(void)
 {
 	uint32_t i, v;
-	if ((pp_r(PP_BMU_FREE_CNT0) & 0x3fffU) <= 0x190U)
-		return -1;
 	pp_w(PP_BMU_ALLOC_KICK, 1U);
 	for (i = 0; i < 4000U; i++) {
 		if (!(pp_r(PP_BMU_ALLOC_KICK) & 1U))
@@ -541,7 +540,7 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 	pp_w(PP_BMU_EN, 0U);
 	pp_w(PP_BMU_CFG0, 0x0104c040U);
 	pp_w(PP_BMU_CFG1, 0x0104c040U);
-	pp_w(PP_BMU_LIMIT0, 0x017fU);
+	pp_w(PP_BMU_LIMIT0, 0x003fU);
 	pp_w(PP_BMU_LIMIT1, 0x000fU);
 
 	for (i = 0; i < BW_BP_NORMAL_NUM; i++)
