@@ -420,11 +420,19 @@ static int do_commit(void)
 		const struct loader_board *bd = board_get();
 		if (bd->loader_zte_slot) {
 			if (validate_skd848_slot((const uint8_t *)WEB_STAGE_ADDR, g_w.size) != 0) {
-				bsnprintf(msg, sizeof(msg), "镜像格式错误：需要 ZTE slot（0x99999999 头 + 0x1e0 + FIT）");
+				const uint8_t *p = (const uint8_t *)WEB_STAGE_ADDR;
+				bsnprintf(msg, sizeof(msg),
+				          "镜像格式错误：需 ZTE slot (magic=%02x%02x%02x%02x hdr=%08x tot=%u len=%u fit=%u hcrc=%08x/%08x)",
+				          p[0], p[1], p[2], p[3],
+				          wle32(p + 0x5c), wle32(p + 0x54), g_w.size,
+				          wle32(p + 0x58), wle32(p + 0x118),
+				          crc32_ieee(p + 0x14, 0x118 - 0x14));
+				bsnprintf(g_commit_msg, sizeof(g_commit_msg), "%s", msg);
 				return -1;
 			}
 		} else if (validate_legacy_uimage((const uint8_t *)WEB_STAGE_ADDR, g_w.size) != 0) {
 			bsnprintf(msg, sizeof(msg), "镜像格式错误：需要 U-Boot legacy uImage");
+			bsnprintf(g_commit_msg, sizeof(g_commit_msg), "%s", msg);
 			return -1;
 		}
 		rc = flash_loader((const uint8_t *)WEB_STAGE_ADDR, g_w.size);
