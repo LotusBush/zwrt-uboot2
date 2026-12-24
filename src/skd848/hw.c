@@ -368,8 +368,32 @@ void gpio_set_output(uint32_t pin, int high)
 
 void led_set(uint32_t pin, int on)
 {
-	/* SKD848 LEDs are active-low direct GPIOs (on = drive low). */
-	gpio_set_output(pin, on ? 0 : 1);
+	/* SKD848 LEDs are active-low direct GPIOs (on = drive low).
+	 * 2026-12-24: do not touch DIR here. The board's boot chain leaves the
+	 * LED pads as inputs (high-Z, lamps off); writing INTO OUT_SET/OUT_CLR
+	 * is harmless and, if a rail already drives the pad as output, flips it
+	 * without disturbing the direction bit other firmware relies on. */
+	uint32_t b = pin >> 4;
+	uint32_t m = 1U << (pin & 15U);
+
+	if (on)
+		mmio_w32(GPIO_OUT_CLR(b), m);
+	else
+		mmio_w32(GPIO_OUT_SET(b), m);
+}
+
+void led_dbg_dump(uint32_t pin)
+{
+	uint32_t b = pin >> 4;
+	uint32_t m = 1U << (pin & 15U);
+	uint32_t dir = mmio_r32(GPIO_DIR(b));
+	uint32_t in = mmio_r32(GPIO_IN_VAL(b));
+	uint32_t set = mmio_r32(GPIO_OUT_SET(b));
+	uint32_t clr = mmio_r32(GPIO_OUT_CLR(b));
+	bprintf("[LED] pin=%u bank=%u bit=%u dir=%s in=%s out_set=%s out_clr=%s\n",
+	        pin, b, pin & 15U,
+	        (dir & m) ? "OUT" : "IN", (in & m) ? "1" : "0",
+	        (set & m) ? "1" : "0", (clr & m) ? "1" : "0");
 }
 
 /* ZX279133 WDT0 feed (same register semantics as the old U-Boot reset code).

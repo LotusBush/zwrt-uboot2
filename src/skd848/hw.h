@@ -183,6 +183,7 @@ void gpio_config_input(uint32_t pin);
 int recovery_button_pressed(void);
 void gpio_set_output(uint32_t pin, int high);
 void led_set(uint32_t pin, int on);
+void led_dbg_dump(uint32_t pin);
 void soc_reset(void);
 
 uint32_t crc32_ieee(const void *data, size_t len);

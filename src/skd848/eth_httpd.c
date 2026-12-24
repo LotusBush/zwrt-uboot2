@@ -1745,9 +1745,12 @@ static void web_leds_flash(void)
 {
 	uint64_t t0 = get_time_ms();
 	int phase = -1;
+	unsigned i, n = sizeof(g_panel_leds) / sizeof(g_panel_leds[0]);
+
+	for (i = 0; i < n; i++)
+		led_dbg_dump(g_panel_leds[i]);
 
 	{
-	unsigned i, n = sizeof(g_panel_leds) / sizeof(g_panel_leds[0]);
 	for (;;) {
 		uint64_t dt = get_time_ms() - t0;
 		int p = (int)((dt / 200ULL) & 1ULL);
