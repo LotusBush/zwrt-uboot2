@@ -1069,7 +1069,12 @@ struct tcp_conn {
 	uint32_t rx_content_len;
 	uint32_t rx_body_got;
 	uint32_t rx_ooo;          /* out-of-order/duplicate data segments */
+	uint32_t rx_dup;          /* retransmitted (seq < rcv_nxt) */
+	uint32_t rx_fut;          /* future out-of-order (seq > rcv_nxt) */
 	uint32_t rx_segs;         /* data segments accepted in this request */
+	uint32_t rx_bytes;        /* payload bytes accepted */
+	struct { uint32_t seq; uint16_t len; uint8_t data[1500]; } ooo[8];
+	uint8_t ooo_cnt;
 
 	/* HTTP Response state */
 	char resp_hdr[384];
@@ -1339,8 +1344,8 @@ static void dispatch_http_request(struct tcp_conn *c)
 	uint32_t body_len = c->rx_content_len;
 
 	if (c->rx_is_upload && body_len >= 65536U)
-		bprintf("[UPL] done len=%u segs=%u ooo=%u next=%u\n",
-		        body_len, c->rx_segs, c->rx_ooo, c->rx_body_got);
+		bprintf("[UPL] done len=%u segs=%u ooo=%u dup=%u fut=%u bytes=%u next=%u\n",
+		        body_len, c->rx_segs, c->rx_ooo, c->rx_dup, c->rx_fut, c->rx_bytes, c->rx_body_got);
 
 	while (i < c->rx_hdr_len && req[i] != ' ' && j + 1 < sizeof(method))
 		method[j++] = req[i++];
@@ -1434,6 +1439,80 @@ static void conn_free(struct tcp_conn *c, int complete)
 		webapi_backup_stream_end(complete);
 	}
 	c->state = TS_FREE;
+}
+
+/* Feed one in-order TCP data segment (after the IP/TCP headers already parsed)
+ * into the HTTP parser/upload buffer. */
+static void tcp_accept_data(struct tcp_conn *c, const uint8_t *payload, uint32_t dlen)
+{
+	c->rcv_nxt += dlen;
+	if (!c->rx_hdr_done) {
+		uint32_t cp = dlen;
+		if (c->rx_hdr_len + cp > sizeof(c->rx_hdr) - 1U)
+			cp = sizeof(c->rx_hdr) - 1U - c->rx_hdr_len;
+		if (cp) {
+			bw_memcpy(c->rx_hdr + c->rx_hdr_len, payload, cp);
+			c->rx_hdr_len += cp;
+		}
+		parse_http_headers(c);
+		if (c->rx_hdr_done && c->rx_is_upload && cp < dlen &&
+		    c->rx_body_got < c->rx_content_len) {
+			uint32_t rem_seg = dlen - cp;
+			uint32_t rem_body = c->rx_content_len - c->rx_body_got;
+			uint32_t bcp = (rem_seg > rem_body) ? rem_body : rem_seg;
+			bw_memcpy((void *)(UPLOAD_BUF_ADDR + c->rx_body_got),
+				  payload + cp, bcp);
+			c->rx_body_got += bcp;
+			c->rx_segs++;
+			c->rx_bytes += bcp;
+			if (c->rx_body_got >= c->rx_content_len) {
+				tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
+				dispatch_http_request(c);
+			}
+		}
+		if (c->rx_hdr_done && !c->resp_active)
+			tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
+	} else if (c->rx_is_upload && c->rx_body_got < c->rx_content_len) {
+		uint32_t rem = c->rx_content_len - c->rx_body_got;
+		uint32_t cp = (dlen > rem) ? rem : dlen;
+		bw_memcpy((void *)(UPLOAD_BUF_ADDR + c->rx_body_got), payload, cp);
+		c->rx_body_got += cp;
+		c->rx_segs++;
+		c->rx_bytes += cp;
+		if ((c->rx_segs & 1U) == 0U || c->rx_body_got >= c->rx_content_len)
+			tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
+		if (c->rx_body_got >= c->rx_content_len)
+			dispatch_http_request(c);
+	} else {
+		tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
+	}
+}
+
+/* Drain out-of-order segments that became contiguous after an in-order accept. */
+static void tcp_accept_ooo(struct tcp_conn *c)
+{
+	for (;;) {
+		int k, found = -1;
+		for (k = 0; k < c->ooo_cnt; k++) {
+			if (c->ooo[k].seq == c->rcv_nxt) {
+				found = k;
+				break;
+			}
+		}
+		if (found < 0)
+			break;
+		{
+			uint32_t dl = c->ooo[found].len;
+			uint8_t tmp[1500];
+			bw_memcpy(tmp, c->ooo[found].data, dl);
+			while (found + 1 < c->ooo_cnt) {
+				c->ooo[found] = c->ooo[found + 1];
+				found++;
+			}
+			c->ooo_cnt--;
+			tcp_accept_data(c, tmp, dl);
+		}
+	}
 }
 
 static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
@@ -1548,47 +1627,33 @@ static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
 	if (dlen > 0) {
 		const uint8_t *payload = tcp + hlen;
 		if (seq == c->rcv_nxt) {
-			c->rcv_nxt += dlen;
-			if (!c->rx_hdr_done) {
-				uint32_t cp = dlen;
-				if (c->rx_hdr_len + cp > sizeof(c->rx_hdr) - 1U)
-					cp = sizeof(c->rx_hdr) - 1U - c->rx_hdr_len;
-				if (cp) {
-					bw_memcpy(c->rx_hdr + c->rx_hdr_len, payload, cp);
-					c->rx_hdr_len += cp;
-				}
-				parse_http_headers(c);
-				if (c->rx_hdr_done && c->rx_is_upload && cp < dlen &&
-				    c->rx_body_got < c->rx_content_len) {
-					uint32_t rem_seg = dlen - cp;
-					uint32_t rem_body = c->rx_content_len - c->rx_body_got;
-					uint32_t bcp = (rem_seg > rem_body) ? rem_body : rem_seg;
-					bw_memcpy((void *)(UPLOAD_BUF_ADDR + c->rx_body_got),
-						  payload + cp, bcp);
-					c->rx_body_got += bcp;
-					if (c->rx_body_got >= c->rx_content_len) {
-						tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
-						dispatch_http_request(c);
+			tcp_accept_data(c, payload, dlen);
+			tcp_accept_ooo(c);
+		} else {
+			/* Out of order or duplicate. Buffer future upload segments in a
+			 * tiny reassembly list; never respond with dupACK storms — for
+			 * duplicates ACK is free, future segments just get one dupACK. */
+			c->rx_ooo++;
+			if ((int32_t)(seq - c->rcv_nxt) < 0) {
+				c->rx_dup++;
+				tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
+			} else {
+				c->rx_fut++;
+				if (c->rx_is_upload && c->rx_body_got < c->rx_content_len &&
+				    dlen <= 1500U) {
+					int k, dup = 0;
+					for (k = 0; k < c->ooo_cnt; k++)
+						if (c->ooo[k].seq == seq && c->ooo[k].len == dlen)
+							dup = 1;
+					if (!dup && c->ooo_cnt < 8) {
+						c->ooo[c->ooo_cnt].seq = seq;
+						c->ooo[c->ooo_cnt].len = (uint16_t)dlen;
+						bw_memcpy(c->ooo[c->ooo_cnt].data, payload, dlen);
+						c->ooo_cnt++;
 					}
 				}
-				if (c->rx_hdr_done && !c->resp_active)
-					tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
-			} else if (c->rx_is_upload && c->rx_body_got < c->rx_content_len) {
-				uint32_t rem = c->rx_content_len - c->rx_body_got;
-				uint32_t cp = (dlen > rem) ? rem : dlen;
-				bw_memcpy((void *)(UPLOAD_BUF_ADDR + c->rx_body_got), payload, cp);
-				c->rx_body_got += cp;
-				c->rx_segs++;
-				tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
-				if (c->rx_body_got >= c->rx_content_len)
-					dispatch_http_request(c);
-			} else {
 				tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
 			}
-		} else {
-			/* Out-of-order or duplicate segment: ACK current rcv_nxt immediately */
-			c->rx_ooo++;
-			tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
 		}
 	}
 
