@@ -159,6 +159,7 @@ static uint32_t g_tx1_idx;
 static uint32_t g_tx1_inflight;
 static uint32_t g_bmu_credit;
 static uint32_t g_dbg_rxq, g_dbg_rxdrop, g_dbg_txdrop;
+static uint32_t g_dbg_qcnt[8];
 
 /* ---------- MDIO / SMAC / Switch / PP init ---------- */
 static int mdio_read_reg(int addr, int reg)
@@ -1757,6 +1758,7 @@ static void eth_poll_rx(void)
 		uint32_t pon_cnt = (reg >> 16) & 0xffffU;
 		uint32_t sw_cnt = reg & 0xffffU;
 		g_dbg_rxq += sw_cnt;
+		if (q < 8) g_dbg_qcnt[q] += sw_cnt;
 
 		if (pon_cnt) {
 			struct pp_rx_desc *ring = (struct pp_rx_desc *)
@@ -1915,8 +1917,10 @@ static void skd848_dbg_line(void)
 	int bmsr, bmcr;
 	bmsr = mdio_read_reg(12, 1);
 	bmcr = mdio_read_reg(12, 0);
-	bprintf("[DBG] rx=%u tx=%u rxq=%u rxdrop=%u txdrop=%u st=%d,%d,%d,%d bmsr12=%04x bmcr12=%04x free0=%u txinf=%u ppint=%08x rxcnt0=%08x\n",
-	        g_eth_rx_cnt, g_eth_tx_cnt, g_dbg_rxq, g_dbg_rxdrop, g_dbg_txdrop,
+	bprintf("[DBG] rx=%u tx=%u rxq=%u q=%u/%u/%u/%u/%u/%u/%u/%u rxdrop=%u txdrop=%u st=%d,%d,%d,%d bmsr12=%04x bmcr12=%04x free0=%u txinf=%u ppint=%08x rxcnt0=%08x\n",
+	        g_eth_rx_cnt, g_eth_tx_cnt, g_dbg_rxq,
+	        g_dbg_qcnt[0], g_dbg_qcnt[1], g_dbg_qcnt[2], g_dbg_qcnt[3],
+	        g_dbg_qcnt[4], g_dbg_qcnt[5], g_dbg_qcnt[6], g_dbg_qcnt[7], g_dbg_rxdrop, g_dbg_txdrop,
 	        g_phy_state[0], g_phy_state[1], g_phy_state[2], g_phy_state[3],
 	        bmsr & 0x7fff, bmcr & 0x7fff,
 	        pp_r(PP_BMU_FREE_CNT0) & 0x3fffU, g_tx1_inflight,
