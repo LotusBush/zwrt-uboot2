@@ -1751,12 +1751,13 @@ static void web_leds_flash(void)
 	int phase = -1;
 	unsigned i, n = sizeof(g_panel_leds) / sizeof(g_panel_leds[0]);
 
+	/* Vendor U-Boot has no LED init: on entry every lamp is on (except the
+	 * PHY-driven LAN lamps). Own the pads and start from all-off so the 5 s
+	 * flash below is unambiguous. */
+	for (i = 0; i < n; i++)
+		led_set(g_panel_leds[i], 0);
 	for (i = 0; i < n; i++)
 		led_dbg_dump(g_panel_leds[i]);
-
-	/* WPS pad not located yet: wait for manual 'n'/'p'/'l'/'h' probe keys
-	 * on the serial console, then run the normal 5 s flash below. */
-	led_probe_interactive(g_panel_leds, n);
 
 	{
 	for (;;) {
