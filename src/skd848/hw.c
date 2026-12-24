@@ -447,22 +447,14 @@ void wdt_feed(void)
 
 void soc_reset(void)
 {
-	uint32_t v;
-
 	bprintf("[SKD848] Rebooting SoC...\n");
 	uart_flush();
 	mdelay(20);
-	/* ZX279131: TOPCRM reset controller at +0x50 (RST_CTRL) - the SG/G7615
-	 * +0x204 write is a 132/133 register and does nothing here. Pulse the
-	 * global soft-reset bit (bit0) of RST_CTRL; also try ARM PSCI system
-	 * reset (smc 0x84000009) as fallback via SMC if still alive. */
-	v = mmio_r32(TOPCRM_BASE + 0x50U);
-	mmio_w32(TOPCRM_BASE + 0x50U, v | 1U);
-	mmio_w32(TOPCRM_BASE + 0x50U, (v & ~1U) | 2U);
-	mdelay(50);
-	mmio_w32(TOPCRM_BASE + 0x50U, v | 1U);
-	mdelay(100);
-	/* all else failed: no-op loop so watchdog (fed 1s ago) fires */
+	/* ZX279131 reset (from vendor U-Boot 0x36cfc-0x36d2c): write
+	 * TOPCRM+0x04 = 0x103, then TOPCRM+0x48 = 1 (soft reset trigger).
+	 * The +0x204 write used on ZX279132/133 does not exist on ZX279131. */
+	mmio_w32(TOPCRM_BASE + 0x04U, 0x103U);
+	mmio_w32(TOPCRM_BASE + 0x48U, 1U);
 	for (;;)
 		mdelay(100);
 }
