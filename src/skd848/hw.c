@@ -383,6 +383,32 @@ void led_set(uint32_t pin, int on)
 		mmio_w32(GPIO_OUT_SET(b), m);
 }
 
+/* Diagnostic: drive every GPIO not in the panel table low for 300 ms one
+ * at a time (INPUT for the rest) so an operator can spot which pad lights
+ * the WPS lamp on the front panel. Prints "[SCAN] pin=N bank=B bit=K". */
+void led_scan_gpio(const uint32_t *skip, uint32_t nskip)
+{
+	uint32_t pin;
+
+	for (pin = 0; pin < 96; pin++) {
+		uint32_t i, b = pin >> 4, m = 1U << (pin & 15U);
+		int skipit = 0;
+
+		for (i = 0; i < nskip; i++) {
+			if (skip[i] == pin) { skipit = 1; break; }
+		}
+		if (skipit || pin == GPIO_BTN_RESET)
+			continue;
+		bprintf("[SCAN] pin=%u bank=%u bit=%u\n", pin, b, pin & 15U);
+		mmio_w32(GPIO_DIR(b), mmio_r32(GPIO_DIR(b)) | m);
+		mmio_w32(GPIO_OUT_CLR(b), m);
+		mdelay(300);
+		mmio_w32(GPIO_OUT_SET(b), m);
+		mmio_w32(GPIO_DIR(b), mmio_r32(GPIO_DIR(b)) & ~m);
+	}
+	bprintf("[SCAN] done\n");
+}
+
 void led_dbg_dump(uint32_t pin)
 {
 	uint32_t b = pin >> 4;
