@@ -1086,6 +1086,7 @@ struct tcp_conn {
 	uint32_t resp_total_len;
 	int resp_active;
 	int pending_reboot;
+	int dispatch_pending;   /* request ready while network pump was active */
 };
 
 static struct tcp_conn g_conns[TCP_SLOTS];
@@ -1354,6 +1355,14 @@ static void dispatch_http_request(struct tcp_conn *c)
 	struct web_resp r;
 	const uint8_t *body = (const uint8_t *)UPLOAD_BUF_ADDR;
 	uint32_t body_len = c->rx_content_len;
+
+	/* If a chunk completes while the NAND job is pumping the network, the
+	 * web API refuses non-GET requests (g_web_pumping => 404). Defer the
+	 * dispatch to the normal main-loop path instead. */
+	if (g_web_pumping) {
+		c->dispatch_pending = 1;
+		return;
+	}
 
 	if (c->rx_is_upload && body_len >= 65536U)
 		bprintf("[UPL] done len=%u segs=%u ooo=%u dup=%u fut=%u bytes=%u next=%u\n",
@@ -1967,6 +1976,16 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 		ta = now;
 		eth_poll_rx();
 		tx_reclaim();
+		{
+			int ci;
+			for (ci = 0; ci < TCP_SLOTS; ci++) {
+				if (g_conns[ci].state != TS_FREE &&
+				    g_conns[ci].dispatch_pending) {
+					g_conns[ci].dispatch_pending = 0;
+					dispatch_http_request(&g_conns[ci]);
+				}
+			}
+		}
 		tb = get_time_ms();
 		now = tb;
 
