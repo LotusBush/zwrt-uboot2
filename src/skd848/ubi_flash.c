@@ -1525,6 +1525,7 @@ int restore_full_chunk(uint32_t off, const uint8_t *buf, uint32_t len,
 	static uint8_t pg[NAND_PAGE_SIZE];
 	uint32_t nb, b, p;
 	int rc = 0;
+	uint64_t t_begin = get_time_ms();
 
 	if ((off % NAND_BLOCK_SIZE) || (len % NAND_BLOCK_SIZE)) {
 		bsnprintf(msg, msg_sz, "整片恢复: 块对齐错误 off=0x%x len=0x%x", off, len);
@@ -1566,6 +1567,8 @@ int restore_full_chunk(uint32_t off, const uint8_t *buf, uint32_t len,
 	}
 	nand_restore_raw(0);
 	web_job_progress("write", off + len, board_get()->flash_size);
+	bprintf("[RESTORE] off=0x%x len=%u rc=%d %lums\n",
+	        off, len, rc, (unsigned long)(get_time_ms() - t_begin));
 	return rc;
 }
 

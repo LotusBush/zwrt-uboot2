@@ -1365,8 +1365,8 @@ static void dispatch_http_request(struct tcp_conn *c)
 	}
 
 	if (c->rx_is_upload && body_len >= 65536U)
-		bprintf("[UPL] done len=%u segs=%u ooo=%u dup=%u fut=%u bytes=%u next=%u\n",
-		        body_len, c->rx_segs, c->rx_ooo, c->rx_dup, c->rx_fut, c->rx_bytes, c->rx_body_got);
+		bprintf("[UPL] done len=%u segs=%u ooo=%u dup=%u fut=%u bytes=%u next=%u pump=%d\n",
+		        body_len, c->rx_segs, c->rx_ooo, c->rx_dup, c->rx_fut, c->rx_bytes, c->rx_body_got, g_web_pumping);
 
 	while (i < c->rx_hdr_len && req[i] != ' ' && j + 1 < sizeof(method))
 		method[j++] = req[i++];
@@ -1981,8 +1981,12 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 			for (ci = 0; ci < TCP_SLOTS; ci++) {
 				if (g_conns[ci].state != TS_FREE &&
 				    g_conns[ci].dispatch_pending) {
+					uint64_t d0 = get_time_ms();
 					g_conns[ci].dispatch_pending = 0;
 					dispatch_http_request(&g_conns[ci]);
+					if (get_time_ms() - d0 > 50ULL)
+						bprintf("[SLOW] dispatch=%lums\n",
+						        (unsigned long)(get_time_ms() - d0));
 				}
 			}
 		}
