@@ -1751,9 +1751,13 @@ static void web_leds_flash(void)
 	int phase = -1;
 	unsigned i, n = sizeof(g_panel_leds) / sizeof(g_panel_leds[0]);
 
-	/* Vendor U-Boot has no LED init: on entry every lamp is on (except the
-	 * PHY-driven LAN lamps). Own the pads and start from all-off so the 5 s
-	 * flash below is unambiguous. */
+	/* One-shot probe to locate the WPS pad: on entry the panel is all lit
+	 * (vendor U-Boot does no LED init). Probe keys drive one pad HIGH at a
+	 * time; the lamp that goes dark is that pad. 'q' leaves the probe and
+	 * runs the normal 5 s flash below. */
+	led_probe_interactive(g_panel_leds, n);
+
+	/* Own the pads and start from all-off so the 5 s flash is unambiguous. */
 	for (i = 0; i < n; i++)
 		led_set(g_panel_leds[i], 0);
 	for (i = 0; i < n; i++)

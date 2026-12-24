@@ -443,10 +443,12 @@ void led_probe_interactive(const uint32_t *skip, uint32_t nskip)
 			}
 			if (cur >= 0) probe_restore(cur);
 			cur = nxt;
-			bprintf("[PROBE] pin=%d bank=%d bit=%d\n", cur, cur >> 4, cur & 15);
+			bprintf("[PROBE] pin=%d bank=%d bit=%d (driving HIGH=off)\n",
+			        cur, cur >> 4, cur & 15);
 			mmio_w32(GPIO_DIR((uint32_t)cur >> 4),
 				 mmio_r32(GPIO_DIR((uint32_t)cur >> 4)) |
 				 (1U << ((uint32_t)cur & 15U)));
+			mmio_w32(GPIO_OUT_SET((uint32_t)cur >> 4), 1U << ((uint32_t)cur & 15U));
 		} else if ((c == 'l' || c == 'h') && cur >= 0) {
 			uint32_t b = (uint32_t)cur >> 4, m = 1U << ((uint32_t)cur & 15U);
 			if (c == 'l') mmio_w32(GPIO_OUT_CLR(b), m);
