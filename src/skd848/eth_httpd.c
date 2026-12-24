@@ -1895,25 +1895,6 @@ static void skd848_dbg_line(void)
 }
 
 
-/* Diagnostic: dump any connection that is mid-upload/response so a stalled
- * chunk is visible on the serial console (state, how much body arrived, snd/ack). */
-static void skd848_conn_dump(void)
-{
-	int i;
-	for (i = 0; i < TCP_SLOTS; i++) {
-		struct tcp_conn *c = &g_conns[i];
-		if (c->state == TS_FREE)
-			continue;
-		if (!c->rx_hdr_done && c->rx_hdr_len == 0 && !c->resp_active)
-			continue;
-		bprintf("[CONN%u] st=%d got=%u/%u hdr=%d up=%d rs=%d rn=%08x sn=%08x su=%08x ooo=%u/%u dp=%d\n",
-		        (unsigned)i, (int)c->state, c->rx_body_got, c->rx_content_len,
-		        c->rx_hdr_done, c->rx_is_upload, c->resp_active,
-		        c->rcv_nxt, c->snd_nxt, c->snd_una,
-		        (unsigned)c->rx_ooo, (unsigned)c->rx_fut, c->dispatch_pending);
-	}
-}
-
 int g_web_pumping;
 
 /* Called from the NAND layer while a long flash job / chunk write is running:
