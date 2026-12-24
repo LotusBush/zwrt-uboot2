@@ -743,11 +743,10 @@ static void eth_tx_port(int port, const uint8_t *frame, uint32_t len)
 		return;
 	}
 
-	/* Never spin for hundreds of ms here: this runs inside the RX loop and
-	 * every extra microsecond delays ACKs for the inbound upload stream.
-	 * Wait at most ~2 ms; if the TX ring is truly stuck, drop and let the
-	 * peer retransmit (TCP handles it). */
-	while (g_tx1_inflight >= 64U && tries++ < 400) {
+	/* Same wait as sg350h/g7615: TX must never silently drop an ACK or
+	 * response. Dropping the HTTP reply left the browser retrying the same
+	 * chunk forever (CONN stuck got=1048576 rs=1 sn-su=124). */
+	while (g_tx1_inflight >= 64U && tries++ < 50000) {
 		tx_reclaim();
 		if (g_tx1_inflight >= 64U)
 			udelay(5);
