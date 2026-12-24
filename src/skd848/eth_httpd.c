@@ -1064,6 +1064,8 @@ struct tcp_conn {
 	int rx_is_upload;
 	uint32_t rx_content_len;
 	uint32_t rx_body_got;
+	uint32_t rx_ooo;          /* out-of-order/duplicate data segments */
+	uint32_t rx_segs;         /* data segments accepted in this request */
 
 	/* HTTP Response state */
 	char resp_hdr[384];
@@ -1332,6 +1334,10 @@ static void dispatch_http_request(struct tcp_conn *c)
 	const uint8_t *body = (const uint8_t *)UPLOAD_BUF_ADDR;
 	uint32_t body_len = c->rx_content_len;
 
+	if (c->rx_is_upload && body_len >= 65536U)
+		bprintf("[UPL] done len=%u segs=%u ooo=%u next=%u\n",
+		        body_len, c->rx_segs, c->rx_ooo, c->rx_body_got);
+
 	while (i < c->rx_hdr_len && req[i] != ' ' && j + 1 < sizeof(method))
 		method[j++] = req[i++];
 	method[j] = '\0';
@@ -1568,6 +1574,7 @@ static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
 				uint32_t cp = (dlen > rem) ? rem : dlen;
 				bw_memcpy((void *)(UPLOAD_BUF_ADDR + c->rx_body_got), payload, cp);
 				c->rx_body_got += cp;
+				c->rx_segs++;
 				tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
 				if (c->rx_body_got >= c->rx_content_len)
 					dispatch_http_request(c);
@@ -1576,6 +1583,7 @@ static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
 			}
 		} else {
 			/* Out-of-order or duplicate segment: ACK current rcv_nxt immediately */
+			c->rx_ooo++;
 			tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
 		}
 	}
