@@ -1751,25 +1751,14 @@ static void web_leds_flash(void)
 	int phase = -1;
 	unsigned i, n = sizeof(g_panel_leds) / sizeof(g_panel_leds[0]);
 
-	/* WPS candidate polarity test (10 vs 11): drive each candidate LOW then
-	 * HIGH for 400 ms with a console marker so the operator can see which
-	 * transition changes the WPS lamp. */
-	{
-	uint32_t cand[2] = { 10U, 11U };
-	unsigned c;
-	for (c = 0; c < 2; c++) {
-		bprintf("[POL] pin=%u LOW 400ms\n", cand[c]);
-		led_drive(cand[c], 1);
-		mdelay(400);
-		bprintf("[POL] pin=%u HIGH 400ms\n", cand[c]);
-		led_drive(cand[c], 0);
-		mdelay(400);
-	}
-	}
-
-	/* Own the pads and start from all-off so the 5 s flash is unambiguous. */
+	/* Own the pads and start from all-off so the 5 s flash is unambiguous.
+	 * 10/11 are panel GPIOs found by the manual pad probe: always park them
+	 * OFF too, otherwise a boot-time-high pad keeps one keyboard lamp dark
+	 * through the whole flash (e.g. phone lamp = pin 73 lost its phase). */
 	for (i = 0; i < n; i++)
 		led_set(g_panel_leds[i], 0);
+	led_set(10U, 0);
+	led_set(11U, 0);
 	for (i = 0; i < n; i++)
 		led_dbg_dump(g_panel_leds[i]);
 
