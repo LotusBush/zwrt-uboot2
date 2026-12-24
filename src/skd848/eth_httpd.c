@@ -1687,9 +1687,15 @@ static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
 		}
 		tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
 		if (c->state == TS_FIN_WAIT) {
-			int done = (c->snd_una >= c->iss + 1U + c->resp_total_len);
-			conn_free(c, done);
-			return;
+			/* Only free once the peer ACKed our FIN too.  Freeing as soon
+			 * as our response data was ACKed left the peer's ACK-FIN
+			 * unanswered -> we replied RST -> the browser aborted the
+			 * whole chunked upload ("分段 x MiB 传输中断"). */
+			int done = (c->snd_una >= c->iss + 1U + c->resp_total_len + 1U);
+			if (done) {
+				conn_free(c, 1);
+				return;
+			}
 		}
 	}
 
