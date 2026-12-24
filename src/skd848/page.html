@@ -566,7 +566,7 @@ async function refreshInfo(){
  INFO=await api('GET','/api/info');
  if(INFO.boot_mode==='env'){
   el('ubH1').textContent='镜像写入 others（mt7）0x4300000 起 1 MiB 槽，为 U-Boot legacy uImage（env bootcmd 通过 nand read + bootm 引导）';
-  el('ubH2').textContent='同时更新 mtd1+0x180000 的 env bootcmd（512 KiB，重算 CRC32）；原厂 boot 其余区域与 UBI 均不受影响';
+  el('ubH2').textContent='同时更新 mtd1+0x180000 的 env bootcmd（'+(INFO.env_kib||512)+' KiB，重算 CRC32）；原厂 boot 其余区域与 UBI 均不受影响';
  }
  if(INFO.protocol!==PROTOCOL)logLine('✘ 页面协议 '+PROTOCOL+' 与设备协议 '+INFO.protocol+' 不一致','err');
  const bd=INFO.board||{};
