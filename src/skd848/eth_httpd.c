@@ -1727,11 +1727,11 @@ static const uint32_t g_panel_leds[] = {
 	37, 69, 70, 71, 65, GPIO_LED_WLAN, 38, 13,
 };
 #elif defined(SKD848)
-/* SKD848 (ZX279131) front-panel lamps: power, pon, los, wan, wlan, wps,
- * phone, usb1, usb2 (zx279131-f7610u.dts gpio-leds, all active-low). */
+/* SKD848 (ZX279131): measured 2026-12-24 - only these 3 front-panel lamps
+ * are controllable GPIOs (active-low): phone 73, usb1 9, usb2 6. The other
+ * lamps are driven by switch/PHY hardware and cannot be flashed via GPIO. */
 static const uint32_t g_panel_leds[] = {
-	GPIO_LED_POWER, GPIO_LED_PON, GPIO_LED_FAULT, GPIO_LED_WAN,
-	GPIO_LED_WLAN, GPIO_LED_WPS, GPIO_LED_PHONE, GPIO_LED_USB1, GPIO_LED_USB2,
+	GPIO_LED_PHONE, GPIO_LED_USB1, GPIO_LED_USB2,
 };
 #else
 static const uint32_t g_panel_leds[] = {
@@ -1763,7 +1763,6 @@ static void web_leds_flash(void)
 	for (i = 0; i < n; i++)
 		led_set(g_panel_leds[i], 0);
 	}
-	led_set(GPIO_LED_POWER, 1);
 }
 
 static int g_web_exit_requested = 0;

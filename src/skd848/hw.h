@@ -44,12 +44,11 @@
  * gpio0 pin number). Same pinout as the zx279131-f7610u.dts gpio-leds
  * (PonWrt): power 52, pon 75, los 21, wan 51, wlan 49, wps 18, phone 73,
  * usb1 9, usb2 6. ZX279131 has no pinctrl driver: pins are plain GPIO. */
-#define GPIO_LED_POWER		52U
-#define GPIO_LED_PON		75U
-#define GPIO_LED_FAULT		21U	/* LOS red */
-#define GPIO_LED_WAN		51U
-#define GPIO_LED_WLAN		49U
-#define GPIO_LED_WPS		18U
+/* SKD848 (ZX279131) front-panel LED map - measured on board 2026-12-24:
+ * only 73 (phone), 9 (USB1), 6 (USB2) are real LED GPIOs and respond to
+ * direct active-low output (the 13-lamp front panel's remaining 10 lamps
+ * are drive by switch/PHY/GEPHY hardware, not by these GPIOs; the
+ * zx279131-f7610u.dts pinout does NOT apply to this board). */
 #define GPIO_LED_PHONE		73U
 #define GPIO_LED_USB1		9U
 #define GPIO_LED_USB2		6U
