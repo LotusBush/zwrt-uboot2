@@ -192,6 +192,7 @@ int recovery_button_pressed(void);
 void gpio_set_output(uint32_t pin, int high);
 void led_set(uint32_t pin, int on);
 void led_dbg_dump(uint32_t pin);
+void led_drive(uint32_t pin, int low);
 void led_probe_interactive(const uint32_t *skip, uint32_t nskip);
 void soc_reset(void);
 

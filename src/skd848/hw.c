@@ -458,6 +458,17 @@ void led_probe_interactive(const uint32_t *skip, uint32_t nskip)
 	}
 }
 
+/* Diagnostic drive: output mode + raw level (1 = low, 0 = high). */
+void led_drive(uint32_t pin, int low)
+{
+	uint32_t b = pin >> 4, m = 1U << (pin & 15U);
+	mmio_w32(GPIO_DIR(b), mmio_r32(GPIO_DIR(b)) | m);
+	if (low)
+		mmio_w32(GPIO_OUT_CLR(b), m);
+	else
+		mmio_w32(GPIO_OUT_SET(b), m);
+}
+
 void led_dbg_dump(uint32_t pin)
 {
 	uint32_t b = pin >> 4;

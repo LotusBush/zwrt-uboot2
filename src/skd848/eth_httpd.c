@@ -1751,23 +1751,19 @@ static void web_leds_flash(void)
 	int phase = -1;
 	unsigned i, n = sizeof(g_panel_leds) / sizeof(g_panel_leds[0]);
 
-	/* WPS candidate polarity test (10 vs 11): before touching the panel,
-	 * drive 10 and 11 LOW then HIGH for 400 ms each and print a marker, so
-	 * the operator sees which transition changes the WPS lamp. */
+	/* WPS candidate polarity test (10 vs 11): drive each candidate LOW then
+	 * HIGH for 400 ms with a console marker so the operator can see which
+	 * transition changes the WPS lamp. */
 	{
 	uint32_t cand[2] = { 10U, 11U };
 	unsigned c;
 	for (c = 0; c < 2; c++) {
-		uint32_t pin = cand[c];
-		uint32_t b = pin >> 4, m = 1U << (pin & 15U);
-		bprintf("[POL] pin=%u LOW 400ms\n", pin);
-		mmio_w32(GPIO_DIR(b), mmio_r32(GPIO_DIR(b)) | m);
-		mmio_w32(GPIO_OUT_CLR(b), m);
+		bprintf("[POL] pin=%u LOW 400ms\n", cand[c]);
+		led_drive(cand[c], 1);
 		mdelay(400);
-		bprintf("[POL] pin=%u HIGH 400ms\n", pin);
-		mmio_w32(GPIO_OUT_SET(b), m);
+		bprintf("[POL] pin=%u HIGH 400ms\n", cand[c]);
+		led_drive(cand[c], 0);
 		mdelay(400);
-		mmio_w32(GPIO_DIR(b), mmio_r32(GPIO_DIR(b)) & ~m);
 	}
 	}
 
