@@ -1547,6 +1547,7 @@ int restore_full_chunk(uint32_t off, const uint8_t *buf, uint32_t len,
 			rc = -1;
 			break;
 		}
+		nand_pump_service();
 		for (p = 0; p < NAND_PAGES_PER_BLK; p++) {
 			const uint8_t *src = buf + b * NAND_BLOCK_SIZE + p * NAND_PAGE_SIZE;
 			if (is_page_all_ff(src))
@@ -1557,6 +1558,8 @@ int restore_full_chunk(uint32_t off, const uint8_t *buf, uint32_t len,
 				rc = -1;
 				break;
 			}
+			if ((p & 0x7U) == 0U)
+				nand_pump_service();
 		}
 		if (rc)
 			break;

@@ -558,6 +558,16 @@ static void nand_pump_maybe(void)
 		s_nand_pump();
 }
 
+/* Called from long busy-wait loops (SPIFC FIFO/int ready, NAND ready poll):
+ * keep the HTTP RX loop alive while a big chunk/erase runs so the browser's
+ * TCP ACKs and status polls don't stall out.  web_pump_net() is re-entrancy
+ * guarded and only serves status/log, so it is safe here. */
+void nand_pump_service(void)
+{
+	if (s_nand_pump)
+		s_nand_pump();
+}
+
 static int spifc_exec(uint8_t opcode, uint8_t addr_nbytes, uint32_t addr,
 		      uint8_t dummy_nbytes, int dir_tx, const uint8_t *tx_buf,
 		      uint8_t *rx_buf, uint32_t len)
@@ -636,6 +646,8 @@ static int spifc_exec(uint8_t opcode, uint8_t addr_nbytes, uint32_t addr,
 		stat = mmio_r32(SPIFC_INT_RAW);
 		if (stat & 0x1U)
 			return 0;
+		if ((i & 0xffU) == 0U)
+			nand_pump_service();
 	}
 	return -1;
 }
@@ -668,6 +680,8 @@ static int spinand_wait_ready(uint8_t *status_out)
 			return 0;
 		}
 		udelay(5);
+		if ((i & 0x1fU) == 0U)
+			nand_pump_service();
 	}
 	return -1;
 }
