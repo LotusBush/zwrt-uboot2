@@ -1719,6 +1719,13 @@ static void eth_poll_rx(void)
 		uint32_t reg = pp_r(PP_DMA_RX_CNT((uint32_t)q));
 		uint32_t pon_cnt = (reg >> 16) & 0xffffU;
 		uint32_t sw_cnt = reg & 0xffffU;
+		if (pon_cnt > 1024U || sw_cnt > 1024U) {
+			bprintf("[RXCNT] q=%d reg=%08x pon=%u sw=%u idx=%u/%u t=%lu\n",
+			        q, reg, (unsigned)pon_cnt, (unsigned)sw_cnt,
+			        (unsigned)g_rx_idx[8 + q], (unsigned)g_rx_idx[q],
+			        (unsigned long)get_time_ms());
+			continue;
+		}
 		g_dbg_rxq += sw_cnt;
 		if (q < 8) g_dbg_qcnt[q] += sw_cnt;
 
