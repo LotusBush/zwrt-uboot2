@@ -1177,22 +1177,33 @@ static void read_mtd_backup_slice(int mtd_idx, uint32_t off, uint8_t *dst, uint3
 static void tcp_send_seg(struct tcp_conn *c, uint8_t flags, uint32_t seq,
 			 const uint8_t *data, uint32_t dlen)
 {
-	static uint8_t seg[20 + TCP_MSS];
-	uint32_t tot = 20U + dlen;
+	static uint8_t seg[24 + TCP_MSS];
+	uint32_t hlen = 20U, tot;
 	uint16_t csum;
 	uint32_t wnd = TCP_RX_WND;
 
 	if (dlen > TCP_MSS)
 		return;
 
-	bw_memset(seg, 0, 20);
+	/* Advertise our MSS in the SYN-ACK: without the option the peer assumes
+	 * the RFC default of 536 bytes, which splits every 1 MiB upload chunk
+	 * into ~1960 tiny segments instead of ~730. */
+	bw_memset(seg, 0, 24);
 	seg[0] = (uint8_t)(c->local_port >> 8);
 	seg[1] = (uint8_t)c->local_port;
 	seg[2] = (uint8_t)(c->remote_port >> 8);
 	seg[3] = (uint8_t)c->remote_port;
 	be32_w(seg + 4, seq);
 	be32_w(seg + 8, (flags & TCP_ACK_F) ? c->rcv_nxt : 0U);
-	seg[12] = 0x50; /* 20 byte header */
+	if (flags & TCP_SYN_F) {
+		seg[12] = 0x60; /* 24 byte header with MSS option */
+		seg[20] = 0x02; seg[21] = 0x04;
+		seg[22] = (uint8_t)(TCP_MSS >> 8);
+		seg[23] = (uint8_t)TCP_MSS;
+		hlen = 24U;
+	} else {
+		seg[12] = 0x50; /* 20 byte header */
+	}
 	seg[13] = flags;
 	if (c->rx_is_upload && c->rx_body_got < c->rx_content_len) {
 		uint32_t left = c->rx_content_len - c->rx_body_got;
@@ -1202,8 +1213,9 @@ static void tcp_send_seg(struct tcp_conn *c, uint8_t flags, uint32_t seq,
 	seg[14] = (uint8_t)(wnd >> 8);
 	seg[15] = (uint8_t)wnd;
 
+	tot = hlen + dlen;
 	if (dlen)
-		bw_memcpy(seg + 20, data, dlen);
+		bw_memcpy(seg + hlen, data, dlen);
 
 	csum = l4_csum(c->local_ip, c->remote_ip, 6, seg, tot);
 	seg[16] = (uint8_t)(csum >> 8);
