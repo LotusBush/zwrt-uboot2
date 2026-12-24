@@ -128,6 +128,8 @@ int loader_main(int argc, char *const argv[])
 		}
 	}
 
+	{ extern void panel_leds_init(void); panel_leds_init(); }
+
 	gpio_config_input(GPIO_BTN_RESET);
 	bprintf("[KEY] reset=%d (1=released, 0=pressed)\n",
 	        gpio_get(GPIO_BTN_RESET));

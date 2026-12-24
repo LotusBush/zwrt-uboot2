@@ -1745,24 +1745,34 @@ static const uint32_t g_panel_leds[] = {
 
 /* Entering Web recovery: flash every panel lamp for 5 s (same indication
  * as the SG350H framework), then leave only the power lamp steady on. */
+/* Panel lamp table for this board (SKD848: 11 controllable panel pads). */
+#define PANEL_LED_COUNT (sizeof(g_panel_leds) / sizeof(g_panel_leds[0]))
+
+/* Own the panel pads as early as the loader runs: vendor U-Boot does no LED
+ * init, so every lamp is still on when we take over. All panel lamps off,
+ * then the power lamp steady on. Pins 10/11 (keyboard pads) are parked too. */
+void panel_leds_init(void)
+{
+	unsigned i;
+	for (i = 0; i < PANEL_LED_COUNT; i++)
+		led_set(g_panel_leds[i], 0);
+	led_set(10U, 0);
+	led_set(11U, 0);
+	led_set(GPIO_LED_POWER, 1);
+}
+
+/* Entering Web recovery: flash every panel lamp for 5 s (same indication
+ * as the SG350H framework), then leave only the power lamp steady on. */
 static void web_leds_flash(void)
 {
 	uint64_t t0 = get_time_ms();
 	int phase = -1;
-	unsigned i, n = sizeof(g_panel_leds) / sizeof(g_panel_leds[0]);
+	unsigned i;
 
-	/* Own the pads and start from all-off so the 5 s flash is unambiguous.
-	 * 10/11 are panel GPIOs found by the manual pad probe: always park them
-	 * OFF too, otherwise a boot-time-high pad keeps one keyboard lamp dark
-	 * through the whole flash (e.g. phone lamp = pin 73 lost its phase). */
-	for (i = 0; i < n; i++)
-		led_set(g_panel_leds[i], 0);
-	led_set(10U, 0);
-	led_set(11U, 0);
-	for (i = 0; i < n; i++)
+	panel_leds_init();
+	for (i = 0; i < PANEL_LED_COUNT; i++)
 		led_dbg_dump(g_panel_leds[i]);
 
-	{
 	for (;;) {
 		uint64_t dt = get_time_ms() - t0;
 		int p = (int)((dt / 200ULL) & 1ULL);
@@ -1770,15 +1780,12 @@ static void web_leds_flash(void)
 			break;
 		if (p != phase) {
 			phase = p;
-			for (i = 0; i < n; i++)
+			for (i = 0; i < PANEL_LED_COUNT; i++)
 				led_set(g_panel_leds[i], p);
 		}
 		mdelay(10);
 	}
-	for (i = 0; i < n; i++)
-		led_set(g_panel_leds[i], 0);
-	}
-	led_set(GPIO_LED_POWER, 1);
+	panel_leds_init();
 }
 
 static int g_web_exit_requested = 0;
