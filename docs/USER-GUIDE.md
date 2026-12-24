@@ -65,9 +65,9 @@
   一律只读，保证 env 覆写失败或断电时原厂系统仍能免拆机回退。详见 FLASH_GATE.md。
 
 
-## SKD848（ZX279131，env 引导模式，初版未上板）
+## SKD848（ZX279131，env 引导模式，已实机验证 2026-12-24）
 
-- 镜像：`skd848_loader_env.bin`（legacy uImage，Image Name `SKD848 loader`，104188 B）。
+- 镜像：`skd848_loader_env.bin`（legacy uImage，Image Name `SKD848 loader`，当前 104140 B）。
 - 写入位置：others（mtd7）+0x100000 = 物理 `0x4300000`，1 MiB 槽；env 在 mtd1+0x180000（单块 128 KiB）。
 - 原厂 U-Boot 命令：`nand erase 0x4300000 0x100000` / `nand write 0x88000000 0x4300000 0x100000`；
   env 改 `bootcmd=nand read 0x88000000 0x4300000 0x100000; bootm 0x88000000`。
