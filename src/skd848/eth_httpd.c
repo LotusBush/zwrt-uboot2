@@ -1639,9 +1639,6 @@ static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
 				c->rx_dup++;
 			else
 				c->rx_fut++;
-			if (c->rx_fut <= 8U)
-				bprintf("[FUT] seq=%08x rcv=%08x d=%d len=%u flags=%02x\n",
-				        seq, c->rcv_nxt, (int)(seq - c->rcv_nxt), dlen, flags);
 			/* Out-of-order or duplicate: ACK current rcv_nxt (same as
 			 * sg350h/g7615). The peer retransmits the missing bytes. */
 			tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
@@ -2032,10 +2029,6 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 			last_dbg_rx = g_eth_rx_cnt;
 			last_dbg_tx = g_eth_tx_cnt;
 			skd848_dbg_line();
-		}
-		if (tc - last_conn_ms >= 1000ULL) {
-			last_conn_ms = tc;
-			skd848_conn_dump();
 		}
 
 		if (g_reboot_requested && now >= g_reboot_at_ms)
