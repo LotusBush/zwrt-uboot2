@@ -743,7 +743,11 @@ static void eth_tx_port(int port, const uint8_t *frame, uint32_t len)
 		return;
 	}
 
-	while (g_tx1_inflight >= 64U && tries++ < 50000) {
+	/* Never spin for hundreds of ms here: this runs inside the RX loop and
+	 * every extra microsecond delays ACKs for the inbound upload stream.
+	 * Wait at most ~2 ms; if the TX ring is truly stuck, drop and let the
+	 * peer retransmit (TCP handles it). */
+	while (g_tx1_inflight >= 64U && tries++ < 400) {
 		tx_reclaim();
 		if (g_tx1_inflight >= 64U)
 			udelay(5);
