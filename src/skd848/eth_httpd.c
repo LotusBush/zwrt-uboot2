@@ -1500,8 +1500,7 @@ static void tcp_accept_data(struct tcp_conn *c, const uint8_t *payload, uint32_t
 		c->rx_body_got += cp;
 		c->rx_segs++;
 		c->rx_bytes += cp;
-		if ((c->rx_segs & 1U) == 0U || c->rx_body_got >= c->rx_content_len)
-			tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
+		tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
 		if (c->rx_body_got >= c->rx_content_len)
 			dispatch_http_request(c);
 	} else {
