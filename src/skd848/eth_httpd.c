@@ -1754,10 +1754,9 @@ static void web_leds_flash(void)
 	for (i = 0; i < n; i++)
 		led_dbg_dump(g_panel_leds[i]);
 
-	/* WPS pad not located yet: sweep the remaining GPIOs once (300 ms
-	 * each) so an operator can report which [SCAN] pin lights the WPS
-	 * lamp; then hand over to the normal 5 s flash below. */
-	led_scan_gpio(g_panel_leds, n);
+	/* WPS pad not located yet: wait for manual 'n'/'p'/'l'/'h' probe keys
+	 * on the serial console, then run the normal 5 s flash below. */
+	led_probe_interactive(g_panel_leds, n);
 
 	{
 	for (;;) {

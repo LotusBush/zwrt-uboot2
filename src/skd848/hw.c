@@ -383,30 +383,77 @@ void led_set(uint32_t pin, int on)
 		mmio_w32(GPIO_OUT_SET(b), m);
 }
 
-/* Diagnostic: drive every GPIO not in the panel table low for 300 ms one
- * at a time (INPUT for the rest) so an operator can spot which pad lights
- * the WPS lamp on the front panel. Prints "[SCAN] pin=N bank=B bit=K". */
-void led_scan_gpio(const uint32_t *skip, uint32_t nskip)
+/* Interactive LED-pad probe for the WPS lamp: one pad at a time on demand.
+ * Console keys: 'n' next pad, 'p' previous, 'l'=set low (on), 'h'=high (off),
+ * 'q' quit. Prints "[PROBE] pin=N bank=B bit=K" whenever the pad changes. */
+static int probe_pin_next(int cur, const uint32_t *skip, uint32_t nskip)
 {
-	uint32_t pin;
-
-	for (pin = 0; pin < 96; pin++) {
-		uint32_t i, b = pin >> 4, m = 1U << (pin & 15U);
+	int pin = cur + 1;
+	for (; pin < 96; pin++) {
+		uint32_t i;
 		int skipit = 0;
-
-		for (i = 0; i < nskip; i++) {
-			if (skip[i] == pin) { skipit = 1; break; }
-		}
-		if (skipit || pin == GPIO_BTN_RESET)
-			continue;
-		bprintf("[SCAN] pin=%u bank=%u bit=%u\n", pin, b, pin & 15U);
-		mmio_w32(GPIO_DIR(b), mmio_r32(GPIO_DIR(b)) | m);
-		mmio_w32(GPIO_OUT_CLR(b), m);
-		mdelay(300);
-		mmio_w32(GPIO_OUT_SET(b), m);
-		mmio_w32(GPIO_DIR(b), mmio_r32(GPIO_DIR(b)) & ~m);
+		for (i = 0; i < nskip; i++)
+			if (skip[i] == (uint32_t)pin) { skipit = 1; break; }
+		if (!skipit) return pin;
 	}
-	bprintf("[SCAN] done\n");
+	return -1;
+}
+
+static int probe_pin_prev(int cur, const uint32_t *skip, uint32_t nskip)
+{
+	int pin = cur - 1;
+	for (; pin >= 0; pin--) {
+		uint32_t i;
+		int skipit = 0;
+		for (i = 0; i < nskip; i++)
+			if (skip[i] == (uint32_t)pin) { skipit = 1; break; }
+		if (!skipit) return pin;
+	}
+	return -1;
+}
+
+static void probe_restore(int pin)
+{
+	uint32_t b = (uint32_t)pin >> 4, m = 1U << ((uint32_t)pin & 15U);
+	mmio_w32(GPIO_OUT_SET(b), m);
+	mmio_w32(GPIO_DIR(b), mmio_r32(GPIO_DIR(b)) & ~m);
+}
+
+void led_probe_interactive(const uint32_t *skip, uint32_t nskip)
+{
+	int cur = -1;
+
+	bprintf("[PROBE] keys: n=next p=prev l=drive low(on) h=drive high(off) q=quit\n");
+	for (;;) {
+		uint32_t fr = mmio_r32(UART0_BASE + 0x14);
+		int c;
+		if (fr & (1U << 4)) { mdelay(5); continue; }
+		c = (int)(mmio_r32(UART0_BASE + 0x04) & 0xff);
+		if (c == 'q') {
+			if (cur >= 0) probe_restore(cur);
+			bprintf("[PROBE] quit wire\n");
+			break;
+		}
+		if (c == 'n' || c == 'p') {
+			int nxt = (c == 'n') ? probe_pin_next(cur, skip, nskip)
+				     : probe_pin_prev(cur, skip, nskip);
+			if (nxt < 0) {
+				bprintf("[PROBE] no more pads\n");
+				continue;
+			}
+			if (cur >= 0) probe_restore(cur);
+			cur = nxt;
+			bprintf("[PROBE] pin=%d bank=%d bit=%d\n", cur, cur >> 4, cur & 15);
+			mmio_w32(GPIO_DIR((uint32_t)cur >> 4),
+				 mmio_r32(GPIO_DIR((uint32_t)cur >> 4)) |
+				 (1U << ((uint32_t)cur & 15U)));
+		} else if ((c == 'l' || c == 'h') && cur >= 0) {
+			uint32_t b = (uint32_t)cur >> 4, m = 1U << ((uint32_t)cur & 15U);
+			if (c == 'l') mmio_w32(GPIO_OUT_CLR(b), m);
+			else mmio_w32(GPIO_OUT_SET(b), m);
+			bprintf("[PROBE] pin=%d %s\n", cur, c == 'l' ? "LOW(on)" : "HIGH(off)");
+		}
+	}
 }
 
 void led_dbg_dump(uint32_t pin)
