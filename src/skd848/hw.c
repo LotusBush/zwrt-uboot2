@@ -686,11 +686,7 @@ static int is_writable_block(uint32_t block)
 		return 0;
 	if (g_nand_raw)
 		return 1;
-	/* env block (single 128 KiB block at mtd1+0x180000) */
-	if (block >= SKD848_ENV_REGION_PHYS / NAND_BLOCK_SIZE &&
-	    block < (SKD848_ENV_REGION_PHYS + SKD848_ENV_REGION_SIZE) / NAND_BLOCK_SIZE)
-		return 1;
-	/* loader slot in others (mtd7) free area at 0x4300000 */
+	/* loader slot (kernel0 front 2M ZTE slot, 0x200000) */
 	if (block >= bd->loader_phys / NAND_BLOCK_SIZE &&
 	    block < (bd->loader_phys + bd->loader_max) / NAND_BLOCK_SIZE)
 		return 1;
@@ -883,115 +879,10 @@ int nand_write_page(uint32_t block, uint32_t page, const uint8_t *buf)
 	return 0;
 }
 
-/* ---- SKD848 env block: ONE 128 KiB block at mtd1+0x180000, 4-byte LE
- * CRC32 over the remaining 131068 bytes (blocks 13..15 stay 0xFF). ---- */
-static int skd_env_read(uint8_t *buf)
-{
-	uint32_t blk0 = SKD848_ENV_REGION_PHYS / NAND_BLOCK_SIZE;
-	uint32_t pg;
-
-	for (pg = 0; pg < NAND_PAGES_PER_BLK; pg++) {
-		if (nand_read_page(blk0, pg, buf + pg * NAND_PAGE_SIZE) != 0)
-			return -1;
-	}
-	if (le32_r(buf) != crc32_ieee(buf + 4, SKD848_ENV_REGION_SIZE - 4))
-		return -1;
-	return 0;
-}
-
-int skd848_env_get_bootcmd(char *out, uint32_t outlen)
-{
-	static uint8_t env[SKD848_ENV_REGION_SIZE];
-	uint32_t p = SKD848_ENV_HDR_LEN, n = SKD848_ENV_REGION_SIZE;
-
-	if (skd_env_read(env) != 0)
-		return -1;
-	while (p < n && env[p]) {
-		uint32_t e = p;
-		while (e < n && env[e]) e++;
-		if (!bw_memcmp(env + p, "bootcmd=", 8)) {
-			uint32_t l = e - (p + 8);
-			if (l >= outlen) l = outlen - 1;
-			bw_memcpy(out, env + p + 8, l);
-			out[l] = 0;
-			return 0;
-		}
-		p = e + 1;
-	}
-	return -1;
-}
-
-int skd848_env_set_bootcmd(const char *cmd, char *err, uint32_t errlen)
-{
-	static uint8_t in[SKD848_ENV_REGION_SIZE];
-	static uint8_t out[SKD848_ENV_REGION_SIZE];
-	uint32_t p, outpos, n = SKD848_ENV_REGION_SIZE;
-	uint32_t blk0 = SKD848_ENV_REGION_PHYS / NAND_BLOCK_SIZE;
-	uint32_t pg;
-	int found = 0;
-
-	if (skd_env_read(in) != 0) {
-		bsnprintf(err, errlen, "env CRC 校验失败");
-		return -1;
-	}
-	bw_memset(out, 0, sizeof(out));
-	outpos = SKD848_ENV_HDR_LEN;
-	p = SKD848_ENV_HDR_LEN;
-	while (p < n && in[p]) {
-		uint32_t s = p, e = p;
-		while (e < n && in[e]) e++;
-		if (!bw_memcmp(in + s, "bootcmd=", 8)) {
-			uint32_t cl = (uint32_t)bw_strlen(cmd);
-			bw_memcpy(out + outpos, "bootcmd=", 8); outpos += 8;
-			bw_memcpy(out + outpos, cmd, cl); outpos += cl;
-			out[outpos++] = 0;
-			found = 1;
-		} else {
-			uint32_t l = e - s + 1;
-			if (outpos + l >= n - 1) l = n - 1 - outpos;
-			bw_memcpy(out + outpos, in + s, l);
-			outpos += l;
-		}
-		p = e + 1;
-	}
-	if (!found) {
-		uint32_t cl = (uint32_t)bw_strlen(cmd);
-		if (outpos + 8 + cl + 1 >= n) {
-			bsnprintf(err, errlen, "env 空间不足");
-			return -1;
-		}
-		bw_memcpy(out + outpos, "bootcmd=", 8); outpos += 8;
-		bw_memcpy(out + outpos, cmd, cl); outpos += cl;
-		out[outpos++] = 0;
-	}
-	out[outpos] = 0;
-	le32_w(out, crc32_ieee(out + 4, SKD848_ENV_REGION_SIZE - 4));
-
-	if (nand_erase_block(blk0) != 0) {
-		bsnprintf(err, errlen, "擦除 env 块 %u 失败", blk0);
-		return -1;
-	}
-	for (pg = 0; pg < NAND_PAGES_PER_BLK; pg++) {
-		if (nand_write_page(blk0, pg, out + pg * NAND_PAGE_SIZE) != 0) {
-			bsnprintf(err, errlen, "写 env 失败 blk=%u pg=%u", blk0, pg);
-			return -1;
-		}
-	}
-	for (pg = 0; pg < NAND_PAGES_PER_BLK; pg++) {
-		uint32_t off = pg * NAND_PAGE_SIZE;
-		if (nand_read_page(blk0, pg, in + off) != 0 ||
-		    bw_memcmp(in + off, out + off, NAND_PAGE_SIZE) != 0) {
-			bsnprintf(err, errlen, "env 读回校验失败 blk=%u pg=%u", blk0, pg);
-			return -1;
-		}
-	}
-	return 0;
-}
-
 /* SKD848 factory partition table (256 MiB, 128 KiB blocks). */
 static const struct mtd_info_entry g_mtd_table_skd848[] = {
 	{ "boot",           0x0000000U, 0x0200000U },
-	{ "loader",         0x4300000U, 0x0100000U },
+	{ "loader",         0x0020000U, 0x0200000U },
 	{ "kernel0",        0x0200000U, 0x2000000U },
 	{ "kernel1",        0x2200000U, 0x2000000U },
 	{ "others",         0x4200000U, 0x0600000U },

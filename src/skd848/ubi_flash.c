@@ -91,30 +91,12 @@ static int read_raw_range(uint32_t off, uint8_t *out, uint32_t len)
 /* Best-effort MAC/SN from the vendor env "ethaddr=" (fallback: fixed MAC). */
 void zxbw_get_identity(uint8_t mac[6], char sn[32])
 {
-	static uint8_t env[SKD848_ENV_SIZE];
-	int i, k;
-	int ok = 0;
-
-	mac[0] = 0x02; mac[1] = 0x76; mac[2] = 0x35; mac[3] = 0; mac[4] = 0; mac[5] = 0x05;
+	/* No env parsing (SKD848 has no env boot; vendor env is auto-repaired
+	 * and not ours). Fall back to the board's known MAC. */
+	static const uint8_t def[6] = { 0x34, 0xaa, 0x31, 0xfe, 0xe9, 0x90 };
+	int k;
+	for (k = 0; k < 6; k++) mac[k] = def[k];
 	bw_strlcpy(sn, "SKD848", 32);
-	if (nand_read_mtd_range(0, SKD848_ENV_PHYS - 0x0000000UL, env, sizeof(env)) == 0 ||
-	    read_raw_range(SKD848_ENV_PHYS, env, sizeof(env)) == 0) {
-		for (i = SKD848_ENV_HDR_LEN; i + 25 < (int)sizeof(env); i++) {
-			if ((i == SKD848_ENV_HDR_LEN || env[i - 1] == 0) &&
-			    bw_memcmp(&env[i], "ethaddr=", 8) == 0) {
-				const char *m = (const char *)&env[i + 8];
-				for (k = 0; k < 6; k++) {
-					if (parse_hex_byte(m + k * 3, &mac[k]) != 0 ||
-					    (k < 5 && m[k * 3 + 2] != ':')) {
-						ok = 0; break;
-					}
-					ok = 1;
-				}
-				if (ok && (mac[0] & 1U) == 0)
-					return;
-			}
-		}
-	}
 }
 
 int zxbw_load_state(struct zxbw_state *st)
@@ -1237,7 +1219,8 @@ int su_scan_dtb(const uint8_t *dtb, uint32_t dtb_len,
 static int skd848_phys_writable(uint32_t off, uint32_t size)
 {
 	struct { uint32_t o, s; } r[] = {
-		{ 0x00200000U, 0x02000000U }, /* ubiconcat0 = whole kernel0 0x200000..0x2200000 */
+		{ 0x00200000U, 0x00200000U }, /* loader slot (kernel0 front 2M, ZTE slot) */
+		{ 0x00400000U, 0x01e00000U }, /* ubiconcat0 (after loader slot) */
 		{ 0x02200000U, 0x02000000U }, /* kernel1 (WRT core) */
 		{ 0x04c00000U, 0x0b300000U }, /* ubiconcat1 */
 	};
@@ -1246,7 +1229,7 @@ static int skd848_phys_writable(uint32_t off, uint32_t size)
 		return 0;
 	/* UBI concat span = ubiconcat0 + ubiconcat1 (the logical UBI device
 	 * spans both; ubi_phys_blk() skips the partitions in between). */
-	if (off == 0x00200000U && size == 0x0e200000U)
+	if (off == 0x00400000U && size == 0x0d100000U)
 		return 1;
 	for (i = 0; i < sizeof(r) / sizeof(r[0]); i++)
 		if (off >= r[i].o && off + size <= r[i].o + r[i].s)
@@ -1553,11 +1536,9 @@ int restore_full_chunk(uint32_t off, const uint8_t *buf, uint32_t len,
 		uint32_t blk = off / NAND_BLOCK_SIZE + b;
 		uint32_t boff = blk * NAND_BLOCK_SIZE;
 		if (blk >= NAND_TOTAL_BLOCKS) { rc = -1; break; }
-		/* Preserve OEM U-Boot (mtd1 0x0..0x180000) but restore the
-		 * env block inside mtd1 verbatim from the 256 MiB backup. */
-		if (boff < SKD848_RESTORE_SKIP &&
-		    !(boff >= SKD848_ENV_REGION_PHYS &&
-		      boff < SKD848_ENV_REGION_PHYS + SKD848_ENV_REGION_SIZE))
+		/* Preserve OEM U-Boot + env (mtd1 0x0..0x200000) as-is: the vendor
+		 * U-Boot repairs its own env, we never write it. */
+		if (boff < SKD848_RESTORE_SKIP)
 			continue;
 		if (nand_block_is_bad(blk))
 			continue;
@@ -1602,10 +1583,7 @@ int restore_full_selective(const uint8_t *img, size_t img_len,
 	nand_restore_raw(1);
 	for (blk = 0; blk < NAND_TOTAL_BLOCKS; blk++) {
 		uint32_t off = blk * NAND_BLOCK_SIZE;
-		if ((off < SKD848_RESTORE_SKIP &&
-		     !(off >= SKD848_ENV_REGION_PHYS &&
-		       off < SKD848_ENV_REGION_PHYS + SKD848_ENV_REGION_SIZE)) ||
-		    nand_block_is_bad(blk)) {
+		if (off < SKD848_RESTORE_SKIP || nand_block_is_bad(blk)) {
 			skipped++;
 			continue;
 		}

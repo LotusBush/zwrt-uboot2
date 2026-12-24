@@ -68,9 +68,9 @@
 #define NAND_BLOCK_SIZE		(NAND_PAGE_SIZE * NAND_PAGES_PER_BLK)
 #define NAND_TOTAL_BLOCKS	2048U
 
-/* SKD848 loader layout (env-boot mode only): vendor U-Boot boots the
- * legacy uImage in the free area of others (mtd7) at 0x4300000 via the
- * bootcmd stored in the single 128 KiB env block at mtd1+0x180000.
+/* SKD848 loader layout (kernel-slot mode only): vendor zxboot reads
+ * BootImageNum=0 in others and boots the ZTE-slot loader (0x1e0 vendor
+ * header + FIT) in kernel0 front 2 MiB (0x200000..0x400000).
  * System FIT stays in kernel1 (0x2200000, ZTE slot header 0x1e0). */
 #define BOOTWEB_IH_NAME		"SKD848 loader"
 #define BOOTWEB_IH_NAME_LEN	13U
@@ -79,29 +79,16 @@
 #define SKD848_LOADER_SIZE	0x00200000UL
 #define SKD848_ZTE_SLOT_HDR	0x1e0U
 
-/* SKD848 env-mode UBI layout (2026-12-24 final): kernel1 is the only kernel
- * slot; the whole stock kernel0 (mtd3, 0x200000..0x2200000 = 256 blk) is
- * UBI segment 0 (ubiconcat0), and usercfg..plugin_data (0x4c00000..0xfc00000)
- * is segment 1 (ubiconcat1). wlan/awifi/parameter tags/others stay outside UBI. */
-#define SKD848_UBI0_START_BLK	16U	/* 0x00200000 (kernel0 start) */
-#define SKD848_UBI0_NR_BLKS	256U	/* 32 MiB (whole kernel0 0x200000..0x2200000) */
+/* SKD848 kernel-slot mode (the only mode): loader occupies kernel0 front
+ * 2 MiB (0x200000..0x400000) as a ZTE slot; UBI segment 0 starts after it. */
+#define SKD848_UBI0_START_BLK	32U	/* 0x00400000 */
+#define SKD848_UBI0_NR_BLKS	240U	/* 30 MiB */
 #define SKD848_UBI1_START_BLK	608U	/* 0x04c00000 */
 #define SKD848_UBI1_NR_BLKS	1408U	/* 176 MiB */
 #define UBI_PART_START_BLK	SKD848_UBI0_START_BLK
 #define UBI_PART_NR_BLKS	(SKD848_UBI0_NR_BLKS + SKD848_UBI1_NR_BLKS)
 #define UBI_PART_MAX_BLKS	UBI_PART_NR_BLKS
 #define UBI_DEFAULT_SEQ		0x5a584257U
-
-/* Vendor U-Boot env at mtd1+0x180000: ONE 128 KiB block, 4-byte LE CRC32
- * over the remaining 131068 bytes (blocks 13..15 are 0xFF, no redundancy). */
-#define SKD848_ENV_PHYS		0x00180000UL
-#define SKD848_ENV_SIZE		0x00020000UL
-#define SKD848_ENV_HDR_LEN	4U
-#define SKD848_ENV_REGION_PHYS	0x00180000UL
-#define SKD848_ENV_REGION_SIZE	0x00020000UL
-#define SKD848_ENV_LOADER_PHYS	0x04300000UL
-#define SKD848_ENV_LOADER_MAX	0x00100000UL
-#define SKD848_ENV_BOOTCMD	"nand read 0x88000000 0x4300000 0x100000; bootm 0x88000000"
 
 #define BOOTWEB_VERSION		"v1.0"
 #define BOOTWEB_MAX_UIMAGE_SIZE	0x40000U
@@ -213,8 +200,6 @@ void nand_set_pump(void (*fn)(void));
 extern int g_nand_raw;
 void nand_restore_raw(int enable);
 int nand_write_page(uint32_t block, uint32_t page, const uint8_t *buf);
-int skd848_env_get_bootcmd(char *out, uint32_t outlen);
-int skd848_env_set_bootcmd(const char *cmd, char *err, uint32_t errlen);
 int nand_read_mtd_range(uint32_t mtd_idx, uint32_t offset, uint8_t *out, uint32_t len);
 const struct mtd_info_entry *get_mtd_table(uint32_t *count);
 int hw_is_f7610m0(void);

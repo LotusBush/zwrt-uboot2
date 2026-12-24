@@ -419,24 +419,6 @@ static int do_commit(void)
 	if (bw_strcmp(g_w.op, "uboot") == 0) {
 		const struct loader_board *bd = board_get();
 		if (bd->loader_zte_slot) {
-			char bc[128];
-			if (skd848_env_get_bootcmd(bc, sizeof(bc)) != 0) {
-				bsnprintf(msg, sizeof(msg),
-				          "无法读取 env bootcmd（env 区 CRC 错误？），未写入");
-				return -1;
-			}
-			if (bw_strcmp(bc, "zxboot") != 0) {
-				char eerr[64];
-				eerr[0] = 0;
-				if (skd848_env_set_bootcmd("zxboot", eerr, sizeof(eerr)) != 0) {
-					bsnprintf(msg, sizeof(msg),
-					          "env bootcmd=\"%s\"，修正回 zxboot 失败：%s",
-					          bc, eerr);
-					return -1;
-				}
-				bprintf("[ENV] bootcmd \"%s\" -> zxboot\n", bc);
-				log_add("env bootcmd 已修正为 zxboot\n");
-			}
 			if (validate_skd848_slot((const uint8_t *)WEB_STAGE_ADDR, g_w.size) != 0) {
 				bsnprintf(msg, sizeof(msg), "镜像格式错误：需要 ZTE slot（0x99999999 头 + 0x1e0 + FIT）");
 				return -1;
@@ -448,27 +430,10 @@ static int do_commit(void)
 		rc = flash_loader((const uint8_t *)WEB_STAGE_ADDR, g_w.size);
 		if (rc) {
 			bsnprintf(msg, sizeof(msg), "写 loader 失败 (%d)", rc);
-		} else if (bd->loader_env_boot) {
-			char eerr[64];
-			eerr[0] = 0;
-			rc = skd848_env_set_bootcmd(SKD848_ENV_BOOTCMD, eerr, sizeof(eerr));
-			if (rc)
-				bsnprintf(msg, sizeof(msg), "loader 已写入，但 env 更新失败：%s", eerr);
-			else
-				bsnprintf(msg, sizeof(msg),
-				          "loader 已写入 mt7/others 0x4300000 并更新 env bootcmd（%u 字节），重启生效",
-				          g_w.size);
-		} else if (bd->has_env_block) {
-			int eret = flash_write_blob(bd->env_phys, bd->env_size,
-			                            bd->env_template, bd->env_template_len,
-			                            0xff);
-			bprintf("[ENV] write template ret=%d crc=0x%08x\n", eret,
-			        *(uint32_t *)bd->env_template);
-			if (eret)
-				bsnprintf(msg, sizeof(msg), "loader 已写入，但 env 写入失败 (%d)", eret);
-			else
-				bsnprintf(msg, sizeof(msg), "loader 与 env 已写入 (%u 字节)，重启生效", g_w.size);
-			rc = eret;
+		} else if (bd->loader_zte_slot) {
+			bsnprintf(msg, sizeof(msg),
+			          "loader 已写入 kernel0 前 2 MiB（ZTE slot，%u 字节），重启后由原厂 zxboot 引导",
+			          g_w.size);
 		} else {
 			bsnprintf(msg, sizeof(msg), "loader 已写入 (%u 字节)，重启生效", g_w.size);
 		}
@@ -601,7 +566,7 @@ static int h_info(struct web_resp *r)
 	jb_str(&j, hw_get_model_name());
 	jb_printf(&j, ",\"version\":");
 	jb_str(&j, "skd848-loader 2026.12");
-	jb_printf(&j, ",\"soc\":\"ZX279131\",\"env_kib\":128");
+	jb_printf(&j, ",\"soc\":\"ZX279131\"");
 	jb_printf(&j, ",\"board\":{\"name\":");
 	jb_str(&j, bd->name);
 	jb_printf(&j, ",\"version\":\"2026.12\",\"ports\":\"4x GEPHY (LAN1..4)\"}");
@@ -616,7 +581,7 @@ static int h_info(struct web_resp *r)
 		int wr = 0;
 		if (a == bd->loader_phys && b == a + bd->loader_max)
 			wr = 1;
-		else if (a == 0x00200000U && b == 0x02200000U) /* ubiconcat0 = whole kernel0 */
+		else if (a == 0x00400000U && b == 0x02200000U) /* ubiconcat0 (after loader slot) */
 			wr = 1;
 		else if (a == 0x02200000U && b == 0x04200000U) /* kernel1 */
 			wr = 1;
@@ -627,7 +592,7 @@ static int h_info(struct web_resp *r)
 		jb_printf(&j, ",\"size\":%u,\"erasesize\":%u,\"whole\":false,\"writable\":%s}",
 		          t[i].size, NAND_BLOCK_SIZE, wr ? "true" : "false");
 	}
-	jb_printf(&j, "],\"board_data\":[],\"boot_mode\":\"%s\"}", bd->loader_env_boot ? "env" : "kernel");
+	jb_printf(&j, "],\"board_data\":[],\"boot_mode\":\"%s\"}", "kernel");
 
 	r->code = 200;
 	r->ctype = "application/json";

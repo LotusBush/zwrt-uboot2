@@ -3,6 +3,9 @@ CROSS := $(TOOLCHAIN)/aarch64-openwrt-linux-musl-
 CC := $(CROSS)gcc
 OBJCOPY := $(CROSS)objcopy
 
+MKIMAGE ?= /home/work/zx21973x/Project/openwrt/ZWRT-mainline/staging_dir/host/bin/mkimage
+DTC_DIR ?= $(abspath ../../tools/dtc)
+
 CFLAGS := -Os -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -fno-pie \
 	-mstrict-align -mgeneral-regs-only -ffixed-x18 -Wall -Wextra \
 	-I. -Istub -Izlib -D__LITTLE_ENDIAN=1234 -DSOC_ZX279131 -DSKD848
@@ -14,7 +17,7 @@ OBJS := start.o psci_loader.o psci_board.o hw.o main.o fit.o gunzip.o board.o fl
 	eth_httpd.o webapi.o ubi_flash.o \
 	zlib/inflate.o zlib/inftrees.o zlib/inffast.o zlib/zutil.o
 
-all: loader.uImage skd848_loader_env.bin
+all: loader.uImage skd848_loader_slot.bin
 
 HEADERS := $(wildcard *.h)
 
@@ -39,12 +42,13 @@ loader.bin: loader.elf
 loader.uImage: loader.bin mkimage_standalone.py
 	python3 mkimage_standalone.py loader.bin $@ 0x93000000 "SKD848 loader"
 
-# Env-boot mode (SKD848's only mode): the image flashed to others (mt7) is
-# the same standalone legacy uImage that U-Boot's `bootm` accepts.
-skd848_loader_env.bin: loader.uImage
-	cp $< $@
+# Kernel-slot mode (SKD848's only mode): ZTE slot image (0x1e0 vendor
+# header + FIT) for the loader slot at kernel0 front 2 MiB (0x200000).
+# Vendor zxboot reads BootImageNum=0 in others and boots it.
+skd848_loader_slot.bin: loader.bin skd848.dtb mkimage_slot.py
+	PATH="$(DTC_DIR):$$PATH" MKIMAGE="$(MKIMAGE)" python3 mkimage_slot.py loader.bin skd848.dtb $@
 
 clean:
-	rm -f *.o *.elf loader.bin loader.uImage skd848_loader_env.bin zlib/*.o .mode
+	rm -f *.o *.elf loader.bin loader.uImage skd848_loader_slot.bin skd848_loader_env.bin zlib/*.o .mode
 
 .PHONY: all clean

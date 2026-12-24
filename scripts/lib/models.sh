@@ -42,12 +42,10 @@ model_get() {
                 name)        echo "SKD848 (ZX279131)" ;;
                 soc)         echo "ZX279131" ;;
                 srcdir)      echo "$LL_ROOT/src/skd848" ;;
-                image)       echo "skd848_loader_env.bin" ;;
+                image)       echo "skd848_loader_slot.bin" ;;
                 image_name)  echo "SKD848 loader" ;;
                 loadaddr)    echo "0x93000000" ;;
-                publish)     echo "skd848-loader-env" ;;
-                env_image)   echo "skd848_loader_env.bin" ;;
-                env_publish) echo "skd848-loader-env" ;;
+                publish)     echo "skd848-loader-full" ;;
                 *) return 1 ;;
             esac ;;
         *)

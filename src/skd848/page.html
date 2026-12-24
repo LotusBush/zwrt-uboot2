@@ -204,10 +204,10 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 <div class="card-main">
 <div class="sysinfo" id="deviceInfo">正在读取设备信息…</div>
 <div class="i w"><strong>ZWRT 一键刷机</strong>
-<ul><li>上传 ZWRT <b>squashfs-sysupgrade.tar</b>：kernel FIT 写入固定 <b>kernel1 0x2200000</b>（32M），root squashfs 写入 <b>UBI</b>（ubiconcat0 0x400000 30M + ubiconcat1 0x4c00000 179M，共 209M）；只读分区一律拒绝写入</li><li>刷机前会检查 UBI：未创建则自动创建，已创建则直接使用；写入 dynamic rootfs + rootfs_data 卷布局</li></ul></div>
+<ul><li>上传 ZWRT <b>squashfs-sysupgrade.tar</b>：kernel FIT 写入固定 <b>kernel1 0x2200000</b>（32M），root squashfs 写入 <b>UBI</b>（ubiconcat0 0x400000 30M + ubiconcat1 0x4c00000 176M，共 206M）；只读分区一律拒绝写入</li><li>刷机前会检查 UBI：未创建则自动创建，已创建则直接使用；写入 dynamic rootfs + rootfs_data 卷布局</li></ul></div>
 <div class="settings-page"><div class="settings-section">
 <h3 class="settings-heading">ZWRT sysupgrade 固件</h3>
-<p class="settings-help">整包先在内存解析 tar：kernel FIT 写 0x2200000（32M，ZTE slot 0x1e0 + FIT），root squashfs 写入 UBI（ubiconcat0 0x400000 30M + ubiconcat1 0x4c00000 179M）的 rootfs 卷，剩余空间建 rootfs_data；只读分区（boot、env、parameter tags、others、GN25L95）绝不触碰。</p>
+<p class="settings-help">整包先在内存解析 tar：kernel FIT 写 0x2200000（32M，ZTE slot 0x1e0 + FIT），root squashfs 写入 UBI（ubiconcat0 0x400000 30M + ubiconcat1 0x4c00000 176M）的 rootfs 卷，剩余空间建 rootfs_data；只读分区（boot、parameter tags、others、wlan、awifi）绝不触碰。</p>
 <label class="file"><input id="firmwareFile" type="file"><b>选择文件</b><span>未选择文件</span></label>
 </div></div>
 </div>
@@ -293,7 +293,7 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 </div>
 <div class="settings-section">
 <h3 class="settings-heading">整片恢复</h3>
-<p class="settings-help">上传原厂 256 MiB 全量备份，只回写我们改动过的可写分区（kernel1 0x2200000 32M + UBI ubiconcat0/ubiconcat1 共 209M）；boot、env（0x180000）、parameter tags、others、GN25L95 等只读分区整块跳过，保留原厂兜底。</p>
+<p class="settings-help">上传原厂 256 MiB 全量备份，只回写我们改动过的可写分区（kernel1 0x2200000 32M + UBI ubiconcat0/ubiconcat1 共 209M）；boot（原厂 U-Boot+env）、parameter tags、others、wlan、awifi 等只读分区整块跳过，保留原厂兜底。</p>
 <label class="file"><input id="allFlashFile" type="file"><b>选择文件</b><span>未选择文件</span></label>
 </div>
 </div>
@@ -564,10 +564,6 @@ async function run(fn,opts){
 /* ── 设备信息与目标 ── */
 async function refreshInfo(){
  INFO=await api('GET','/api/info');
- if(INFO.boot_mode==='env'){
-  el('ubH1').textContent='镜像写入 others（mt7）0x4300000 起 1 MiB 槽，为 U-Boot legacy uImage（env bootcmd 通过 nand read + bootm 引导）';
-  el('ubH2').textContent='同时更新 mtd1+0x180000 的 env bootcmd（'+(INFO.env_kib||512)+' KiB，重算 CRC32）；原厂 boot 其余区域与 UBI 均不受影响';
- }
  if(INFO.protocol!==PROTOCOL)logLine('✘ 页面协议 '+PROTOCOL+' 与设备协议 '+INFO.protocol+' 不一致','err');
  const bd=INFO.board||{};
  text('deviceInfo','机型：'+INFO.model+(bd.ports?'（'+bd.ports+'）':'')+' · SoC：'+(INFO.soc||'')+' · U-Boot：'+INFO.version+' · RAM / Flash：'+bytes(INFO.ram_bytes)+' / '+bytes(INFO.flash_bytes)+' · 分区 '+(INFO.mtd||[]).length+' 个 · 可用内存：'+bytes(limit('ram_max',0)));
