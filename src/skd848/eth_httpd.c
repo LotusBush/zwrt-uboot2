@@ -1773,6 +1773,21 @@ static void web_leds_flash(void)
 	for (i = 0; i < PANEL_LED_COUNT; i++)
 		led_dbg_dump(g_panel_leds[i]);
 
+	/* Phone lamp pad probe: 73 was measured earlier but no longer responds;
+	 * try neighbours for 400 ms each (HIGH = off, active-low lamp). */
+	{
+	uint32_t ph[3] = { 73U, 71U, 75U };
+	unsigned c;
+	for (c = 0; c < 3; c++) {
+		bprintf("[PH] pin=%u OFF 400ms\n", ph[c]);
+		led_drive(ph[c], 0);
+		mdelay(400);
+		bprintf("[PH] pin=%u ON 400ms\n", ph[c]);
+		led_drive(ph[c], 1);
+		mdelay(400);
+	}
+	}
+
 	for (;;) {
 		uint64_t dt = get_time_ms() - t0;
 		int p = (int)((dt / 200ULL) & 1ULL);
