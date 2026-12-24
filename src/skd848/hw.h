@@ -54,7 +54,7 @@
 #define GPIO_LED_FAULT		17U
 #define GPIO_LED_WAN		23U
 #define GPIO_LED_WLAN		72U
-#define GPIO_LED_WPS		11U
+#define GPIO_LED_WPS		10U
 #define GPIO_LED_USB1_SIB	52U
 #define GPIO_LED_USB2_SIB	49U
 #define GPIO_LED_PHONE		73U

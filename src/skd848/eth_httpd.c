@@ -1751,11 +1751,25 @@ static void web_leds_flash(void)
 	int phase = -1;
 	unsigned i, n = sizeof(g_panel_leds) / sizeof(g_panel_leds[0]);
 
-	/* One-shot probe to locate the WPS pad: on entry the panel is all lit
-	 * (vendor U-Boot does no LED init). Probe keys drive one pad HIGH at a
-	 * time; the lamp that goes dark is that pad. 'q' leaves the probe and
-	 * runs the normal 5 s flash below. */
-	led_probe_interactive(g_panel_leds, n);
+	/* WPS candidate polarity test (10 vs 11): before touching the panel,
+	 * drive 10 and 11 LOW then HIGH for 400 ms each and print a marker, so
+	 * the operator sees which transition changes the WPS lamp. */
+	{
+	uint32_t cand[2] = { 10U, 11U };
+	unsigned c;
+	for (c = 0; c < 2; c++) {
+		uint32_t pin = cand[c];
+		uint32_t b = pin >> 4, m = 1U << (pin & 15U);
+		bprintf("[POL] pin=%u LOW 400ms\n", pin);
+		mmio_w32(GPIO_DIR(b), mmio_r32(GPIO_DIR(b)) | m);
+		mmio_w32(GPIO_OUT_CLR(b), m);
+		mdelay(400);
+		bprintf("[POL] pin=%u HIGH 400ms\n", pin);
+		mmio_w32(GPIO_OUT_SET(b), m);
+		mdelay(400);
+		mmio_w32(GPIO_DIR(b), mmio_r32(GPIO_DIR(b)) & ~m);
+	}
+	}
 
 	/* Own the pads and start from all-off so the 5 s flash is unambiguous. */
 	for (i = 0; i < n; i++)
