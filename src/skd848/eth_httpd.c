@@ -17,24 +17,23 @@ static void process_eth_frame(int port, const uint8_t *pkt, uint32_t len);
 
 /* ---------- Physical memory layout for PP (0x80000000 .. 0x9cc00000) ---------- */
 #define BW_NR_PORTS		4
-#define BW_BP_NORMAL_NUM	2048U
+#define BW_BP_NORMAL_NUM	12288U
 #define BW_BP_JUMBO_NUM		512U
 #define BW_BP_STRIDE		0x800U
 #define BW_PKT_HEADROOM		0x10U
 #define BW_RX_RING_DEPTH	4096U
 #define BW_TX_RING_DEPTH	1024U
 
-/* PP memory layout identical to sg350h/g7615 (proven-good geometry):
- * 2048 normal BP x 0x800 at 0x80000000, POOL1 at 0x80400000,
- * RX rings 0x80500000, TX0/TX1 ring, BP tables at 0x80620000. */
+/* Pool: 12800 buffers x 0x800 = 25 MiB at 0x80000000; ring area at
+ * 0x81900000: RX 16*4096*16B = 1 MiB, TX0/TX1 1024*32B each, BP tables. */
 #define POOL0_PA		0x80000000UL
-#define POOL1_PA		0x80400000UL
-#define RX_RINGS_PA		0x80500000UL
-#define TX0_PA			0x80600000UL
-#define TX1_PA			0x80610000UL
-#define BP_TBL0_PA		0x80620000UL
-#define BP_TBL1_PA		0x80622000UL
-#define PP_MEM_TOTAL		0x00630000UL
+#define POOL1_PA		(POOL0_PA + (uintptr_t)BW_BP_NORMAL_NUM * BW_BP_STRIDE)
+#define RX_RINGS_PA		0x81900000UL
+#define TX0_PA			0x81a00000UL
+#define TX1_PA			0x81a10000UL
+#define BP_TBL0_PA		0x81a20000UL
+#define BP_TBL1_PA		0x81a22000UL
+#define PP_MEM_TOTAL		0x01a30000UL
 
 /* PP register offsets */
 #define PP_BP_TBL0_PA		0x00e8U
@@ -298,6 +297,8 @@ static void usch_write_ram(uint32_t ramid, uint32_t addr, uint32_t d0)
 static int bmu_alloc_bp(void)
 {
 	uint32_t i, v;
+	if ((pp_r(PP_BMU_FREE_CNT0) & 0x3fffU) <= 0x190U)
+		return -1;
 	pp_w(PP_BMU_ALLOC_KICK, 1U);
 	for (i = 0; i < 4000U; i++) {
 		if (!(pp_r(PP_BMU_ALLOC_KICK) & 1U))
@@ -499,8 +500,9 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 
 	pp_w(PP_CLA_CFG0, 0x00037892U);
 	pp_w(PP_CLA_CFG1, 0x2U);
-	pp_w(PP_CLA_CFG2, 0x0U);
+	pp_w(PP_CLA_CFG2, 0x7fff479eU);
 	pp_w(PP_CLA_EN, 0x1U);
+	pp_w(0x04134U, 0xe0000000U);
 	pp_w(0x04488U, 0x7fff7fffU);
 
 	pp_w(0x08044U, 0x00fac688U);
@@ -540,7 +542,7 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 	pp_w(PP_BMU_EN, 0U);
 	pp_w(PP_BMU_CFG0, 0x0104c040U);
 	pp_w(PP_BMU_CFG1, 0x0104c040U);
-	pp_w(PP_BMU_LIMIT0, 0x003fU);
+	pp_w(PP_BMU_LIMIT0, 0x017fU);
 	pp_w(PP_BMU_LIMIT1, 0x000fU);
 
 	for (i = 0; i < BW_BP_NORMAL_NUM; i++)
@@ -617,14 +619,14 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 	sw_w(0x14788U, 0x10041505U);
 
 	sw_w(SW_BRG_EN, 0x002003ffU);
-	sw_w(SW_BRG_CFG340, 0x155557ffU);
+	sw_w(SW_BRG_CFG340, 0x3d5ff7ffU);
 	sw_w(SW_BRG_CFG344, 0x0000001eU);
 	sw_w(SW_BRG_CFG380, 0x0000031fU);
 	sw_w(SW_BRG_CFG63C, 0xaaaaaaaaU);
-	sw_w(SW_BRG_CFG1C0, 0x000003ffU);
+	sw_w(SW_BRG_CFG1C0, 0x000000ffU);
 	sw_w(SW_BRG_CFG1C4, 0x00055555U);
 	sw_w(SW_BRG_AGING, 0x000bf874U);
-	sw_w(SW_BRG_CFG2C0, 0xffffffffU);
+	sw_w(SW_BRG_CFG2C0, 0xfffffcfeU);
 	sw_w(SW_BRG_CFG300, 0x00ffffffU);
 	sw_w(SW_BRG_CFG304, 0xffffffffU);
 	sw_w(SW_BRG_CFG50, 0xffffffffU);
@@ -634,25 +636,70 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 
 	sw_w(SW_BRG_ISOLATE(0), 0x31eU);
 	for (i = 1; i <= BW_NR_PORTS; i++)
-		sw_w(SW_BRG_ISOLATE(i), 0x300U);
-	sw_w(SW_BRG_ISOLATE(7), 0x300U);
-	sw_w(SW_BRG_ISOLATE(8), 0x01eU);
-	sw_w(SW_BRG_ISOLATE(9), 0x01eU);
+		sw_w(SW_BRG_ISOLATE(i), 0x001U);
+	sw_w(SW_BRG_ISOLATE(7), 0x001U);
+	sw_w(SW_BRG_ISOLATE(8), 0x001U);
+	sw_w(SW_BRG_ISOLATE(9), 0x001U);
 
-	for (i = 0; i < 0x50U; i++)
-		sqmg_set_ram(i, 2, 0x80, 0, 0);
-	sw_w(SW_SQMG_CFG44, 0x400U);
-	sw_w(SW_SQMG_CFG40, 0x400U);
-	for (i = 0; i < 0x50U; i++)
-		sqmg_set_ram(i, 0, 0x80, 0, 0);
-	sw_w(SW_SQMG_CFG6C, 0x800U);
+	/* SDET & SADM */
+	sw_w(0x04000U, 0x3000000cU);
+	sw_w(0x04250U, 0x30003000U);
+	sw_w(0x04254U, 0x30003000U);
+	for (i = 0; i < 7U; i++)
+		sw_w(0x04200U + i * 4U, 0x01ff05ffU);
+	sw_w(0x18000U, sw_r(0x18000U) | 0x21U);
+	sw_w(0x1800cU, 0x0ee6b280U);
+
+	/* SQMG */
+	sw_w(0x2002cU, sw_r(0x2002cU) & ~0x1U);
+	sw_w(0x20030U, 0x00000060U);
 	sw_w(SW_SQMG_CFG34, 1U);
 	sw_w(SW_SQMG_CFG38, 1U);
+	sw_w(0x2003cU, 0U);
+	sw_w(SW_SQMG_CFG40, 0x800U);
+	sw_w(SW_SQMG_CFG44, 0x800U);
+	sw_w(0x20048U, 0U);
+	sw_w(0x2004cU, 0x780U);
+	sw_w(0x20060U, 0x780U);
+	sw_w(0x20064U, 0x780U);
+	sw_w(0x20068U, 0U);
+	sw_w(SW_SQMG_CFG6C, 0xbb8U);
+	for (i = 0; i < 10U; i++) {
+		int prio;
+		for (prio = 0; prio < 8; prio++) {
+			uint32_t qq = (uint32_t)(i * 8 + prio);
+			uint32_t inram = 0, outram = 0;
+			if ((i >= 1 && i <= 4) || i == 7) {
+				inram = 0x40U | (0x780U << 13);
+				outram = 0xbb8U;
+			} else if (i >= 8) {
+				inram = 0x40U | (0x400U << 13);
+				outram = 0x400U;
+			}
+			sqmg_set_ram(qq, 2, inram, 0, 0);
+			sqmg_set_ram(qq, 0, outram, 0, 0);
+		}
+	}
+	sw_w(0x20078U, 0x7fU);
+
+	/* SSCH */
+	sw_w(0x24024U, 0x18U);
+	sw_w(0x24028U, 0x400U);
+	sw_w(0x24000U, (sw_r(0x24000U) & ~0x3U) | (1U << 12) | (1U << 1));
 
 	sw_w(SW_SIPC_CFG, 0x20000031U);
 	sw_w(SW_INT_MASK, 0xffffffffU);
 	sw_w(SW_CFG48, 0U);
 	sw_w(0x230U, 0x800U);
+	sw_w(0x38034U, (sw_r(0x38034U) & 0x3U) | 0x4U);
+
+	/* DPA */
+	sw_w(0x30020U, 0);
+	sw_w(0x30080U, 0);
+	sw_w(0x30084U, 0);
+	sw_w(0x30000U, 0xffffffffU);
+	sw_w(0x30004U, 0xffffffffU);
+	sw_w(0x30008U, 0x0000007fU);
 
 	sw_w(SW_SMAC_HALF_MODE, 0U);
 	for (i = 0; i < 7U; i++) {
