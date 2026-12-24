@@ -1731,6 +1731,10 @@ static const uint32_t g_panel_leds[] = {
  * are controllable GPIOs (active-low): phone 73, usb1 9, usb2 6. The other
  * lamps are driven by switch/PHY hardware and cannot be flashed via GPIO. */
 static const uint32_t g_panel_leds[] = {
+	/* SK-D847-probed lamps (sibling ZX279131 board) */
+	GPIO_LED_POWER, GPIO_LED_PON, GPIO_LED_FAULT, GPIO_LED_WAN,
+	GPIO_LED_WLAN, GPIO_LED_WPS, GPIO_LED_USB1_SIB, GPIO_LED_USB2_SIB,
+	/* SKD848 measured 2026-12-24 */
 	GPIO_LED_PHONE, GPIO_LED_USB1, GPIO_LED_USB2,
 };
 #else
@@ -1766,6 +1770,7 @@ static void web_leds_flash(void)
 	for (i = 0; i < n; i++)
 		led_set(g_panel_leds[i], 0);
 	}
+	led_set(GPIO_LED_POWER, 1);
 }
 
 static int g_web_exit_requested = 0;

@@ -369,13 +369,14 @@ void gpio_set_output(uint32_t pin, int high)
 void led_set(uint32_t pin, int on)
 {
 	/* SKD848 LEDs are active-low direct GPIOs (on = drive low).
-	 * 2026-12-24: do not touch DIR here. The board's boot chain leaves the
-	 * LED pads as inputs (high-Z, lamps off); writing INTO OUT_SET/OUT_CLR
-	 * is harmless and, if a rail already drives the pad as output, flips it
-	 * without disturbing the direction bit other firmware relies on. */
+	 * Measured 2026-12-24: at Web entry all three pads are still DIR=IN
+	 * (dir bit 0), so the DIR bit MUST be set to OUTPUT before the value
+	 * write -- writing OUT_SET/OUT_CLR alone (without DIR=OUT) does nothing
+	 * on this SoC. Keep DIR + OUT_SET/OUT_CLR order like gpiotest. */
 	uint32_t b = pin >> 4;
 	uint32_t m = 1U << (pin & 15U);
 
+	mmio_w32(GPIO_DIR(b), mmio_r32(GPIO_DIR(b)) | m);
 	if (on)
 		mmio_w32(GPIO_OUT_CLR(b), m);
 	else

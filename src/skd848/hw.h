@@ -40,15 +40,23 @@
  * recovery LED flash is a no-op on SKD848. */
 #define GPIO_BTN_RESET		0U	/* gpio0.0 */
 
-/* ZX279131 (SKD848) front-panel LEDs, active-low direct GPIOs (global pin =
- * gpio0 pin number). Same pinout as the zx279131-f7610u.dts gpio-leds
- * (PonWrt): power 52, pon 75, los 21, wan 51, wlan 49, wps 18, phone 73,
- * usb1 9, usb2 6. ZX279131 has no pinctrl driver: pins are plain GPIO. */
-/* SKD848 (ZX279131) front-panel LED map - measured on board 2026-12-24:
- * only 73 (phone), 9 (USB1), 6 (USB2) are real LED GPIOs and respond to
- * direct active-low output (the 13-lamp front panel's remaining 10 lamps
- * are drive by switch/PHY/GEPHY hardware, not by these GPIOs; the
- * zx279131-f7610u.dts pinout does NOT apply to this board). */
+/* SKD848 (ZX279131) front-panel LED map - active-low direct GPIOs.
+ * Sources:
+ *  - 2026-12-24 on-board measurement: phone 73, usb1 9, usb2 6 flash when
+ *    driven directly (old F7610U pins 52/75/21/51/49/18 did not).
+ *  - sibling SK-D847 DTS (xmj1018/d847-build, same ZX279131, real
+ *    per-lamp probe): power 42, pon 69, los 17, wan 23, wps 21, usb2 49,
+ *    usb1 52, wlan 72 (all ACTIVE_LOW). F7610U table was wrong there too.
+ * We drive the D847 set plus the 3 measured SKD848 pads; the [LED] bank
+ * dump in eth_httpd.c logs dir/in/out for every pin on Web entry. */
+#define GPIO_LED_POWER		42U
+#define GPIO_LED_PON		69U
+#define GPIO_LED_FAULT		17U
+#define GPIO_LED_WAN		23U
+#define GPIO_LED_WLAN		72U
+#define GPIO_LED_WPS		21U
+#define GPIO_LED_USB1_SIB	52U
+#define GPIO_LED_USB2_SIB	49U
 #define GPIO_LED_PHONE		73U
 #define GPIO_LED_USB1		9U
 #define GPIO_LED_USB2		6U
