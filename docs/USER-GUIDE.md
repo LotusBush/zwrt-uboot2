@@ -71,5 +71,5 @@
 - 写入位置：others（mtd7）+0x100000 = 物理 `0x4300000`，1 MiB 槽；env 在 mtd1+0x180000（单块 128 KiB）。
 - 原厂 U-Boot 命令：`nand erase 0x4300000 0x100000` / `nand write 0x88000000 0x4300000 0x100000`；
   env 改 `bootcmd=nand read 0x88000000 0x4300000 0x100000; bootm 0x88000000`。
-- RAM 测试（不改 NAND）：原厂 U-Boot `tftp 0x93000000 skd848_loader_env.bin` → `bootm 0x93000000`。
+- RAM 测试（不改 NAND）：原厂 U-Boot `setenv serverip 192.168.1.100; tftpboot 0x93000000 skd848_loader_env.bin` → `bootm 0x93000000`（命令名 `tftpboot`）。
 - Web 恢复入口 http://192.168.0.1/（同 SG350H 页面）；`[0] Boot system` 引导 kernel1 0x2200000 FIT。
