@@ -419,6 +419,17 @@ static void probe_restore(int pin)
 	mmio_w32(GPIO_DIR(b), mmio_r32(GPIO_DIR(b)) & ~m);
 }
 
+/* Wait for one serial byte (non-negative) using the UART0 polled regs. */
+int uart_getc_polled(void)
+{
+	for (;;) {
+		uint32_t fr = mmio_r32(UART0_BASE + 0x14);
+		if (!(fr & (1U << 4)))
+			return (int)(mmio_r32(UART0_BASE + 0x04) & 0xff);
+		mdelay(5);
+	}
+}
+
 void led_probe_interactive(const uint32_t *skip, uint32_t nskip)
 {
 	int cur = -1;

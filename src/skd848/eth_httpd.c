@@ -1730,6 +1730,7 @@ static const uint32_t g_panel_leds[] = {
 /* SKD848 (ZX279131): measured 2026-12-24 - only these 3 front-panel lamps
  * are controllable GPIOs (active-low): phone 73, usb1 9, usb2 6. The other
  * lamps are driven by switch/PHY hardware and cannot be flashed via GPIO. */
+static const uint32_t g_phone_cand[3] = { 73U, 71U, 75U };
 static const uint32_t g_panel_leds[] = {
 	/* SK-D847-probed lamps (sibling ZX279131 board) */
 	GPIO_LED_POWER, GPIO_LED_PON, GPIO_LED_FAULT, GPIO_LED_WAN,
@@ -1776,15 +1777,17 @@ static void web_leds_flash(void)
 	/* Phone lamp pad probe: 73 was measured earlier but no longer responds;
 	 * try neighbours for 400 ms each (HIGH = off, active-low lamp). */
 	{
-	uint32_t ph[3] = { 73U, 71U, 75U };
+	/* Operator-paced: wait for any serial key between steps so the lamp
+	 * change can be observed without timing races. */
 	unsigned c;
 	for (c = 0; c < 3; c++) {
-		bprintf("[PH] pin=%u OFF 400ms\n", ph[c]);
-		led_drive(ph[c], 0);
-		mdelay(400);
-		bprintf("[PH] pin=%u ON 400ms\n", ph[c]);
-		led_drive(ph[c], 1);
-		mdelay(400);
+		bprintf("[PH] pin=%u will drive OFF -- press any key\n", g_phone_cand[c]);
+		(void)uart_getc_polled();
+		bprintf("[PH] pin=%u OFF now\n", g_phone_cand[c]);
+		led_drive(g_phone_cand[c], 0);
+		bprintf("[PH] pin=%u ON now -- press any key for next\n", g_phone_cand[c]);
+		led_drive(g_phone_cand[c], 1);
+		(void)uart_getc_polled();
 	}
 	}
 
