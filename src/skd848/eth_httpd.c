@@ -1720,12 +1720,6 @@ static void process_eth_frame(int port, const uint8_t *pkt, uint32_t len)
 static void eth_poll_rx(void)
 {
 	int q;
-	/* ZWRT / zx279131_eth.c RX contract:
-	 *   w2 bit1 = valid descriptor (bad vs good release list)
-	 *   release bad descriptors with kind=0 (return empty slots to PP)
-	 *   release good descriptors with kind=1 (PP consumed data)
-	 *   BP pool index = bp + (jumbo ? ZX_BP_NORMAL_NUM : 0)
-	 */
 	for (q = 7; q >= 0; q--) {
 		uint32_t reg = pp_r(PP_DMA_RX_CNT((uint32_t)q));
 		uint32_t pon_cnt = (reg >> 16) & 0xffffU;
@@ -1736,73 +1730,71 @@ static void eth_poll_rx(void)
 		if (pon_cnt) {
 			struct pp_rx_desc *ring = (struct pp_rx_desc *)
 				(RX_RINGS_PA + (uintptr_t)(8 + q) * BW_RX_RING_DEPTH * sizeof(*ring));
-			uint32_t idx = g_rx_idx[8 + q];
-			uint32_t bad = 0, good = 0, n = 0;
+			uint32_t n = 0;
 			while (n < pon_cnt) {
-				struct pp_rx_desc *d = &ring[idx];
-				uint32_t w2 = d->w2, w3 = d->w3;
-				uint16_t bp = (uint16_t)((w2 >> 2) & 0xffffU);
-				int jumbo = (int)((w3 >> 30) & 1U);
-				dcache_inval_range(d, sizeof(*d));
-				idx = (idx + 1U) & (BW_RX_RING_DEPTH - 1U);
-				n++;
-				if (!(w2 & 2U)) {
-					bad++;
-					continue;
+				uint32_t take = pon_cnt - n;
+				uint32_t k;
+				if (take > 64U)
+					take = 64U;
+				for (k = 0; k < take; k++) {
+					struct pp_rx_desc *d = &ring[g_rx_idx[8 + q]];
+					dcache_inval_range(d, sizeof(*d));
+					{
+						uint16_t bp = (uint16_t)((d->w2 >> 2) & 0xffffU);
+						int jumbo = (int)((d->w3 >> 30) & 1U);
+						if (bp < BW_BP_NORMAL_NUM)
+							bmu_free_bp(bp, jumbo);
+					}
+					g_rx_idx[8 + q] = (g_rx_idx[8 + q] + 1U) &
+							  (BW_RX_RING_DEPTH - 1U);
 				}
-				good++;
-				if (bp < (jumbo ? BW_BP_JUMBO_NUM : BW_BP_NORMAL_NUM))
-					bmu_free_bp(bp, jumbo);
+				n += take;
+				pp_release_rx_desc(8 + q, take, n == pon_cnt ? 1 : 0);
 			}
-			g_rx_idx[8 + q] = idx;
-			if (bad) pp_release_rx_desc(8 + q, bad, 0);
-			if (good) pp_release_rx_desc(8 + q, good, 1);
 		}
 
 		if (sw_cnt) {
 			struct pp_rx_desc *ring = (struct pp_rx_desc *)
 				(RX_RINGS_PA + (uintptr_t)q * BW_RX_RING_DEPTH * sizeof(*ring));
-			uint32_t idx = g_rx_idx[q];
-			uint32_t bad = 0, good = 0, n = 0;
+			uint32_t n = 0;
 			while (n < sw_cnt) {
-				struct pp_rx_desc *d = &ring[idx];
-				uint32_t w1, w2, w3;
-				uint16_t bp, len;
-				int jumbo, src_port;
-				uint32_t pool_idx, max_bp;
-				dcache_inval_range(d, sizeof(*d));
-				w1 = d->w1; w2 = d->w2; w3 = d->w3;
-				bp = (uint16_t)((w2 >> 2) & 0xffffU);
-				len = (uint16_t)((w2 >> 18) & 0x3fffU);
-				jumbo = (int)((w3 >> 30) & 1U);
-				src_port = (int)((w1 >> 3) & 0x1fU) - 1;
-				idx = (idx + 1U) & (BW_RX_RING_DEPTH - 1U);
-				n++;
-				if (!(w2 & 2U)) {
-					bad++;
-					continue;
+				uint32_t take = sw_cnt - n;
+				uint32_t k;
+				if (take > 32U)
+					take = 32U;
+				for (k = 0; k < take; k++) {
+					struct pp_rx_desc *d = &ring[g_rx_idx[q]];
+					dcache_inval_range(d, sizeof(*d));
+					{
+						uint32_t w1 = d->w1;
+						uint32_t w2 = d->w2;
+						uint32_t w3 = d->w3;
+						uint16_t bp = (uint16_t)((w2 >> 2) & 0xffffU);
+						uint16_t len = (uint16_t)((w2 >> 18) & 0x3fffU);
+						int jumbo = (int)((w3 >> 30) & 1U);
+						int src_port = (int)((w1 >> 3) & 0x1fU) - 1;
+						if (bp < BW_BP_NORMAL_NUM && len > 0U && len <= 2016U) {
+							uint8_t *buf = (uint8_t *)(POOL0_PA +
+								(uintptr_t)bp * BW_BP_STRIDE);
+							dcache_inval_range(buf,
+								(BW_PKT_HEADROOM + len + 63U) & ~63U);
+							if (src_port >= 0 && src_port < BW_NR_PORTS) {
+								g_eth_rx_cnt++;
+								process_eth_frame(src_port,
+									buf + BW_PKT_HEADROOM, len);
+							}
+							bmu_free_bp(bp, jumbo);
+						} else if (bp < BW_BP_NORMAL_NUM) {
+							g_dbg_rxdrop++;
+							bmu_free_bp(bp, jumbo);
+						}
+					}
+					g_rx_idx[q] = (g_rx_idx[q] + 1U) &
+						      (BW_RX_RING_DEPTH - 1U);
 				}
-				good++;
-				max_bp = jumbo ? BW_BP_JUMBO_NUM : BW_BP_NORMAL_NUM;
-				pool_idx = jumbo ? (BW_BP_NORMAL_NUM + bp) : bp;
-				if (bp < max_bp && !(w1 & 4U) && !(w3 & 1U) &&
-				    len > 0U && len <= 2016U && src_port >= 0 &&
-				    src_port < BW_NR_PORTS) {
-					uint8_t *buf = (uint8_t *)(POOL0_PA +
-						(uintptr_t)pool_idx * BW_BP_STRIDE);
-					dcache_inval_range(buf,
-						(BW_PKT_HEADROOM + len + 63U) & ~63U);
-					g_eth_rx_cnt++;
-					process_eth_frame(src_port, buf + BW_PKT_HEADROOM, len);
-				} else {
-					g_dbg_rxdrop++;
-				}
-				if (bp < max_bp)
-					bmu_free_bp(bp, jumbo);
+				n += take;
+				pp_release_rx_desc(q, take, n == sw_cnt ? 1 : 0);
 			}
-			g_rx_idx[q] = idx;
-			if (bad) pp_release_rx_desc(q, bad, 0);
-			if (good) pp_release_rx_desc(q, good, 1);
 		}
 	}
 }
@@ -1902,6 +1894,25 @@ static void skd848_dbg_line(void)
 	        pp_r(PP_INT_STAT), pp_r(PP_DMA_RX_CNT(0)));
 }
 
+
+/* Diagnostic: dump any connection that is mid-upload/response so a stalled
+ * chunk is visible on the serial console (state, how much body arrived, snd/ack). */
+static void skd848_conn_dump(void)
+{
+	int i;
+	for (i = 0; i < TCP_SLOTS; i++) {
+		struct tcp_conn *c = &g_conns[i];
+		if (c->state == TS_FREE)
+			continue;
+		if (!c->rx_hdr_done && c->rx_hdr_len == 0 && !c->resp_active)
+			continue;
+		bprintf("[CONN%u] st=%d got=%u/%u hdr=%d up=%d rs=%d rn=%08x sn=%08x su=%08x ooo=%u/%u dp=%d\n",
+		        (unsigned)i, (int)c->state, c->rx_body_got, c->rx_content_len,
+		        c->rx_hdr_done, c->rx_is_upload, c->resp_active,
+		        c->rcv_nxt, c->snd_nxt, c->snd_una,
+		        (unsigned)c->rx_ooo, (unsigned)c->rx_fut, c->dispatch_pending);
+	}
+}
 
 int g_web_pumping;
 
