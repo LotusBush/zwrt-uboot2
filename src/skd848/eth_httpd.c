@@ -1592,6 +1592,9 @@ static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
 				c->rx_dup++;
 			else
 				c->rx_fut++;
+			if (c->rx_fut <= 8U)
+				bprintf("[FUT] seq=%08x rcv=%08x d=%d len=%u flags=%02x\n",
+				        seq, c->rcv_nxt, (int)(seq - c->rcv_nxt), dlen, flags);
 			/* Out-of-order or duplicate: ACK current rcv_nxt (same as
 			 * sg350h/g7615). The peer retransmits the missing bytes. */
 			tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
