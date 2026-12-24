@@ -378,6 +378,8 @@ void ubi_get_status(int *ubi_ready, int *fw_ok, uint32_t *bad_cnt,
 			good++;
 			if ((i % 128U) == 0U)
 				bprintf("[UBI] scan %u/%u blk=%u\n", i, g_ubi_nr_blks, blk);
+			if ((i % 8U) == 0U)
+				nand_pump_service();
 
 			if (nand_read_page(blk, 0, pg) != 0)
 				continue;
