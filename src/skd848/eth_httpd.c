@@ -158,6 +158,7 @@ static uint32_t g_rx_idx[16];
 static uint32_t g_tx1_idx;
 static uint32_t g_tx1_inflight;
 static uint32_t g_bmu_credit;
+static uint32_t g_dbg_rxq, g_dbg_rxdrop, g_dbg_txdrop;
 
 /* ---------- MDIO / SMAC / Switch / PP init ---------- */
 static int mdio_read_reg(int addr, int reg)
@@ -737,8 +738,10 @@ static void eth_tx_port(int port, const uint8_t *frame, uint32_t len)
 	uint8_t *dst;
 	struct pp_tx_desc *d;
 
-	if (len > 2000U || port < 0 || port >= BW_NR_PORTS)
+	if (len > 2000U || port < 0 || port >= BW_NR_PORTS) {
+		g_dbg_txdrop++;
 		return;
+	}
 
 	while (g_tx1_inflight >= 64U && tries++ < 50000) {
 		tx_reclaim();
@@ -746,12 +749,16 @@ static void eth_tx_port(int port, const uint8_t *frame, uint32_t len)
 			udelay(5);
 	}
 	tx_reclaim();
-	if (g_tx1_inflight >= 120U)
+	if (g_tx1_inflight >= 120U) {
+		g_dbg_txdrop++;
 		return;
+	}
 
 	bp = bmu_alloc_bp();
-	if (bp < 0 || (uint32_t)bp >= BW_BP_NORMAL_NUM)
+	if (bp < 0 || (uint32_t)bp >= BW_BP_NORMAL_NUM) {
+		g_dbg_txdrop++;
 		return;
+	}
 
 	dst = (uint8_t *)(POOL0_PA + (uintptr_t)bp * BW_BP_STRIDE + BW_PKT_HEADROOM);
 	bw_memcpy(dst, frame, len);
@@ -1646,6 +1653,7 @@ static void eth_poll_rx(void)
 		uint32_t reg = pp_r(PP_DMA_RX_CNT((uint32_t)q));
 		uint32_t pon_cnt = (reg >> 16) & 0xffffU;
 		uint32_t sw_cnt = reg & 0xffffU;
+		g_dbg_rxq += sw_cnt;
 
 		if (pon_cnt) {
 			struct pp_rx_desc *ring = (struct pp_rx_desc *)
@@ -1705,6 +1713,7 @@ static void eth_poll_rx(void)
 							}
 							bmu_free_bp(bp, jumbo);
 						} else if (bp < BW_BP_NORMAL_NUM) {
+							g_dbg_rxdrop++;
 							bmu_free_bp(bp, jumbo);
 						}
 					}
@@ -1803,8 +1812,8 @@ static void skd848_dbg_line(void)
 	int bmsr, bmcr;
 	bmsr = mdio_read_reg(12, 1);
 	bmcr = mdio_read_reg(12, 0);
-	bprintf("[DBG] rx=%u tx=%u st=%d,%d,%d,%d bmsr12=%04x bmcr12=%04x free0=%u txinf=%u ppint=%08x rxcnt0=%08x\n",
-	        g_eth_rx_cnt, g_eth_tx_cnt,
+	bprintf("[DBG] rx=%u tx=%u rxq=%u rxdrop=%u txdrop=%u st=%d,%d,%d,%d bmsr12=%04x bmcr12=%04x free0=%u txinf=%u ppint=%08x rxcnt0=%08x\n",
+	        g_eth_rx_cnt, g_eth_tx_cnt, g_dbg_rxq, g_dbg_rxdrop, g_dbg_txdrop,
 	        g_phy_state[0], g_phy_state[1], g_phy_state[2], g_phy_state[3],
 	        bmsr & 0x7fff, bmcr & 0x7fff,
 	        pp_r(PP_BMU_FREE_CNT0) & 0x3fffU, g_tx1_inflight,
@@ -1897,6 +1906,15 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 		td = get_time_ms();
 
 		webapi_poll();
+
+		/* long-loop detector: a single iteration >150ms means some handler
+		 * (NAND/UBI scan, commit) is blocking the RX loop. */
+		{
+			uint64_t te = get_time_ms();
+			if (te - td > 150ULL)
+				bprintf("[SLOW] loop=%lums webapi=%lums\n",
+				        (unsigned long)(te - now), (unsigned long)(te - td));
+		}
 
 		/* harness: watchdog feed + 3s liveness line (rx/tx + BMU credit) */
 		if (tc - last_wdt_ms >= 1000ULL) {
