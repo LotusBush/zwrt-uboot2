@@ -45,7 +45,8 @@ def main():
             f.write(f'''/dts-v1/;
 / {{
     description = "SKD848 loader";
-    #address-cells = <1>;
+    #address-cells = <2>;
+    #size-cells = <2>;
     images {{
         kernel-1 {{
             description = "SKD848 loader";
@@ -54,8 +55,8 @@ def main():
             arch = "arm64";
             os = "linux";
             compression = "none";
-            load = <0x93000000>;
-            entry = <0x93000000>;
+            load = <0x0 0x93000000>;
+            entry = <0x0 0x93000000>;
             hash-1 {{ algo = "crc32"; }};
         }};
         fdt-1 {{
