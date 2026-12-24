@@ -1206,11 +1206,6 @@ static void tcp_send_seg(struct tcp_conn *c, uint8_t flags, uint32_t seq,
 		seg[12] = 0x50; /* 20 byte header */
 	}
 	seg[13] = flags;
-	if (c->rx_is_upload && c->rx_body_got < c->rx_content_len) {
-		uint32_t left = c->rx_content_len - c->rx_body_got;
-		if (left < wnd)
-			wnd = (left < 16384U) ? 16384U : left;
-	}
 	seg[14] = (uint8_t)(wnd >> 8);
 	seg[15] = (uint8_t)wnd;
 
