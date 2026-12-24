@@ -779,6 +779,7 @@ static void eth_tx_port(int port, const uint8_t *frame, uint32_t len)
 
 	pp_w(PP_DMA_TX1_KICK, 1U);
 	g_tx1_inflight++;
+	g_eth_tx_cnt++;
 }
 
 static void eth_tx_send(int port, const uint8_t *frame, uint32_t len)
@@ -1697,9 +1698,11 @@ static void eth_poll_rx(void)
 								(uintptr_t)bp * BW_BP_STRIDE);
 							dcache_inval_range(buf,
 								(BW_PKT_HEADROOM + len + 63U) & ~63U);
-							if (src_port >= 0 && src_port < BW_NR_PORTS)
+							if (src_port >= 0 && src_port < BW_NR_PORTS) {
+								g_eth_rx_cnt++;
 								process_eth_frame(src_port,
 									buf + BW_PKT_HEADROOM, len);
+							}
 							bmu_free_bp(bp, jumbo);
 						} else if (bp < BW_BP_NORMAL_NUM) {
 							bmu_free_bp(bp, jumbo);
@@ -1776,11 +1779,12 @@ static void skd848_dbg_line(void)
 	int bmsr, bmcr;
 	bmsr = mdio_read_reg(12, 1);
 	bmcr = mdio_read_reg(12, 0);
-	bprintf("[DBG] rx=%u tx=%u st=%d,%d,%d,%d bmsr12=%04x bmcr12=%04x free0=%u\n",
+	bprintf("[DBG] rx=%u tx=%u st=%d,%d,%d,%d bmsr12=%04x bmcr12=%04x free0=%u txinf=%u ppint=%08x rxcnt0=%08x\n",
 	        g_eth_rx_cnt, g_eth_tx_cnt,
 	        g_phy_state[0], g_phy_state[1], g_phy_state[2], g_phy_state[3],
-	        bmsr & 0xffff, bmcr & 0xffff,
-	        pp_r(PP_BMU_FREE_CNT0) & 0x3fffU);
+	        bmsr & 0x7fff, bmcr & 0x7fff,
+	        pp_r(PP_BMU_FREE_CNT0) & 0x3fffU, g_tx1_inflight,
+	        pp_r(PP_INT_STAT), pp_r(PP_DMA_RX_CNT(0)));
 }
 
 int g_web_pumping;
@@ -1818,7 +1822,7 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 
 	bprintf("[SKD848] Starting HTTP Recovery Server (http://192.168.0.1/)...\n");
 
-	/* All lamps flash 5 s to signal recovery entry, then only power stays on. */
+	/* SKD848: LED map unconfirmed -> web_leds_flash() is a no-op (no 5s wait). */
 	web_leds_flash();
 
 	/* Do NOT scan UBI (1669 blocks on the slow Denali PIO NAND driver)
@@ -1830,6 +1834,7 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 
 	{
 	uint64_t last_dbg_ms = 0, last_wdt_ms = 0;
+	uint32_t last_dbg_rx = 0, last_dbg_tx = 0;
 	bprintf("[SKD848] MAC %02x:%02x:%02x:%02x:%02x:%02x WDT cfg=%08x status=%08x\n",
 	        g_mac[0], g_mac[1], g_mac[2], g_mac[3], g_mac[4], g_mac[5],
 	        mmio_r32(0x14f09004UL), mmio_r32(0x14f09010UL));
@@ -1869,6 +1874,18 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 		td = get_time_ms();
 
 		webapi_poll();
+
+		/* harness: watchdog feed + 3s liveness line (rx/tx + BMU credit) */
+		if (tc - last_wdt_ms >= 1000ULL) {
+			last_wdt_ms = tc;
+			wdt_feed();
+		}
+		if (tc - last_dbg_ms >= 3000ULL) {
+			last_dbg_ms = tc;
+			last_dbg_rx = g_eth_rx_cnt;
+			last_dbg_tx = g_eth_tx_cnt;
+			skd848_dbg_line();
+		}
 
 		if (g_reboot_requested && now >= g_reboot_at_ms)
 			soc_reset();

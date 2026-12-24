@@ -394,6 +394,8 @@ void ubi_get_status(int *ubi_ready, int *fw_ok, uint32_t *bad_cnt,
 				continue;
 			}
 			good++;
+			if ((i % 128U) == 0U)
+				bprintf("[UBI] scan %u/%u blk=%u\n", i, g_ubi_nr_blks, blk);
 
 			if (nand_read_page(blk, 0, pg) != 0)
 				continue;

@@ -601,6 +601,7 @@ static int h_info(struct web_resp *r)
 	jb_str(&j, hw_get_model_name());
 	jb_printf(&j, ",\"version\":");
 	jb_str(&j, "skd848-loader 2026.12");
+	jb_printf(&j, ",\"soc\":\"ZX279131\"");
 	jb_printf(&j, ",\"board\":{\"name\":");
 	jb_str(&j, bd->name);
 	jb_printf(&j, ",\"version\":\"2026.12\",\"ports\":\"4x GEPHY (LAN1..4)\"}");

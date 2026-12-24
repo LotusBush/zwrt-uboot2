@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SG350H 恢复模式 · ZTE WRT</title>
+<title>ZTE WRT 恢复模式</title>
 <script>(function(){var v=localStorage.getItem('rtk_theme')||'auto';var d=v==='auto'?matchMedia('(prefers-color-scheme: dark)').matches:v==='dark';document.documentElement.dataset.theme=d?'dark':'light'})()</script>
 <style>
 :root{color-scheme:light;
@@ -168,7 +168,7 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 <aside class="sidebar">
 <div class="sidebar-brand">
 <svg class="logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"></rect><rect x="9" y="9" width="6" height="6"></rect><line x1="9" y1="1" x2="9" y2="4"></line><line x1="15" y1="1" x2="15" y2="4"></line><line x1="9" y1="20" x2="9" y2="23"></line><line x1="15" y1="20" x2="15" y2="23"></line><line x1="1" y1="9" x2="4" y2="9"></line><line x1="1" y1="15" x2="4" y2="15"></line><line x1="20" y1="9" x2="23" y2="9"></line><line x1="20" y1="15" x2="23" y2="15"></line></svg>
-<div class="title">SG350H 恢复模式<small>ZTE WRT · ZX279133</small></div>
+<div class="title">ZTE WRT 恢复模式<small id="devSoc">ZTE WRT</small></div>
 </div>
 <div class="sidebar-controls">
 <div class="control-row"><div>🌓 主题</div><select id="theme_select"><option value="auto">自动</option><option value="light">浅色</option><option value="dark">深色</option></select></div>
@@ -247,7 +247,7 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 </div>
 <div class="settings-section">
 <h3 class="settings-heading">重建 UBI</h3>
-<div class="i w"><ul><li>重建会先分离 <span data-dev="ubi_device"></span>，整区擦除后重新附加，并创建一个占满剩余空间的 rootfs_data 卷</li><li>刷入 ZWRT sysupgrade 时会自动重建为 dynamic rootfs + rootfs_data 卷布局</li><li>SG350H UBI 固定为 loader 布局：ubiconcat0 0x400000 30M + ubiconcat1 0x4c00000 179M（共 0xd100000 / 1672 块）；保留分区一律不动</li></ul></div>
+<div class="i w"><ul><li>重建会先分离 <span data-dev="ubi_device"></span>，整区擦除后重新附加，并创建一个占满剩余空间的 rootfs_data 卷</li><li>刷入 ZWRT sysupgrade 时会自动重建为 dynamic rootfs + rootfs_data 卷布局</li><li>UBI 固定为 loader 布局（ubiconcat0/ubiconcat1）；保留分区一律不动</li></ul></div>
 <div class="form-actions"><button id="rebuildButton" class="button button-danger">重建 UBI</button></div>
 </div>
 </div>
@@ -344,7 +344,7 @@ button.mini{border:1px solid var(--border-strong);border-radius:8px;background:v
 </div>
 <div class="settings-section">
 <h3 class="settings-heading">重启设备</h3>
-<p class="settings-help">重启后由原厂 zxboot 按 BootImageNum=0 从 loader 槽（0x200000）加载 ZTE slot 格式的 SG350H loader；若 loader 槽损坏，原厂 zxboot 自动落 kernel1 的 ZWRT 兜底。</p>
+<p class="settings-help">重启后由设备当前 loader 入口引导；loader 槽损坏时按设备兜底逻辑回退。</p>
 <div class="form-actions"><button data-action="reset" class="button plain">重启</button></div>
 </div>
 </div>
@@ -570,7 +570,7 @@ async function refreshInfo(){
  }
  if(INFO.protocol!==PROTOCOL)logLine('✘ 页面协议 '+PROTOCOL+' 与设备协议 '+INFO.protocol+' 不一致','err');
  const bd=INFO.board||{};
- text('deviceInfo','机型：'+INFO.model+(bd.ports?'（'+bd.ports+'）':'')+' · SoC：ZX279133 · U-Boot：'+INFO.version+' · RAM / Flash：'+bytes(INFO.ram_bytes)+' / '+bytes(INFO.flash_bytes)+' · 分区 '+(INFO.mtd||[]).length+' 个 · 可用内存：'+bytes(limit('ram_max',0)));
+ text('deviceInfo','机型：'+INFO.model+(bd.ports?'（'+bd.ports+'）':'')+' · SoC：'+(INFO.soc||'')+' · U-Boot：'+INFO.version+' · RAM / Flash：'+bytes(INFO.ram_bytes)+' / '+bytes(INFO.flash_bytes)+' · 分区 '+(INFO.mtd||[]).length+' 个 · 可用内存：'+bytes(limit('ram_max',0)));
  text('sideVersion',(bd.version||INFO.version||'—')+(INFO.version?' · '+INFO.version:''));
  applyDevice();targetsKey='';
 }
