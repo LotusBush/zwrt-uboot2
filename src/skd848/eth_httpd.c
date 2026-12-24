@@ -618,14 +618,14 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 	sw_w(0x14788U, 0x10041505U);
 
 	sw_w(SW_BRG_EN, 0x002003ffU);
-	sw_w(SW_BRG_CFG340, 0x3d5ff7ffU);
+	sw_w(SW_BRG_CFG340, 0x155557ffU);
 	sw_w(SW_BRG_CFG344, 0x0000001eU);
 	sw_w(SW_BRG_CFG380, 0x0000031fU);
 	sw_w(SW_BRG_CFG63C, 0xaaaaaaaaU);
-	sw_w(SW_BRG_CFG1C0, 0x000000ffU);
+	sw_w(SW_BRG_CFG1C0, 0x000003ffU);
 	sw_w(SW_BRG_CFG1C4, 0x00055555U);
 	sw_w(SW_BRG_AGING, 0x000bf874U);
-	sw_w(SW_BRG_CFG2C0, 0xfffffcfeU);
+	sw_w(SW_BRG_CFG2C0, 0xffffffffU);
 	sw_w(SW_BRG_CFG300, 0x00ffffffU);
 	sw_w(SW_BRG_CFG304, 0xffffffffU);
 	sw_w(SW_BRG_CFG50, 0xffffffffU);
@@ -635,70 +635,25 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 
 	sw_w(SW_BRG_ISOLATE(0), 0x31eU);
 	for (i = 1; i <= BW_NR_PORTS; i++)
-		sw_w(SW_BRG_ISOLATE(i), 0x001U);
-	sw_w(SW_BRG_ISOLATE(7), 0x001U);
-	sw_w(SW_BRG_ISOLATE(8), 0x001U);
-	sw_w(SW_BRG_ISOLATE(9), 0x001U);
+		sw_w(SW_BRG_ISOLATE(i), 0x300U);
+	sw_w(SW_BRG_ISOLATE(7), 0x300U);
+	sw_w(SW_BRG_ISOLATE(8), 0x01eU);
+	sw_w(SW_BRG_ISOLATE(9), 0x01eU);
 
-	/* SDET & SADM */
-	sw_w(0x04000U, 0x3000000cU);
-	sw_w(0x04250U, 0x30003000U);
-	sw_w(0x04254U, 0x30003000U);
-	for (i = 0; i < 7U; i++)
-		sw_w(0x04200U + i * 4U, 0x01ff05ffU);
-	sw_w(0x18000U, sw_r(0x18000U) | 0x21U);
-	sw_w(0x1800cU, 0x0ee6b280U);
-
-	/* SQMG */
-	sw_w(0x2002cU, sw_r(0x2002cU) & ~0x1U);
-	sw_w(0x20030U, 0x00000060U);
+	for (i = 0; i < 0x50U; i++)
+		sqmg_set_ram(i, 2, 0x80, 0, 0);
+	sw_w(SW_SQMG_CFG44, 0x400U);
+	sw_w(SW_SQMG_CFG40, 0x400U);
+	for (i = 0; i < 0x50U; i++)
+		sqmg_set_ram(i, 0, 0x80, 0, 0);
+	sw_w(SW_SQMG_CFG6C, 0x800U);
 	sw_w(SW_SQMG_CFG34, 1U);
 	sw_w(SW_SQMG_CFG38, 1U);
-	sw_w(0x2003cU, 0U);
-	sw_w(SW_SQMG_CFG40, 0x800U);
-	sw_w(SW_SQMG_CFG44, 0x800U);
-	sw_w(0x20048U, 0U);
-	sw_w(0x2004cU, 0x780U);
-	sw_w(0x20060U, 0x780U);
-	sw_w(0x20064U, 0x780U);
-	sw_w(0x20068U, 0U);
-	sw_w(SW_SQMG_CFG6C, 0xbb8U);
-	for (i = 0; i < 10U; i++) {
-		int prio;
-		for (prio = 0; prio < 8; prio++) {
-			uint32_t qq = (uint32_t)(i * 8 + prio);
-			uint32_t inram = 0, outram = 0;
-			if ((i >= 1 && i <= 4) || i == 7) {
-				inram = 0x40U | (0x780U << 13);
-				outram = 0xbb8U;
-			} else if (i >= 8) {
-				inram = 0x40U | (0x400U << 13);
-				outram = 0x400U;
-			}
-			sqmg_set_ram(qq, 2, inram, 0, 0);
-			sqmg_set_ram(qq, 0, outram, 0, 0);
-		}
-	}
-	sw_w(0x20078U, 0x7fU);
-
-	/* SSCH */
-	sw_w(0x24024U, 0x18U);
-	sw_w(0x24028U, 0x400U);
-	sw_w(0x24000U, (sw_r(0x24000U) & ~0x3U) | (1U << 12) | (1U << 1));
 
 	sw_w(SW_SIPC_CFG, 0x20000031U);
 	sw_w(SW_INT_MASK, 0xffffffffU);
 	sw_w(SW_CFG48, 0U);
 	sw_w(0x230U, 0x800U);
-	sw_w(0x38034U, (sw_r(0x38034U) & 0x3U) | 0x4U);
-
-	/* DPA */
-	sw_w(0x30020U, 0);
-	sw_w(0x30080U, 0);
-	sw_w(0x30084U, 0);
-	sw_w(0x30000U, 0xffffffffU);
-	sw_w(0x30004U, 0xffffffffU);
-	sw_w(0x30008U, 0x0000007fU);
 
 	sw_w(SW_SMAC_HALF_MODE, 0U);
 	for (i = 0; i < 7U; i++) {
