@@ -334,7 +334,7 @@ static int validate_skd848_slot(const uint8_t *p, uint32_t len)
 	if (hdr_size != SKD848_ZTE_SLOT_HDR || fit_total > len ||
 	    fit_size > len - SKD848_ZTE_SLOT_HDR || fit_size == 0)
 		return -1;
-	if (crc32_ieee(p + 0x14, 0x110 - 0x14) != wle32(p + 0x110))
+	if (crc32_ieee(p + 0x14, 0x118 - 0x14) != wle32(p + 0x118))
 		return -1;
 	if (wbe32(p + SKD848_ZTE_SLOT_HDR) != 0xd00dfeedU)
 		return -1;

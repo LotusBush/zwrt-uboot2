@@ -1,45 +1,36 @@
 #!/usr/bin/env python3
 """Build the SKD848 flashable loader image: ZTE slot (0x1e0 vendor header +
-FIT) for the loader slot at 0x200000 (kernel0 front 2 MiB).
+FIT) for the loader slot at kernel0 front 2 MiB (0x200000).
 
-Same container as the released zwrt-uboot2 skd848_loader_slot.bin:
-  magic 99999999 44444444 55555555 aaaaaaaa
-  0x54 fit_total (header + aligned FIT), 0x58 fit_size, 0x5c 0x1e0, 0x60 fit_crc
-  FIT config conf@00080002: kernel-1 (raw loader.bin, load/entry 0x93000000)
-  + fdt-1 (skd848.dtb); vendor zxboot loads it after reading BootImageNum=0.
+Header format is the SKD848 (ZX279131) vendor slot header, taken verbatim
+from the stock kernel0 backup (skd848_slot_hdr.bin); only the FIT-dependent
+fields are patched:
+  0x54 fit_total   = 0x1e0 + aligned FIT size
+  0x58 fit_size    = FIT size
+  0x60 fit_crc     = crc32(FIT)
+  0x68 fit_total   (second copy)
+  0x118 header_crc = crc32(header[0x14:0x118])   (131 zxboot checks here;
+                                                 133 SG350H checks 0x110)
+FIT config conf@00080002: kernel-1 (raw loader.bin, load/entry 0x93000000)
+  + fdt-1 (skd848.dtb).
 """
 import os, struct, subprocess, sys, tempfile, zlib
 
-MAGIC = bytes.fromhex("999999994444444455555555aaaaaaaa")
+HDR_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skd848_slot_hdr.bin")
 HDR = 0x1e0
-SLOT_BOUNDS = bytes.fromhex(
-    "0000200000000002000020020000000000002002000000020000200400000000")
-TAG = bytes.fromhex(
-    "ffffffffffffffff00000010ffff000056312e3000000000000000000000000031333347"
-    "00000000000000000000000000000000000000000330000000e000024357465731373033"
-    "3238313030310000")
 
 def build_hdr(fit: bytes) -> bytes:
-    h = bytearray(HDR)
-    h[0:16] = MAGIC
-    h[0x24:0x24 + 7] = b"V1.0.0"
-    struct.pack_into("<I", h, 0x50, 1)
+    h = bytearray(open(HDR_SRC, "rb").read())
+    if len(h) != HDR:
+        sys.exit("bad slot header template")
     fit_size = len(fit)
     aligned = (fit_size + 15) & ~15
     total = HDR + aligned
     struct.pack_into("<I", h, 0x54, total)
     struct.pack_into("<I", h, 0x58, fit_size)
-    struct.pack_into("<I", h, 0x5C, HDR)
     struct.pack_into("<I", h, 0x60, zlib.crc32(fit) & 0xffffffff)
-    h[0x70:0x90] = SLOT_BOUNDS
-    prod = b"SKD848 loader"
-    h[0x90:0x90 + len(prod)] = prod
-    struct.pack_into("<I", h, 0x10C, 1)
-    struct.pack_into("<I", h, 0x110, zlib.crc32(h[0x14:0x110]) & 0xffffffff)
-    ts = b"20261222000000"
-    h[0x114:0x114 + len(ts)] = ts
-    h[0x128:0x128 + len(TAG)] = TAG
-    h[0x178:HDR] = b"\xff" * (HDR - 0x178)
+    struct.pack_into("<I", h, 0x68, total)
+    struct.pack_into("<I", h, 0x118, zlib.crc32(h[0x14:0x118]) & 0xffffffff)
     return bytes(h)
 
 def main():
