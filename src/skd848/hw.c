@@ -312,74 +312,13 @@ int bvsnprintf(char *buf, size_t sz, const char *fmt, va_list ap)
 #define GPIO_OUT_SET(b)		(GPIO_BASE + ((b) * 0x40U) + 0x18U)
 #define GPIO_OUT_CLR(b)		(GPIO_BASE + ((b) * 0x40U) + 0x1cU)
 
-struct zx_gpio_mux_range { uint8_t start, count, value; };
-static const struct { uint8_t count, width; } zx_mux_ranges[6][6] = {
-	{ {5,3}, {1,2}, {2,1}, {2,2}, {2,1}, {3,2} },
-	{ {2,3}, {3,2}, {3,3}, {2,2} },
-	{ {2,2}, {7,1}, {2,2}, {1,3}, {6,1} },
-	{ {6,3}, {7,2} },
-	{ {2,2}, {8,1} },
-	{ {4,2} },
-};
-static const uint8_t zx_mux_range_counts[6] = { 6, 4, 5, 2, 2, 1 };
-static const struct zx_gpio_mux_range zx_gpio_mux_ranges[] = {
-	{0,5,3}, {5,3,1}, {8,2,3}, {10,2,1}, {12,2,3}, {14,1,1},
-	{15,2,3}, {17,2,1}, {19,4,3}, {23,1,1}, {24,1,2}, {25,2,3},
-	{27,7,1}, {34,2,2}, {36,1,3}, {37,6,1}, {43,6,3}, {49,2,2},
-	{51,1,1}, {52,4,2}, {56,2,2}, {58,8,1}, {66,1,3}, {67,1,2},
-	{68,2,3},
-};
-static const uint8_t zx_gpio_ranges[][3] = {
-	{0,14,1}, {1,0,14}, {15,15,1}, {16,16,9}, {25,66,4},
-	{29,25,3}, {32,28,16}, {48,44,16}, {64,60,6},
-};
-
 static void gpio_pinmux_to_gpio(uint32_t gpio)
 {
-	uint32_t i, bank, r, entry, offset = 0, shift = 0, idx = 0;
-	uint8_t width = 0;
-	int pin = -1;
-
-	for (i = 0; i < sizeof(zx_gpio_ranges) / sizeof(zx_gpio_ranges[0]); i++) {
-		if (gpio >= zx_gpio_ranges[i][0] &&
-		    gpio < (uint32_t)zx_gpio_ranges[i][0] + zx_gpio_ranges[i][2]) {
-			pin = (int)(zx_gpio_ranges[i][1] + (gpio - zx_gpio_ranges[i][0]));
-			break;
-		}
-	}
-	if (pin < 0 || pin >= 70)
-		return;
-	for (bank = 0; bank < 6; bank++) {
-		shift = 0;
-		for (r = 0; r < zx_mux_range_counts[bank]; r++) {
-			for (entry = 0; entry < zx_mux_ranges[bank][r].count; entry++, idx++) {
-				if (idx == (uint32_t)pin) {
-					offset = bank * 4U;
-					shift += entry * zx_mux_ranges[bank][r].width;
-					width = zx_mux_ranges[bank][r].width;
-					goto found;
-				}
-			}
-			shift += zx_mux_ranges[bank][r].count * zx_mux_ranges[bank][r].width;
-		}
-	}
-	return;
-found:
-	{
-		uint32_t val = 0, reg, mask;
-		for (i = 0; i < sizeof(zx_gpio_mux_ranges) / sizeof(zx_gpio_mux_ranges[0]); i++) {
-			if (pin >= zx_gpio_mux_ranges[i].start &&
-			    pin < (uint32_t)zx_gpio_mux_ranges[i].start + zx_gpio_mux_ranges[i].count) {
-				val = zx_gpio_mux_ranges[i].value;
-				break;
-			}
-		}
-		if (!width)
-			return;
-		mask = ((1U << width) - 1U) << shift;
-		reg = PINMUX1_BASE + offset;
-		mmio_w32(reg, (mmio_r32(reg) & ~mask) | (val << shift));
-	}
+	/* ZX279131 has no pinctrl driver for GPIO pads (PonWrt gpio-zx279131
+	 * drives LEDs/keys as plain GPIOs). The ZX279133 PinMux table below
+	 * must NOT be applied here: it would write unrelated ZX279131 pinmux
+	 * registers with ZX279133 offsets. */
+	(void)gpio;
 }
 
 static void gpio_set_dir_in(uint32_t pin)
@@ -391,8 +330,7 @@ static void gpio_set_dir_in(uint32_t pin)
 
 void gpio_init(void)
 {
-	/* Do not rewrite global PinMux1: leave eth/PHY lines to the bootloader;
-	 * each used GPIO pad is muxed on demand. */
+	/* ZX279131: no pinmux rewrite needed; leave eth/PHY lines to boot. */
 }
 
 void gpio_config_input(uint32_t pin)
@@ -430,7 +368,7 @@ void gpio_set_output(uint32_t pin, int high)
 
 void led_set(uint32_t pin, int on)
 {
-	/* SKD848 LEDs (unused) are active-low direct GPIOs. */
+	/* SKD848 LEDs are active-low direct GPIOs (on = drive low). */
 	gpio_set_output(pin, on ? 0 : 1);
 }
 

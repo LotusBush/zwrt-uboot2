@@ -1727,9 +1727,12 @@ static const uint32_t g_panel_leds[] = {
 	37, 69, 70, 71, 65, GPIO_LED_WLAN, 38, 13,
 };
 #elif defined(SKD848)
-/* SKD848 front-panel LED GPIOs are not confirmed by the vendor DTB:
- * leave the LED list empty (no-op flash) to avoid touching wrong pads. */
-static const uint32_t g_panel_leds[] = { 0U };
+/* SKD848 (ZX279131) front-panel lamps: power, pon, los, wan, wlan, wps,
+ * phone, usb1, usb2 (zx279131-f7610u.dts gpio-leds, all active-low). */
+static const uint32_t g_panel_leds[] = {
+	GPIO_LED_POWER, GPIO_LED_PON, GPIO_LED_FAULT, GPIO_LED_WAN,
+	GPIO_LED_WLAN, GPIO_LED_WPS, GPIO_LED_PHONE, GPIO_LED_USB1, GPIO_LED_USB2,
+};
 #else
 static const uint32_t g_panel_leds[] = {
 	GPIO_LED_POWER, GPIO_LED_PON, GPIO_LED_FAULT, GPIO_LED_WAN, GPIO_LED_WLAN,
@@ -1743,8 +1746,6 @@ static void web_leds_flash(void)
 	uint64_t t0 = get_time_ms();
 	int phase = -1;
 
-	if (g_panel_leds[0] == 0U)
-		return; /* SKD848: no confirmed LED map yet */
 	{
 	unsigned i, n = sizeof(g_panel_leds) / sizeof(g_panel_leds[0]);
 	for (;;) {
@@ -1762,6 +1763,7 @@ static void web_leds_flash(void)
 	for (i = 0; i < n; i++)
 		led_set(g_panel_leds[i], 0);
 	}
+	led_set(GPIO_LED_POWER, 1);
 }
 
 static int g_web_exit_requested = 0;
@@ -1822,7 +1824,6 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 
 	bprintf("[SKD848] Starting HTTP Recovery Server (http://192.168.0.1/)...\n");
 
-	/* SKD848: LED map unconfirmed -> web_leds_flash() is a no-op (no 5s wait). */
 	web_leds_flash();
 
 	/* Do NOT scan UBI (1669 blocks on the slow Denali PIO NAND driver)

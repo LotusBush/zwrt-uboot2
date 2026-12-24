@@ -40,6 +40,20 @@
  * recovery LED flash is a no-op on SKD848. */
 #define GPIO_BTN_RESET		0U	/* gpio0.0 */
 
+/* ZX279131 (SKD848) front-panel LEDs, active-low direct GPIOs (global pin =
+ * gpio0 pin number). Same pinout as the zx279131-f7610u.dts gpio-leds
+ * (PonWrt): power 52, pon 75, los 21, wan 51, wlan 49, wps 18, phone 73,
+ * usb1 9, usb2 6. ZX279131 has no pinctrl driver: pins are plain GPIO. */
+#define GPIO_LED_POWER		52U
+#define GPIO_LED_PON		75U
+#define GPIO_LED_FAULT		21U	/* LOS red */
+#define GPIO_LED_WAN		51U
+#define GPIO_LED_WLAN		49U
+#define GPIO_LED_WPS		18U
+#define GPIO_LED_PHONE		73U
+#define GPIO_LED_USB1		9U
+#define GPIO_LED_USB2		6U
+
 /* SPI-NAND geometry (256 MiB, 2K page, 64 pages/block = 128 KiB) */
 #define NAND_PAGE_SIZE		2048U
 #define NAND_OOB_SIZE		64U
