@@ -37,10 +37,23 @@ model_get() {
                 env_publish) echo "sg350h-loader-env" ;;
                 *) return 1 ;;
             esac ;;
+        skd848)
+            case "$key" in
+                name)        echo "SKD848 (ZX279131)" ;;
+                soc)         echo "ZX279131" ;;
+                srcdir)      echo "$LL_ROOT/src/skd848" ;;
+                image)       echo "skd848_loader_env.bin" ;;
+                image_name)  echo "SKD848 loader" ;;
+                loadaddr)    echo "0x93000000" ;;
+                publish)     echo "skd848-loader-env" ;;
+                env_image)   echo "skd848_loader_env.bin" ;;
+                env_publish) echo "skd848-loader-env" ;;
+                *) return 1 ;;
+            esac ;;
         *)
             echo "unknown model: $m" >&2
             return 1 ;;
     esac
 }
 
-model_list() { echo "g7615 sg350h"; }
+model_list() { echo "g7615 sg350h skd848"; }
