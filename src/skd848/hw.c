@@ -430,6 +430,27 @@ int uart_getc_polled(void)
 	}
 }
 
+/* Key-stepped pad scan for an operator: one pin per key press, drive HIGH
+ * (off for active-low lamp) for 1.5 s then back to input. Prints the pin. */
+void uart_scan_gpio(void)
+{
+	uint32_t pin;
+	bprintf("[SCAN] key-stepped pad scan: press any key per pin\n");
+	for (pin = 1; pin < 96; pin++) {
+		uint32_t b = pin >> 4, m = 1U << (pin & 15U);
+		if (pin == GPIO_BTN_RESET)
+			continue;
+		bprintf("[SCAN] next pin=%u (press key)\n", pin);
+		(void)uart_getc_polled();
+		mmio_w32(GPIO_DIR(b), mmio_r32(GPIO_DIR(b)) | m);
+		mmio_w32(GPIO_OUT_SET(b), m);
+		bprintf("[SCAN] pin=%u HIGH\n", pin);
+		mdelay(1500);
+		mmio_w32(GPIO_DIR(b), mmio_r32(GPIO_DIR(b)) & ~m);
+	}
+	bprintf("[SCAN] done\n");
+}
+
 void led_probe_interactive(const uint32_t *skip, uint32_t nskip)
 {
 	int cur = -1;

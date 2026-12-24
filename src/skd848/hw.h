@@ -194,6 +194,7 @@ void led_set(uint32_t pin, int on);
 void led_dbg_dump(uint32_t pin);
 void led_drive(uint32_t pin, int low);
 int uart_getc_polled(void);
+void uart_scan_gpio(void);
 void led_probe_interactive(const uint32_t *skip, uint32_t nskip);
 void soc_reset(void);
 
