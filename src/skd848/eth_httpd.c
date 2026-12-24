@@ -1581,6 +1581,18 @@ static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
 	}
 
 	if (flags & TCP_SYN_F) {
+		/* Retransmitted SYN for a connection we already created: resend the
+		 * same SYN-ACK. Resetting the connection here wiped rx_hdr/rcv_nxt
+		 * mid-upload and made the remaining body bytes get parsed as an
+		 * HTTP request (stray 491-byte response, chunk never completes). */
+		if (c && c->state == TS_SYN_RCVD) {
+			tcp_send_seg(c, TCP_SYN_F | TCP_ACK_F, c->iss, NULL, 0);
+			return;
+		}
+		if (c && c->state != TS_FREE) {
+			/* established conn + stray SYN: ignore, keep state */
+			return;
+		}
 		if (!c) {
 			int oldest = 0;
 			for (i = 0; i < TCP_SLOTS; i++) {
