@@ -57,7 +57,7 @@
 #define GPIO_LED_WPS		10U
 #define GPIO_LED_USB1_SIB	52U
 #define GPIO_LED_USB2_SIB	49U
-#define GPIO_LED_PHONE		73U
+#define GPIO_LED_PHONE		21U
 #define GPIO_LED_USB1		9U
 #define GPIO_LED_USB2		6U
 
@@ -194,7 +194,6 @@ void led_set(uint32_t pin, int on);
 void led_dbg_dump(uint32_t pin);
 void led_drive(uint32_t pin, int low);
 int uart_getc_polled(void);
-void uart_scan_gpio(void);
 void led_probe_interactive(const uint32_t *skip, uint32_t nskip);
 void soc_reset(void);
 

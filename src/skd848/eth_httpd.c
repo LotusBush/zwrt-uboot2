@@ -1730,7 +1730,6 @@ static const uint32_t g_panel_leds[] = {
 /* SKD848 (ZX279131): measured 2026-12-24 - only these 3 front-panel lamps
  * are controllable GPIOs (active-low): phone 73, usb1 9, usb2 6. The other
  * lamps are driven by switch/PHY hardware and cannot be flashed via GPIO. */
-static const uint32_t g_phone_cand[3] = { 73U, 71U, 75U };
 static const uint32_t g_panel_leds[] = {
 	/* SK-D847-probed lamps (sibling ZX279131 board) */
 	GPIO_LED_POWER, GPIO_LED_PON, GPIO_LED_FAULT, GPIO_LED_WAN,
@@ -1774,10 +1773,6 @@ static void web_leds_flash(void)
 	for (i = 0; i < PANEL_LED_COUNT; i++)
 		led_dbg_dump(g_panel_leds[i]);
 
-	/* Phone lamp pad not located (73/71/75 were not it): full key-stepped
-	 * scan of every GPIO. Each key toggles one pad OFF (HIGH) then back to
-	 * input; the operator notes which pin changes the phone lamp. */
-	uart_scan_gpio();
 	for (;;) {
 		uint64_t dt = get_time_ms() - t0;
 		int p = (int)((dt / 200ULL) & 1ULL);
