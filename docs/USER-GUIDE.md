@@ -63,3 +63,13 @@
 - 只有 `kernel@0x7700000`(8M) 与 `ubi@0x7f00000`(128M) 可写（另有 loader 槽 + env 块）。
   其余分区（u-boot/others/parameter tags/wlan/usercfg/preplugin/oem_kernel1/2/bbt_reserved）
   一律只读，保证 env 覆写失败或断电时原厂系统仍能免拆机回退。详见 FLASH_GATE.md。
+
+
+## SKD848（ZX279131，env 引导模式，初版未上板）
+
+- 镜像：`skd848_loader_env.bin`（legacy uImage，Image Name `SKD848 loader`，104188 B）。
+- 写入位置：others（mtd7）+0x100000 = 物理 `0x4300000`，1 MiB 槽；env 在 mtd1+0x180000（单块 128 KiB）。
+- 原厂 U-Boot 命令：`nand erase 0x4300000 0x100000` / `nand write 0x88000000 0x4300000 0x100000`；
+  env 改 `bootcmd=nand read 0x88000000 0x4300000 0x100000; bootm 0x88000000`。
+- RAM 测试（不改 NAND）：原厂 U-Boot `tftp 0x93000000 skd848_loader_env.bin` → `bootm 0x93000000`。
+- Web 恢复入口 http://192.168.0.1/（同 SG350H 页面）；`[0] Boot system` 引导 kernel1 0x2200000 FIT。

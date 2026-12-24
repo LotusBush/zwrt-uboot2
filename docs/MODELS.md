@@ -15,6 +15,10 @@
   loader 槽 = kernel0 前 2M（0x200000，2M），写入版为 ZTE slot 封装的 FIT（`sg350h_loader_slot.bin`）；
   kernel1 0x2200000；UBI = ubiconcat0 0x400000 30M + ubiconcat1 0x4c00000 179M（0xd100000 / 1672 blocks）。
   不写 mtd1/env/BootImageNum。详见 [SG350H.md](SG350H.md)。
+- SKD848（ZX279131，第三方 SDK 设备，SPI-NAND）：仅 **env 引导模式** —— 原厂 U-Boot 读 mtd1+0x180000
+  单块 128 KiB env（LE CRC32）的 bootcmd → `nand read 0x88000000 0x4300000 0x100000; bootm 0x88000000`，
+  loader 槽 = others(mtd7)+0x100000（物理 0x4300000，1M），系统 FIT 在 kernel1 0x2200000+0x1e0。
+  初版（未上板），详见 [SKD848.md](SKD848.md)。
 
 所以：**不做公共框架抽取**。每个机型复制一套骨架（`src/<model>/`）再按本机型改。
 唯一共用的是 `scripts/`（构建入口/注册表）与文档；注册行只加不改别的机型。
@@ -31,7 +35,7 @@
 
 ## 机型对照
 
-| 类别 | G7615（已实现，已实机验证） | SG350H（已实现，已实机验证） |
+| 类别 | G7615（已实现，已实机验证） | SG350H（已实现，已实机验证） | SKD848（初版，未上板） |
 |---|---|---|
 | SoC | ZX279132 | ZX279133 |
 | 源码目录 | `src/g7615/` | `src/sg350h/` |
