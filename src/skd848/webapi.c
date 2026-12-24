@@ -616,7 +616,7 @@ static int h_info(struct web_resp *r)
 		int wr = 0;
 		if (a == bd->loader_phys && b == a + bd->loader_max)
 			wr = 1;
-		else if (a == 0x00400000U && b == 0x02200000U) /* ubiconcat0 */
+		else if (a == 0x00200000U && b == 0x02200000U) /* ubiconcat0 = whole kernel0 */
 			wr = 1;
 		else if (a == 0x02200000U && b == 0x04200000U) /* kernel1 */
 			wr = 1;

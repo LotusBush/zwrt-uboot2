@@ -5,8 +5,10 @@
  * Env-boot mode only: vendor U-Boot boots the legacy uImage loader placed
  * in the free area of "others" (mtd7) at 0x4300000 through the bootcmd we
  * install in the single 128 KiB env block at mtd1+0x180000.  The loader
- * boots the system FIT in kernel1 (0x2200000, behind its 0x1e0 ZTE slot
- * header) and serves Web recovery over the ZX279131 PP+switch Ethernet. */
+ * boots the WRT kernel FIT in kernel1 (0x2200000, behind its 0x1e0 ZTE
+ * slot header); rootfs lives in the merged UBI (whole kernel0 = ubiconcat0
+ * + usercfg..plugin_data = ubiconcat1).  Web recovery over the ZX279131
+ * PP+switch Ethernet. */
 static const struct loader_board board_skd848 = {
 	.name        = "SKD848 (ZX279131)",
 	.fit_phys    = 0x02200000UL,

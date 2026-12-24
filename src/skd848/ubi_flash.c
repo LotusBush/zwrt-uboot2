@@ -1237,9 +1237,8 @@ int su_scan_dtb(const uint8_t *dtb, uint32_t dtb_len,
 static int skd848_phys_writable(uint32_t off, uint32_t size)
 {
 	struct { uint32_t o, s; } r[] = {
-		{ 0x00200000U, 0x00200000U }, /* loader slot (mt3 front 2M) */
-		{ 0x00400000U, 0x01e00000U }, /* ubiconcat0 */
-		{ 0x02200000U, 0x02000000U }, /* kernel1 */
+		{ 0x00200000U, 0x02000000U }, /* ubiconcat0 = whole kernel0 0x200000..0x2200000 */
+		{ 0x02200000U, 0x02000000U }, /* kernel1 (WRT core) */
 		{ 0x04c00000U, 0x0b300000U }, /* ubiconcat1 */
 	};
 	uint32_t i;
@@ -1247,7 +1246,7 @@ static int skd848_phys_writable(uint32_t off, uint32_t size)
 		return 0;
 	/* UBI concat span = ubiconcat0 + ubiconcat1 (the logical UBI device
 	 * spans both; ubi_phys_blk() skips the partitions in between). */
-	if (off == 0x00400000U && size == 0x0d100000U)
+	if (off == 0x00200000U && size == 0x0e200000U)
 		return 1;
 	for (i = 0; i < sizeof(r) / sizeof(r[0]); i++)
 		if (off >= r[i].o && off + size <= r[i].o + r[i].s)
@@ -1531,7 +1530,7 @@ int mtd_restore_partition(uint32_t mtd_idx, const uint8_t *img, size_t img_len,
 
 /* Full-flash restore follows the old U-Boot framework rule: preserve ONLY
  * mtd1 boot (0x0..0x200000, OEM U-Boot) and write every other region back
- * verbatim in address order (kernel0 including our loader slot, others,
+ * verbatim in address order (kernel0, others,
  * kernel1, parameter tags, UBI spans, calibration), bypassing the
  * per-partition whitelist via nand_restore_raw().
  * Streaming: called per uploaded 1 MiB chunk (WEB_CHUNK = 8 NAND blocks). */

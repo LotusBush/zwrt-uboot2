@@ -79,11 +79,12 @@
 #define SKD848_LOADER_SIZE	0x00200000UL
 #define SKD848_ZTE_SLOT_HDR	0x1e0U
 
-/* Provisional OpenWrt/PonWrt UBI spans mirroring SG350H: logical UBI device
- * covers ubiconcat0 (kernel0 after the first 2 MiB) + ubiconcat1
- * (usercfg..plugin_data), stopping before awifi (0xfc00000). */
-#define SKD848_UBI0_START_BLK	32U	/* 0x00400000 */
-#define SKD848_UBI0_NR_BLKS	240U	/* 30 MiB */
+/* SKD848 env-mode UBI layout (2026-12-24 final): kernel1 is the only kernel
+ * slot; the whole stock kernel0 (mtd3, 0x200000..0x2200000 = 256 blk) is
+ * UBI segment 0 (ubiconcat0), and usercfg..plugin_data (0x4c00000..0xfc00000)
+ * is segment 1 (ubiconcat1). wlan/awifi/parameter tags/others stay outside UBI. */
+#define SKD848_UBI0_START_BLK	16U	/* 0x00200000 (kernel0 start) */
+#define SKD848_UBI0_NR_BLKS	256U	/* 32 MiB (whole kernel0 0x200000..0x2200000) */
 #define SKD848_UBI1_START_BLK	608U	/* 0x04c00000 */
 #define SKD848_UBI1_NR_BLKS	1408U	/* 176 MiB */
 #define UBI_PART_START_BLK	SKD848_UBI0_START_BLK
