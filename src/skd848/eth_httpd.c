@@ -339,8 +339,6 @@ static void pp_release_rx_desc(int q, uint32_t cnt, int pool_flag)
 		if (!(pp_r(PP_RX_REL_BUSY) & 1U))
 			break;
 	}
-	if (i >= 5000U)
-		return;
 	cmd = ((uint32_t)q & 0x7U) | ((((uint32_t)q >> 3) & 0x1U) << 14) |
 	      (((uint32_t)pool_flag & 0x1U) << 3) | ((cnt & 0x3ffU) << 4);
 	pp_w(PP_RX_REL_CMD, cmd);
@@ -1732,66 +1730,71 @@ static void eth_poll_rx(void)
 		if (pon_cnt) {
 			struct pp_rx_desc *ring = (struct pp_rx_desc *)
 				(RX_RINGS_PA + (uintptr_t)(8 + q) * BW_RX_RING_DEPTH * sizeof(*ring));
-			uint32_t idx = g_rx_idx[8 + q];
-			uint32_t rel0 = 0, rel1 = 0, done = 0;
-			while (done < pon_cnt) {
-				struct pp_rx_desc *d = &ring[idx];
-				uint32_t w2, w3;
-				uint16_t bp;
-				int jumbo;
-				dcache_inval_range(d, sizeof(*d));
-				w2 = d->w2; w3 = d->w3;
-				bp = (uint16_t)((w2 >> 2) & 0xffffU);
-				jumbo = (int)((w3 >> 30) & 1U);
-				if (w2 & (1U << 1)) rel1++; else rel0++;
-				idx = (idx + 1U) & (BW_RX_RING_DEPTH - 1U);
-				done++;
-				if (bp < BW_BP_NORMAL_NUM)
-					bmu_free_bp(bp, jumbo);
+			uint32_t n = 0;
+			while (n < pon_cnt) {
+				uint32_t take = pon_cnt - n;
+				uint32_t k;
+				if (take > 64U)
+					take = 64U;
+				for (k = 0; k < take; k++) {
+					struct pp_rx_desc *d = &ring[g_rx_idx[8 + q]];
+					dcache_inval_range(d, sizeof(*d));
+					{
+						uint16_t bp = (uint16_t)((d->w2 >> 2) & 0xffffU);
+						int jumbo = (int)((d->w3 >> 30) & 1U);
+						if (bp < BW_BP_NORMAL_NUM)
+							bmu_free_bp(bp, jumbo);
+					}
+					g_rx_idx[8 + q] = (g_rx_idx[8 + q] + 1U) &
+							  (BW_RX_RING_DEPTH - 1U);
+				}
+				n += take;
+				pp_release_rx_desc(8 + q, take, n == pon_cnt ? 1 : 0);
 			}
-			g_rx_idx[8 + q] = idx;
-			if (rel0) pp_release_rx_desc(8 + q, rel0, 0);
-			if (rel1) pp_release_rx_desc(8 + q, rel1, 1);
 		}
 
 		if (sw_cnt) {
 			struct pp_rx_desc *ring = (struct pp_rx_desc *)
 				(RX_RINGS_PA + (uintptr_t)q * BW_RX_RING_DEPTH * sizeof(*ring));
-			uint32_t idx = g_rx_idx[q];
-			uint32_t rel0 = 0, rel1 = 0, done = 0;
-			while (done < sw_cnt) {
-				struct pp_rx_desc *d = &ring[idx];
-				uint32_t w1, w2, w3;
-				uint16_t bp, len;
-				int jumbo, src_port;
-				dcache_inval_range(d, sizeof(*d));
-				w1 = d->w1; w2 = d->w2; w3 = d->w3;
-				bp = (uint16_t)((w2 >> 2) & 0xffffU);
-				len = (uint16_t)((w2 >> 18) & 0x3fffU);
-				jumbo = (int)((w3 >> 30) & 1U);
-				src_port = (int)((w1 >> 3) & 0x1fU) - 1;
-				if (w2 & (1U << 1)) rel1++; else rel0++;
-				idx = (idx + 1U) & (BW_RX_RING_DEPTH - 1U);
-				done++;
-				if (bp < BW_BP_NORMAL_NUM && len > 0U && len <= 2016U) {
-					uint8_t *buf = (uint8_t *)(POOL0_PA +
-						(uintptr_t)bp * BW_BP_STRIDE);
-					dcache_inval_range(buf,
-						(BW_PKT_HEADROOM + len + 63U) & ~63U);
-					if (src_port >= 0 && src_port < BW_NR_PORTS) {
-						g_eth_rx_cnt++;
-						process_eth_frame(src_port,
-							buf + BW_PKT_HEADROOM, len);
+			uint32_t n = 0;
+			while (n < sw_cnt) {
+				uint32_t take = sw_cnt - n;
+				uint32_t k;
+				if (take > 32U)
+					take = 32U;
+				for (k = 0; k < take; k++) {
+					struct pp_rx_desc *d = &ring[g_rx_idx[q]];
+					dcache_inval_range(d, sizeof(*d));
+					{
+						uint32_t w1 = d->w1;
+						uint32_t w2 = d->w2;
+						uint32_t w3 = d->w3;
+						uint16_t bp = (uint16_t)((w2 >> 2) & 0xffffU);
+						uint16_t len = (uint16_t)((w2 >> 18) & 0x3fffU);
+						int jumbo = (int)((w3 >> 30) & 1U);
+						int src_port = (int)((w1 >> 3) & 0x1fU) - 1;
+						if (bp < BW_BP_NORMAL_NUM && len > 0U && len <= 2016U) {
+							uint8_t *buf = (uint8_t *)(POOL0_PA +
+								(uintptr_t)bp * BW_BP_STRIDE);
+							dcache_inval_range(buf,
+								(BW_PKT_HEADROOM + len + 63U) & ~63U);
+							if (src_port >= 0 && src_port < BW_NR_PORTS) {
+								g_eth_rx_cnt++;
+								process_eth_frame(src_port,
+									buf + BW_PKT_HEADROOM, len);
+							}
+							bmu_free_bp(bp, jumbo);
+						} else if (bp < BW_BP_NORMAL_NUM) {
+							g_dbg_rxdrop++;
+							bmu_free_bp(bp, jumbo);
+						}
 					}
-					bmu_free_bp(bp, jumbo);
-				} else if (bp < BW_BP_NORMAL_NUM) {
-					g_dbg_rxdrop++;
-					bmu_free_bp(bp, jumbo);
+					g_rx_idx[q] = (g_rx_idx[q] + 1U) &
+						      (BW_RX_RING_DEPTH - 1U);
 				}
+				n += take;
+				pp_release_rx_desc(q, take, n == sw_cnt ? 1 : 0);
 			}
-			g_rx_idx[q] = idx;
-			if (rel0) pp_release_rx_desc(q, rel0, 0);
-			if (rel1) pp_release_rx_desc(q, rel1, 1);
 		}
 	}
 }
