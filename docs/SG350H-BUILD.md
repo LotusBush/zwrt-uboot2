@@ -30,14 +30,14 @@
 
 - 工具链：`/home/work/zx21973x/Project/openwrt/ZWRT-mainline/staging_dir/toolchain-aarch64_cortex-a53_gcc-14.3.0_musl/bin`（`aarch64-openwrt-linux-musl-gcc`）。
 - `mkimage`：`/home/work/zx21973x/Project/openwrt/ZWRT-mainline/staging_dir/host/bin/mkimage`（kernel 槽模式打包 ZTE slot FIT 用；env 模式只打 legacy uImage，用 `mkimage_standalone.py` 自带封装，不需要 FIT）。
-- `dtc`：`DTC_DIR=/home/work/pontrees/uboot-ext/build/vendorkit/u-boot/scripts/dtc`（kernel 槽模式打包 `sg350h.dtb` 用）。
+- `dtc`：仓库自带 `tools/dtc/dtc`（DTC 1.7.2，x86_64，glibc），Makefile 默认 `DTC_DIR=$(abspath ../../tools/dtc)`；kernel 槽模式打包 `sg350h.dtb` 用。可用 `DTC_DIR=<别的dtc目录>` 覆盖。
 - PPU 微码：`ppu_image.S` 绝对路径引用 `/home/work/zx21973x/Project/openwrt/ZWRT-mainline/package/firmware/zte/flies/zx279133-npu.bin`（103456 B），缺失会链接失败。
 - 交叉编译宏：`-DSOC_ZX279133 -DSG350H`；env 模式额外 `-DSG350H_ENV_BOOT`；链接地址/入口均为 `0x93000000`。
 
 ### 构建脚本与发布
 
 ```bash
-cd /home/work/zx21973x/Project/uboot/g7615-loader
+cd /home/work/zx21973x/Project/uboot/zx27913x-uboot2
 scripts/build.sh sg350h --publish          # 默认 kernel 槽模式，发布到 sg350h-loader-full/
 scripts/build.sh sg350h --env --publish    # env 引导模式，发布到 sg350h-loader-env/
 scripts/build-all.sh                       # 回归构建所有机型（默认模式）

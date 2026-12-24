@@ -3,7 +3,7 @@ CROSS := $(TOOLCHAIN)/aarch64-openwrt-linux-musl-
 CC := $(CROSS)gcc
 OBJCOPY := $(CROSS)objcopy
 MKIMAGE ?= /home/work/zx21973x/Project/openwrt/ZWRT-mainline/staging_dir/host/bin/mkimage
-DTC_DIR ?= /home/work/pontrees/uboot-ext/build/vendorkit/u-boot/scripts/dtc
+DTC_DIR ?= $(abspath ../../tools/dtc)
 
 ENV_BOOT ?= 0
 ifeq ($(ENV_BOOT),1)
