@@ -1507,33 +1507,6 @@ static void tcp_accept_data(struct tcp_conn *c, const uint8_t *payload, uint32_t
 	}
 }
 
-/* Drain out-of-order segments that became contiguous after an in-order accept. */
-static void tcp_accept_ooo(struct tcp_conn *c)
-{
-	for (;;) {
-		int k, found = -1;
-		for (k = 0; k < c->ooo_cnt; k++) {
-			if (c->ooo[k].seq == c->rcv_nxt) {
-				found = k;
-				break;
-			}
-		}
-		if (found < 0)
-			break;
-		{
-			uint32_t dl = c->ooo[found].len;
-			uint8_t tmp[1500];
-			bw_memcpy(tmp, c->ooo[found].data, dl);
-			while (found + 1 < c->ooo_cnt) {
-				c->ooo[found] = c->ooo[found + 1];
-				found++;
-			}
-			c->ooo_cnt--;
-			tcp_accept_data(c, tmp, dl);
-		}
-	}
-}
-
 static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
 		       uint32_t dst_ip, const uint8_t *tcp, uint32_t tcp_len)
 {
@@ -1659,32 +1632,15 @@ static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
 		const uint8_t *payload = tcp + hlen;
 		if (seq == c->rcv_nxt) {
 			tcp_accept_data(c, payload, dlen);
-			tcp_accept_ooo(c);
 		} else {
-			/* Out of order or duplicate. Buffer future upload segments in a
-			 * tiny reassembly list; never respond with dupACK storms — for
-			 * duplicates ACK is free, future segments just get one dupACK. */
 			c->rx_ooo++;
-			if ((int32_t)(seq - c->rcv_nxt) < 0) {
+			if ((int32_t)(seq - c->rcv_nxt) < 0)
 				c->rx_dup++;
-				tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
-			} else {
+			else
 				c->rx_fut++;
-				if (c->rx_is_upload && c->rx_body_got < c->rx_content_len &&
-				    dlen <= 1500U) {
-					int k, dup = 0;
-					for (k = 0; k < c->ooo_cnt; k++)
-						if (c->ooo[k].seq == seq && c->ooo[k].len == dlen)
-							dup = 1;
-					if (!dup && c->ooo_cnt < 8) {
-						c->ooo[c->ooo_cnt].seq = seq;
-						c->ooo[c->ooo_cnt].len = (uint16_t)dlen;
-						bw_memcpy(c->ooo[c->ooo_cnt].data, payload, dlen);
-						c->ooo_cnt++;
-					}
-				}
-				tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
-			}
+			/* Out-of-order or duplicate: ACK current rcv_nxt (same as
+			 * sg350h/g7615). The peer retransmits the missing bytes. */
+			tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
 		}
 	}
 
