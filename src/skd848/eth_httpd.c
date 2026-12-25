@@ -500,7 +500,7 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 
 	pp_w(PP_CLA_CFG0, 0x00037892U);
 	pp_w(PP_CLA_CFG1, 0x2U);
-	pp_w(PP_CLA_CFG2, 0x7fff479eU);
+	pp_w(PP_CLA_CFG2, 0U); /* G7615/SG350H proven value; 0x7fff479e CPU-trap rule caused RX reorder/congestion on ZX279131 */
 	pp_w(PP_CLA_EN, 0x1U);
 	pp_w(0x04134U, 0xe0000000U);
 	pp_w(0x04488U, 0x7fff7fffU);
