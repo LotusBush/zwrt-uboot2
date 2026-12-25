@@ -1077,6 +1077,8 @@ struct tcp_conn {
 	uint32_t rx_dup;          /* retransmitted (seq < rcv_nxt) */
 	uint32_t rx_fut;          /* future out-of-order (seq > rcv_nxt) */
 	uint64_t last_dupack_ms;  /* rate-limit duplicate ACKs */
+	int ack_pending;          /* delayed ACK coalescing */
+	uint64_t last_ack_ms;
 	uint32_t rx_segs;         /* data segments accepted in this request */
 	uint32_t rx_bytes;        /* payload bytes accepted */
 	struct { uint32_t seq; uint16_t len; uint8_t data[1500]; } ooo[8];
@@ -1488,12 +1490,12 @@ static void tcp_accept_data(struct tcp_conn *c, const uint8_t *payload, uint32_t
 			c->rx_segs++;
 			c->rx_bytes += bcp;
 			if (c->rx_body_got >= c->rx_content_len) {
-				tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
+				c->ack_pending = 1;
 				dispatch_http_request(c);
 			}
 		}
 		if (c->rx_hdr_done && !c->resp_active)
-			tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
+			c->ack_pending = 1;
 	} else if (c->rx_is_upload && c->rx_body_got < c->rx_content_len) {
 		uint32_t rem = c->rx_content_len - c->rx_body_got;
 		uint32_t cp = (dlen > rem) ? rem : dlen;
@@ -1501,11 +1503,11 @@ static void tcp_accept_data(struct tcp_conn *c, const uint8_t *payload, uint32_t
 		c->rx_body_got += cp;
 		c->rx_segs++;
 		c->rx_bytes += cp;
-		tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
+		c->ack_pending = 1;
 		if (c->rx_body_got >= c->rx_content_len)
 			dispatch_http_request(c);
 	} else {
-		tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
+		c->ack_pending = 1;
 	}
 }
 
@@ -1724,6 +1726,21 @@ static void process_eth_frame(int port, const uint8_t *pkt, uint32_t len)
 }
 
 #if defined(SKD848)
+static void tcp_flush_acks(void)
+{
+	int i;
+	uint64_t now = get_time_ms();
+	for (i = 0; i < TCP_SLOTS; i++) {
+		struct tcp_conn *c = &g_conns[i];
+		if (c->state != TS_FREE && c->ack_pending &&
+		    (now - c->last_ack_ms >= 20ULL || !g_nand_write_busy)) {
+			c->ack_pending = 0;
+			c->last_ack_ms = now;
+			tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
+		}
+	}
+}
+
 static void eth_poll_rx(void)
 {
 	int q;
@@ -1820,6 +1837,7 @@ static void eth_poll_rx(void)
 			}
 		}
 	}
+	tcp_flush_acks();
 	g_dbg_rx_ms += get_time_ms() - t0;
 }
 #endif /* SKD848 */
