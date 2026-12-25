@@ -1071,6 +1071,7 @@ struct tcp_conn {
 	uint32_t rx_ooo;          /* out-of-order/duplicate data segments */
 	uint32_t rx_dup;          /* retransmitted (seq < rcv_nxt) */
 	uint32_t rx_fut;          /* future out-of-order (seq > rcv_nxt) */
+	uint64_t last_dupack_ms;  /* rate-limit duplicate ACKs */
 	uint32_t rx_segs;         /* data segments accepted in this request */
 	uint32_t rx_bytes;        /* payload bytes accepted */
 	struct { uint32_t seq; uint16_t len; uint8_t data[1500]; } ooo[8];
@@ -1634,9 +1635,15 @@ static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
 				c->rx_dup++;
 			else
 				c->rx_fut++;
-			/* Out-of-order or duplicate: ACK current rcv_nxt (same as
-			 * sg350h/g7615). The peer retransmits the missing bytes. */
-			tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
+			/* Out-of-order or duplicate: ACK current rcv_nxt so the peer
+			 * retransmits the missing bytes.  Rate-limit dup ACKs: sending
+			 * one per future segment (150-280 per MiB) makes Windows treat
+			 * the stream as heavily congested and collapse cwnd to a crawl.
+			 * One dup ACK per 64ms is plenty for fast retransmit. */
+			if (now - c->last_dupack_ms >= 64ULL) {
+				c->last_dupack_ms = now;
+				tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
+			}
 		}
 	}
 
@@ -1719,7 +1726,15 @@ static void eth_poll_rx(void)
 		uint32_t reg = pp_r(PP_DMA_RX_CNT((uint32_t)q));
 		uint32_t pon_cnt = (reg >> 16) & 0xffffU;
 		uint32_t sw_cnt = reg & 0xffffU;
-		if (pon_cnt > 1024U || sw_cnt > 1024U) {
+		/* PP_DMA_RX_CNT low/high 16-bit counters can briefly underflow to
+		 * 0xffff/0xfffc when a 310ms NAND write pauses RX servicing while
+		 * descriptors are released. Treating those as 65535 packets used to
+		 * advance g_rx_idx by 65535 and corrupt the RX ring permanently.
+		 * Silently drop negative (signed <= 0) counts; log only real
+		 * runaway positive values. */
+		if ((int16_t)sw_cnt < 0 || (int16_t)pon_cnt < 0)
+			continue;
+		if (pon_cnt > 2048U || sw_cnt > 2048U) {
 			bprintf("[RXCNT] q=%d reg=%08x pon=%u sw=%u idx=%u/%u t=%lu\n",
 			        q, reg, (unsigned)pon_cnt, (unsigned)sw_cnt,
 			        (unsigned)g_rx_idx[8 + q], (unsigned)g_rx_idx[q],
