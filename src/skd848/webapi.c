@@ -511,6 +511,36 @@ static int do_commit(void)
 					                   ((uint32_t)rb[0x1e6] << 16) | ((uint32_t)rb[0x1e7] << 24)));
 				} else bprintf("[VERIFY] k1 read FAILED\n");
 			}
+			/* Full kernel0 FIT CRC comparison: staging vs NAND readback.
+			 * The ZTE slot FIT CRC lives at 0x60 of slot header; compare
+			 * it with crc32_ieee over the FIT blob read back from NAND. */
+			{
+				const uint8_t *img = (const uint8_t *)WEB_STAGE_ADDR + 0x200000U;
+				uint32_t fit_size = (uint32_t)img[0x58] | ((uint32_t)img[0x59] << 8) |
+				                    ((uint32_t)img[0x5a] << 16) | ((uint32_t)img[0x5b] << 24);
+				uint32_t exp_crc = (uint32_t)img[0x60] | ((uint32_t)img[0x61] << 8) |
+				                   ((uint32_t)img[0x62] << 16) | ((uint32_t)img[0x63] << 24);
+				uint32_t got_crc = crc32_ieee(img + 0x1e0, fit_size);
+				uint32_t nand_crc = 0xffffffffU, blks = (fit_size + NAND_BLOCK_SIZE - 1U) / NAND_BLOCK_SIZE;
+				static uint8_t rb[NAND_BLOCK_SIZE];
+				uint32_t bi, pi;
+				for (bi = 0; bi < blks; bi++) {
+					uint32_t blk = 0x200000U / NAND_BLOCK_SIZE + bi;
+					for (pi = 0; pi < NAND_PAGES_PER_BLK; pi++) {
+						uint32_t want = bi * NAND_BLOCK_SIZE + pi * NAND_PAGE_SIZE;
+						uint32_t left = fit_size - want;
+						uint32_t take;
+						if (want >= fit_size) break;
+						take = (left < NAND_PAGE_SIZE) ? left : NAND_PAGE_SIZE;
+						if (nand_read_page(blk, pi, rb) != 0) { nand_crc = 0xdeadbeefU; break; }
+						nand_crc = crc32_ubi_raw(nand_crc, rb, take);
+					}
+					if (nand_crc == 0xdeadbeefU) break;
+				}
+				nand_crc ^= 0xffffffffU;
+				bprintf("[VERIFY] fit_size=%u exp=%08x stage_crc=%08x nand_crc=%08x\n",
+				        (unsigned)fit_size, (unsigned)exp_crc, (unsigned)got_crc, (unsigned)nand_crc);
+			}
 			if (!rc) {
 				ubi_invalidate_cache();
 				bsnprintf(msg, sizeof(msg),
