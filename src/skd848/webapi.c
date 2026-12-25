@@ -828,6 +828,9 @@ static int h_write_chunk(const char *path, const uint8_t *body, uint32_t body_le
 	 * WEB_STAGE_ADDR (0x82000000..0x92000000), clear of PP arena, loader
 	 * at 0x93000000, UPLOAD_BUF at 0x94000000, SYNTH_UBI at 0x98000000. */
 	bw_memcpy((void *)(WEB_STAGE_ADDR + off), body, body_len);
+	if (bw_strcmp(g_w.op, "nand") == 0)
+		bprintf("[CHUNK] off=0x%x crc=%08x\n", off,
+		        (unsigned)crc32_ieee((const void *)(WEB_STAGE_ADDR + off), body_len));
 	g_w.next += body_len;
 
 	bsnprintf(g_json, sizeof(g_json), "{\"job\":0}");
