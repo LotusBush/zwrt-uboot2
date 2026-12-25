@@ -65,11 +65,24 @@
   一律只读，保证 env 覆写失败或断电时原厂系统仍能免拆机回退。详见 FLASH_GATE.md。
 
 
-## SKD848（ZX279131，env 引导模式，已实机验证 2026-12-24）
+## SKD848（ZX279131，kernel 槽模式，已实机验证 2026-12-25）
 
-- 镜像：`skd848_loader_env.bin`（legacy uImage，Image Name `SKD848 loader`，当前 105564 B）。
-- 写入位置：others（mtd7）+0x100000 = 物理 `0x4300000`，1 MiB 槽；env 在 mtd1+0x180000（单块 128 KiB）。
-- 原厂 U-Boot 命令：`nand erase 0x4300000 0x100000` / `nand write 0x88000000 0x4300000 0x100000`；
-  env 改 `bootcmd=nand read 0x88000000 0x4300000 0x100000; bootm 0x88000000`。
-- RAM 测试（不改 NAND）：原厂 U-Boot `setenv serverip 192.168.1.100; tftpboot 0x93000000 skd848_loader_env.bin` → `bootm 0x93000000`（命令名 `tftpboot`）。
-- Web 恢复入口 http://192.168.0.1/（同 SG350H 页面）；`[0] Boot system` 引导 kernel1 0x2200000 FIT。
+- 镜像：`skd848_loader_slot.bin`（ZTE slot 头 0x1e0 + FIT，写 kernel0 前 2 MiB = 物理 0x200000）
+  与内存版 `loader.uImage`（uImage standalone，load/entry 0x93000000）。
+- 引导：原厂 zxboot 按 `others` 的 `BootImageNum=0` 扫 kernel0 ZTE slot 头（CRC@0x118）+ FIT
+  引导 loader；**不写 env**（env 模式已证明行不通，代码已删）。
+- RAM 测试（不改 NAND）：
+```
+setenv ipaddr 192.168.1.1
+setenv serverip 192.168.1.100
+setenv netmask 255.255.255.0
+tftpboot 0x93000000 loader.uImage
+bootm 0x93000000
+```
+- 写入 U-Boot：串口选 `[1] Web recovery` → 浏览器 `http://192.168.0.1/` →「更新 U-Boot」上传
+  `D:\tftp32\skd848_loader_slot.bin` → 重启进本 loader 菜单。
+- Web 恢复入口 http://192.168.0.1/（同 SG350H 页面）；RESET 按住 2s 进入；
+  `[0] Boot system` 引导 kernel1 0x2200000 FIT；11 脚 LED 可控（电源 42 常亮，网口灯由 PHY 直驱）。
+- **整片恢复**：上传 256 MiB 原厂备份，纯 RAM 暂存 0x82000000..0x92000000（512 MiB DRAM），
+  收满后一次性逐页写足（含全 FF 页，约 60~65s），保留 mtd1 原厂 U-Boot+env；
+  已实测原厂 U-Boot `fstype=1`、FIT kernel/ramdisk/fdt hash 全 OK、Linux 4.1.25+ 启动。

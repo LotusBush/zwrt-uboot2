@@ -15,10 +15,12 @@
   loader 槽 = kernel0 前 2M（0x200000，2M），写入版为 ZTE slot 封装的 FIT（`sg350h_loader_slot.bin`）；
   kernel1 0x2200000；UBI = ubiconcat0 0x400000 30M + ubiconcat1 0x4c00000 179M（0xd100000 / 1672 blocks）。
   不写 mtd1/env/BootImageNum。详见 [SG350H.md](SG350H.md)。
-- SKD848（ZX279131，第三方 SDK 设备，SPI-NAND）：仅 **env 引导模式** —— 原厂 U-Boot 读 mtd1+0x180000
-  单块 128 KiB env（LE CRC32）的 bootcmd → `nand read 0x88000000 0x4300000 0x100000; bootm 0x88000000`，
-  loader 槽 = others(mtd7)+0x100000（物理 0x4300000，1M），系统 FIT 在 kernel1 0x2200000+0x1e0。
-  **已实机验证**（2026-12-24：env 加载、网络/页面、复位键进 Web、重启；11 灯面板 GPIO 可控（网口两灯由 PHY 驱动）），详见 [SKD848.md](SKD848.md)。
+- SKD848（ZX279131，第三方 SDK 设备，SPI-NAND，512 MiB DRAM）：仅 **kernel 槽模式** —— 原厂 zxboot
+  按 `others` 的 `BootImageNum=0` 扫 kernel0（0x200000）的 ZTE slot 头（131 格式，CRC@0x118）+ FIT
+  引导 loader（load/entry 0x93000000）；loader 槽 = kernel0 前 2 MiB（0x200000），系统 FIT 在
+  kernel1 0x2200000+0x1e0；UBI = ubiconcat0 0x400000 30M + ubiconcat1 0x4c00000 176M（1648 blocks）。
+  不写 env（env 模式已证明行不通，代码已删）。**已实机验证**（2026-12-25：网络/页面/复位键进 Web/
+  重启/11 脚 LED/256 MiB 整片恢复并原厂 U-Boot 完整启动 Linux 4.1.25+），详见 [SKD848.md](SKD848.md)。
 
 所以：**不做公共框架抽取**。每个机型复制一套骨架（`src/<model>/`）再按本机型改。
 唯一共用的是 `scripts/`（构建入口/注册表）与文档；注册行只加不改别的机型。
@@ -37,12 +39,12 @@
 
 | 类别 | G7615（已实现，已实机验证） | SG350H（已实现，已实机验证） | SKD848（已实现，已实机验证） |
 |---|---|---|
-| SoC | ZX279132 | ZX279133 |
-| 源码目录 | `src/g7615/` | `src/sg350h/` |
-| 自己的 Makefile | `src/g7615/Makefile`（`-DSOC_ZX279132`） | `src/sg350h/Makefile`（`-DSOC_ZX279133`） |
-| 镜像 | `loader.uImage`（uImage 封装 standalone，load/entry 0x93000000） | 同（load/entry 0x93000000） |
-| 发布目录 | `/home/work/firmware/g7615-loader-full/` | `/home/work/firmware/sg350h-loader-full/`（kernel 槽模式）、`sg350h-loader-env/`（env 引导模式） |
-| 产物 | `loader.uImage` | kernel 槽：`sg350h_loader_slot.bin`；env 模式：`sg350h_loader_env.bin`；均含 `loader.uImage`（RAM 测试） |
+| SoC | ZX279132 | ZX279133 | ZX279131 |
+| 源码目录 | `src/g7615/` | `src/sg350h/` | `src/skd848/` |
+| 自己的 Makefile | `src/g7615/Makefile`（`-DSOC_ZX279132`） | `src/sg350h/Makefile`（`-DSOC_ZX279133`） | `src/skd848/Makefile`（`-DSOC_ZX279131 -DSKD848`） |
+| 镜像 | `loader.uImage`（uImage 封装 standalone，load/entry 0x93000000） | 同（load/entry 0x93000000） | 同（load/entry 0x93000000） |
+| 发布目录 | `/home/work/firmware/g7615-loader-full/` | `/home/work/firmware/sg350h-loader-full/`（kernel 槽模式）、`sg350h-loader-env/`（env 引导模式） | `/home/work/firmware/skd848-loader-full/` |
+| 产物 | `loader.uImage` | kernel 槽：`sg350h_loader_slot.bin`；env 模式：`sg350h_loader_env.bin`；均含 `loader.uImage`（RAM 测试） | `skd848_loader_slot.bin`（ZTE slot 头 0x1e0 + FIT，写 kernel0 前 2M）+ `loader.uImage`（RAM 测试） |
 
 ## 加新机型 SOP
 
