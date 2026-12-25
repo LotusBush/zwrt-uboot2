@@ -11,7 +11,7 @@
 
 #define WEB_PROTOCOL   3
 #define WEB_CHUNK      (1024U * 1024U)
-#define WEB_STAGE_ADDR 0x94000000UL /* 64MiB stage: 0x94000000..0x98000000, clear of loader 0x93000000 and SYNTH_UBI 0x98000000 */
+#define WEB_STAGE_ADDR 0x91000000UL
 #define WEB_STAGE_MAX  (64UL * 1024 * 1024)
 #define WEB_CHUNK_ADDR 0x90000000UL   /* UPLOAD_BUF_ADDR */
 
@@ -29,23 +29,6 @@ static struct {
 static uint32_t g_job_ids;
 /* Async job queue: 1 = write-commit (do_commit), 2 = ubi-rebuild. */
 static int g_async_kind;
-/* Incremental full-restore state machine: write 1 NAND block (128KiB) per
- * main-loop iteration instead of blocking 308ms per 1MiB upload chunk.
- * The 1MiB upload buffer stays at UPLOAD_BUF_ADDR (0x90000000), never
- * reaching loader's own image at 0x93000000. */
-#define RESTORE_BUF_A   UPLOAD_BUF_ADDR          /* 0x90000000 */
-#define RESTORE_BUF_B   (UPLOAD_BUF_ADDR + 0x00200000U) /* 0x90200000 */
-#define RESTORE_BUFSZ   (1024U * 1024U)
-static struct {
-	int active;
-	uint32_t base_off;      /* NAND offset of current 1MiB chunk */
-	uint32_t blk_idx;       /* next 128KiB block within chunk (0..7) */
-	uint32_t total;
-	uint32_t committed;
-	int rc;
-	int pending;            /* chunk arrived while active, staged in B */
-	uint32_t pending_off;
-} g_restore;
 /* UBI status hint to avoid scanning 1672 blocks while a job runs / pumps. */
 static int g_ubi_hint_ready;
 static uint64_t g_ubi_hint_until_ms;
@@ -483,18 +466,17 @@ static int do_commit(void)
 			}
 		}
 	} else if (bw_strcmp(g_w.op, "nand") == 0) {
-		/* Full restore from staged 256MiB RAM image (G7615/SG350H model):
-		 * upload was pure RAM copy, now write only writable partitions. */
+		/* Streaming full restore: chunks were written directly to NAND
+		 * by h_write_chunk()/restore_full_chunk(), only writable
+		 * partitions; verify the full image arrived. */
 		if (g_w.next != g_w.size || g_w.size != board_get()->flash_size) {
 			bsnprintf(msg, sizeof(msg), "整片恢复: 上传不完整 (%u/%u)",
 			          g_w.next, g_w.size);
 			rc = -1;
 		} else {
-			/* Last chunk's remaining blocks are drained by webapi_poll()
-			 * before the commit job is dispatched. */
 			ubi_invalidate_cache();
 			bsnprintf(msg, sizeof(msg),
-			          "整片恢复完成: 保留原厂 U-Boot，env 及其余分区按备份回写（%u 字节）",
+			          "整片恢复完成: 保留原厂 U-Boot，env 及其余分区按备份回写（流式，%u 字节）",
 			          g_w.size);
 		}
 	} else if (bw_strcmp(g_w.op, "ram") == 0) {
@@ -773,21 +755,17 @@ static int h_write_chunk(const char *path, const uint8_t *body, uint32_t body_le
 		return 1;
 	}
 	if (bw_strcmp(g_w.op, "nand") == 0) {
-		/* Never block here: waiting for g_restore.active deadlocks because
-		 * dispatch_pending requests cannot be dispatched from inside the
-		 * pump. Two 1MiB buffers (0x90000000 / 0x90200000) stay well below
-		 * loader at 0x93000000. Drain one 128KiB block per main-loop pass. */
-		if (!g_restore.active) {
-			bw_memcpy((void *)RESTORE_BUF_A, body, body_len);
-			g_restore.active = 1;
-			g_restore.base_off = off;
-			g_restore.blk_idx = 0;
-			g_restore.total = board_get()->flash_size;
-			g_restore.pending = 0;
-		} else {
-			bw_memcpy((void *)RESTORE_BUF_B, body, body_len);
-			g_restore.pending = 1;
-			g_restore.pending_off = off;
+		char err[96];
+		err[0] = 0;
+		if (restore_full_chunk(off, body, body_len, err, sizeof(err)) != 0) {
+			uint32_t n = (uint32_t)bw_strlen(err);
+			r->code = 500;
+			r->ctype = "application/json";
+			bsnprintf(g_json, sizeof(g_json), "{\"error\":\"%s\"}", err[0] ? err : "restore failed");
+			r->body = (const uint8_t *)g_json;
+			r->len = (uint32_t)bw_strlen(g_json);
+			(void)n;
+			return 1;
 		}
 	} else {
 		bw_memcpy((void *)(WEB_STAGE_ADDR + off), body, body_len);
@@ -1124,43 +1102,6 @@ void web_job_progress(const char *phase, uint32_t done, uint32_t total)
 void webapi_poll(void)
 {
 	int kind = g_async_kind;
-
-	/* Incremental full-restore: one 128KiB NAND block per main-loop pass.
-	 * ~38ms per call keeps the RX loop alive (no 308ms stall), so ooo/fut
-	 * never accumulate and rate stays near wire speed. */
-	if (g_restore.active) {
-		const uint8_t *cur = (const uint8_t *)RESTORE_BUF_A;
-		const uint8_t *src = cur + g_restore.blk_idx * NAND_BLOCK_SIZE;
-		uint32_t blk = (g_restore.base_off / NAND_BLOCK_SIZE) +
-		               g_restore.blk_idx;
-		int wrc;
-		nand_restore_raw(1);
-		wrc = restore_full_block(blk, src);
-		nand_restore_raw(0);
-		if (wrc < 0) {
-			g_restore.rc = -1;
-			g_restore.active = 0;
-			g_restore.pending = 0;
-			log_add("[RESTORE] 写入失败\n");
-		} else {
-			g_restore.committed += NAND_BLOCK_SIZE;
-			g_restore.blk_idx++;
-			if (g_restore.blk_idx >= RESTORE_BUFSZ / NAND_BLOCK_SIZE) {
-				bprintf("[RESTORE] chunk off=0x%x done\n",
-				        g_restore.base_off);
-				if (g_restore.pending) {
-					bw_memcpy((void *)RESTORE_BUF_A,
-					          (const void *)RESTORE_BUF_B, RESTORE_BUFSZ);
-					g_restore.base_off = g_restore.pending_off;
-					g_restore.blk_idx = 0;
-					g_restore.pending = 0;
-				} else {
-					g_restore.active = 0;
-				}
-			}
-		}
-	}
-
 	if (!kind)
 		return;
 	g_async_kind = 0;

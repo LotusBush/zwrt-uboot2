@@ -171,7 +171,6 @@ struct su_part;
 int su_parse_parts(const uint8_t *dtb, uint32_t dtb_len, struct su_part *out, int max);
 int su_gate_range(const uint8_t *dtb, uint32_t dtb_len, uint32_t off, uint32_t size, char *msg, size_t msg_sz);
 int restore_full_selective(const uint8_t *img, size_t img_len, const uint8_t *dtb, uint32_t dtb_len, char *msg, size_t msg_sz);
-int restore_full_block(uint32_t blk, const uint8_t *src_blk);
 int restore_full_chunk(uint32_t off, const uint8_t *buf, uint32_t len, char *msg, size_t msg_sz);
 
 void gpio_init(void);

@@ -500,7 +500,7 @@ static void zx_eth_hw_init(const uint8_t mac[6])
 
 	pp_w(PP_CLA_CFG0, 0x00037892U);
 	pp_w(PP_CLA_CFG1, 0x2U);
-	pp_w(PP_CLA_CFG2, 0U); /* G7615/SG350H proven value; 0x7fff479e CPU-trap rule caused RX reorder/congestion on ZX279131 */
+	pp_w(PP_CLA_CFG2, 0x7fff479eU);
 	pp_w(PP_CLA_EN, 0x1U);
 	pp_w(0x04134U, 0xe0000000U);
 	pp_w(0x04488U, 0x7fff7fffU);
@@ -1364,11 +1364,7 @@ static void dispatch_http_request(struct tcp_conn *c)
 		return;
 	}
 
-	static uint32_t g_upl_log_cnt;
-
-/* Throttle per-chunk serial logging: at 3.7 MiB/s one line per MiB
-	 * adds ~1ms UART stall per chunk and perturbs latency-sensitive ping. */
-	if (c->rx_is_upload && body_len >= 65536U && (g_upl_log_cnt++ % 8U) == 0U)
+	if (c->rx_is_upload && body_len >= 65536U)
 		bprintf("[UPL] done len=%u segs=%u ooo=%u dup=%u fut=%u bytes=%u next=%u pump=%d\n",
 		        body_len, c->rx_segs, c->rx_ooo, c->rx_dup, c->rx_fut, c->rx_bytes, c->rx_body_got, g_web_pumping);
 
