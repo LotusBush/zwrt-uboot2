@@ -1521,6 +1521,37 @@ int mtd_restore_partition(uint32_t mtd_idx, const uint8_t *img, size_t img_len,
  * Streaming: called per uploaded 1 MiB chunk (WEB_CHUNK = 8 NAND blocks). */
 #define SKD848_RESTORE_SKIP 0x00200000U
 
+/* Write a single 128KiB NAND block from a 1MiB chunk buffer.
+ * Called one block per main-loop iteration by the restore state machine so
+ * the RX loop is never blocked for 308ms at a time. Returns 0 on success,
+ * 1 when skipped (protected/bad block), -1 on error. */
+int restore_full_block(uint32_t blk, const uint8_t *src_blk)
+{
+	static uint8_t pg[NAND_PAGE_SIZE];
+	uint32_t boff = blk * NAND_BLOCK_SIZE, p;
+
+	if (blk >= NAND_TOTAL_BLOCKS)
+		return -1;
+	if (boff < SKD848_RESTORE_SKIP)
+		return 1;
+	if (nand_block_is_bad(blk))
+		return 1;
+	if (nand_erase_block(blk) != 0)
+		return -1;
+	nand_pump_service();
+	for (p = 0; p < NAND_PAGES_PER_BLK; p++) {
+		const uint8_t *src = src_blk + p * NAND_PAGE_SIZE;
+		if (is_page_all_ff(src))
+			continue;
+		bw_memcpy(pg, src, NAND_PAGE_SIZE);
+		if (nand_write_page(blk, p, pg) != 0)
+			return -1;
+		if ((p & 0x7U) == 0U)
+			nand_pump_service();
+	}
+	return 0;
+}
+
 int restore_full_chunk(uint32_t off, const uint8_t *buf, uint32_t len,
                        char *msg, size_t msg_sz)
 {

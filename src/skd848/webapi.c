@@ -11,7 +11,7 @@
 
 #define WEB_PROTOCOL   3
 #define WEB_CHUNK      (1024U * 1024U)
-#define WEB_STAGE_ADDR 0x90000000UL /* 512MiB DRAM: 0x90000000..0xa0000000 = 256MiB */
+#define WEB_STAGE_ADDR 0x94000000UL /* 64MiB stage: 0x94000000..0x98000000, clear of loader 0x93000000 and SYNTH_UBI 0x98000000 */
 #define WEB_STAGE_MAX  (64UL * 1024 * 1024)
 #define WEB_CHUNK_ADDR 0x90000000UL   /* UPLOAD_BUF_ADDR */
 
@@ -29,6 +29,18 @@ static struct {
 static uint32_t g_job_ids;
 /* Async job queue: 1 = write-commit (do_commit), 2 = ubi-rebuild. */
 static int g_async_kind;
+/* Incremental full-restore state machine: write 1 NAND block (128KiB) per
+ * main-loop iteration instead of blocking 308ms per 1MiB upload chunk.
+ * The 1MiB upload buffer stays at UPLOAD_BUF_ADDR (0x90000000), never
+ * reaching loader's own image at 0x93000000. */
+static struct {
+	int active;
+	uint32_t base_off;      /* NAND offset of current 1MiB chunk */
+	uint32_t blk_idx;       /* next 128KiB block within chunk (0..7) */
+	uint32_t total;
+	uint32_t committed;     /* NAND bytes handed to driver */
+	int rc;
+} g_restore;
 /* UBI status hint to avoid scanning 1672 blocks while a job runs / pumps. */
 static int g_ubi_hint_ready;
 static uint64_t g_ubi_hint_until_ms;
@@ -473,14 +485,12 @@ static int do_commit(void)
 			          g_w.next, g_w.size);
 			rc = -1;
 		} else {
-			rc = restore_full_chunk(0, (const uint8_t *)WEB_STAGE_ADDR,
-			                        g_w.size, msg, sizeof(msg));
-			if (!rc) {
-				ubi_invalidate_cache();
-				bsnprintf(msg, sizeof(msg),
-				          "整片恢复完成: 保留原厂 U-Boot，env 及其余分区按备份回写（%u 字节）",
-				          g_w.size);
-			}
+			while (g_restore.active)
+				nand_pump_service();
+			ubi_invalidate_cache();
+			bsnprintf(msg, sizeof(msg),
+			          "整片恢复完成: 保留原厂 U-Boot，env 及其余分区按备份回写（%u 字节）",
+			          g_w.size);
 		}
 	} else if (bw_strcmp(g_w.op, "ram") == 0) {
 		/* staged image at WEB_STAGE_ADDR: boot it directly */
@@ -757,11 +767,20 @@ static int h_write_chunk(const char *path, const uint8_t *body, uint32_t body_le
 		r->len = 30;
 		return 1;
 	}
-	/* Stage in RAM during upload (same as G7615/SG350H): writing NAND
-	 * inside each chunk blocked the RX loop for 308ms and caused
-	 * cumulative reordering / rate collapse. Full restore runs once at
-	 * commit time from WEB_STAGE_ADDR. */
-	bw_memcpy((void *)(WEB_STAGE_ADDR + off), body, body_len);
+	if (bw_strcmp(g_w.op, "nand") == 0) {
+		/* Keep the 1MiB chunk at UPLOAD_BUF_ADDR (0x90000000): a full
+		 * 256MiB staging buffer would overwrite loader at 0x93000000.
+		 * Drain it one 128KiB NAND block per main-loop iteration. */
+		while (g_restore.active)
+			nand_pump_service();
+		bw_memcpy((void *)UPLOAD_BUF_ADDR, body, body_len);
+		g_restore.active = 1;
+		g_restore.base_off = off;
+		g_restore.blk_idx = 0;
+		g_restore.total = board_get()->flash_size;
+	} else {
+		bw_memcpy((void *)(WEB_STAGE_ADDR + off), body, body_len);
+	}
 	g_w.next += body_len;
 
 	bsnprintf(g_json, sizeof(g_json), "{\"job\":0}");
@@ -1094,6 +1113,34 @@ void web_job_progress(const char *phase, uint32_t done, uint32_t total)
 void webapi_poll(void)
 {
 	int kind = g_async_kind;
+
+	/* Incremental full-restore: one 128KiB NAND block per main-loop pass.
+	 * ~38ms per call keeps the RX loop alive (no 308ms stall), so ooo/fut
+	 * never accumulate and rate stays near wire speed. */
+	if (g_restore.active) {
+		const uint8_t *src = (const uint8_t *)UPLOAD_BUF_ADDR +
+		                     g_restore.blk_idx * NAND_BLOCK_SIZE;
+		uint32_t blk = (g_restore.base_off / NAND_BLOCK_SIZE) +
+		               g_restore.blk_idx;
+		int wrc;
+		nand_restore_raw(1);
+		wrc = restore_full_block(blk, src);
+		nand_restore_raw(0);
+		if (wrc < 0) {
+			g_restore.rc = -1;
+			g_restore.active = 0;
+			log_add("[RESTORE] 写入失败\n");
+		} else {
+			g_restore.committed += NAND_BLOCK_SIZE;
+			g_restore.blk_idx++;
+			if (g_restore.blk_idx >= WEB_CHUNK / NAND_BLOCK_SIZE) {
+				g_restore.active = 0;
+				bprintf("[RESTORE] chunk off=0x%x done\n",
+				        g_restore.base_off);
+			}
+		}
+	}
+
 	if (!kind)
 		return;
 	g_async_kind = 0;
