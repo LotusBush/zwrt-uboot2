@@ -1364,7 +1364,11 @@ static void dispatch_http_request(struct tcp_conn *c)
 		return;
 	}
 
-	if (c->rx_is_upload && body_len >= 65536U)
+	static uint32_t g_upl_log_cnt;
+
+/* Throttle per-chunk serial logging: at 3.7 MiB/s one line per MiB
+	 * adds ~1ms UART stall per chunk and perturbs latency-sensitive ping. */
+	if (c->rx_is_upload && body_len >= 65536U && (g_upl_log_cnt++ % 8U) == 0U)
 		bprintf("[UPL] done len=%u segs=%u ooo=%u dup=%u fut=%u bytes=%u next=%u pump=%d\n",
 		        body_len, c->rx_segs, c->rx_ooo, c->rx_dup, c->rx_fut, c->rx_bytes, c->rx_body_got, g_web_pumping);
 
