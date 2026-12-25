@@ -1534,6 +1534,7 @@ int restore_full_chunk(uint32_t off, const uint8_t *buf, uint32_t len,
 		return -1;
 	}
 	nb = len / NAND_BLOCK_SIZE;
+	g_nand_write_busy = 1;
 	nand_restore_raw(1);
 	for (b = 0; b < nb; b++) {
 		uint32_t blk = off / NAND_BLOCK_SIZE + b;
@@ -1568,6 +1569,8 @@ int restore_full_chunk(uint32_t off, const uint8_t *buf, uint32_t len,
 			break;
 	}
 	nand_restore_raw(0);
+	g_nand_write_busy = 0;
+	web_tcp_window_update();
 	web_job_progress("write", off + len, board_get()->flash_size);
 	bprintf("[RESTORE] off=0x%x len=%u rc=%d %lums\n",
 	        off, len, rc, (unsigned long)(get_time_ms() - t_begin));

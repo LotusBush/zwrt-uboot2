@@ -1182,7 +1182,7 @@ static void tcp_send_seg(struct tcp_conn *c, uint8_t flags, uint32_t seq,
 	static uint8_t seg[24 + TCP_MSS];
 	uint32_t hlen = 20U, tot;
 	uint16_t csum;
-	uint32_t wnd = TCP_RX_WND;
+	uint32_t wnd = g_nand_write_busy ? 0U : TCP_RX_WND;
 
 	if (dlen > TCP_MSS)
 		return;
@@ -1932,6 +1932,20 @@ static void skd848_conn_dump(void)
 }
 
 int g_web_pumping;
+int g_nand_write_busy;
+
+/* Called after a 310ms NAND write completes: advertise TCP_RX_WND again so the
+ * peer resumes sending the next chunk immediately instead of waiting for its
+ * zero-window probe timer. */
+void web_tcp_window_update(void)
+{
+	int i;
+	for (i = 0; i < TCP_SLOTS; i++) {
+		struct tcp_conn *c = &g_conns[i];
+		if (c->state != TS_FREE && !g_nand_write_busy)
+			tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
+	}
+}
 
 /* Called from the NAND layer while a long flash job / chunk write is running:
  * service incoming packets (status/log GETs, ICMP) without re-entering the
