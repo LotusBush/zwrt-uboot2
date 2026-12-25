@@ -1189,7 +1189,7 @@ static void tcp_send_seg(struct tcp_conn *c, uint8_t flags, uint32_t seq,
 	static uint8_t seg[24 + TCP_MSS];
 	uint32_t hlen = 20U, tot;
 	uint16_t csum;
-	uint32_t wnd = g_nand_write_busy ? 0U : TCP_RX_WND;
+	uint32_t wnd = TCP_RX_WND;
 
 	if (dlen > TCP_MSS)
 		return;
@@ -1642,15 +1642,11 @@ static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
 				c->rx_dup++;
 			else
 				c->rx_fut++;
-			/* Out-of-order or duplicate: ACK current rcv_nxt so the peer
-			 * retransmits the missing bytes.  Rate-limit dup ACKs: sending
-			 * one per future segment (150-280 per MiB) makes Windows treat
-			 * the stream as heavily congested and collapse cwnd to a crawl.
-			 * One dup ACK per 64ms is plenty for fast retransmit. */
-			if (now - c->last_dupack_ms >= 64ULL) {
-				c->last_dupack_ms = now;
-				tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
-			}
+			/* Never send a duplicate ACK.  A cumulative ACK with our
+			 * current rcv_nxt is sent by tcp_flush_acks(); firing dup
+			 * ACKs on reordered segments makes Windows halve cwnd every
+			 * 3 dup ACKs and slowly strangle the upload rate. */
+			c->ack_pending = 1;
 		}
 	}
 
@@ -1733,7 +1729,7 @@ static void tcp_flush_acks(void)
 	for (i = 0; i < TCP_SLOTS; i++) {
 		struct tcp_conn *c = &g_conns[i];
 		if (c->state != TS_FREE && c->ack_pending &&
-		    (now - c->last_ack_ms >= 20ULL || !g_nand_write_busy)) {
+		    now - c->last_ack_ms >= 20ULL) {
 			c->ack_pending = 0;
 			c->last_ack_ms = now;
 			tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
