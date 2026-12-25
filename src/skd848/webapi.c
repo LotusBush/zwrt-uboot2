@@ -487,6 +487,30 @@ static int do_commit(void)
 			}
 			rc = restore_full_chunk(0, (const uint8_t *)WEB_STAGE_ADDR,
 			                        g_w.size, msg, sizeof(msg));
+			/* Read back via our own NAND driver to distinguish write-path
+			 * corruption from vendor U-Boot read convention mismatch. */
+			{
+				static uint8_t rb[2048];
+				uint32_t c0, c1;
+				if (nand_read_page(0x200000U / NAND_BLOCK_SIZE, 0, rb) == 0) {
+					c0 = (uint32_t)rb[0x118] | ((uint32_t)rb[0x119] << 8) |
+					     ((uint32_t)rb[0x11a] << 16) | ((uint32_t)rb[0x11b] << 24);
+					bprintf("[VERIFY] k0 hdr=%08x fit=%08x%08x\n", (unsigned)c0,
+					        (unsigned)((uint32_t)rb[0x1e0] | ((uint32_t)rb[0x1e1] << 8) |
+					                   ((uint32_t)rb[0x1e2] << 16) | ((uint32_t)rb[0x1e3] << 24)),
+					        (unsigned)((uint32_t)rb[0x1e4] | ((uint32_t)rb[0x1e5] << 8) |
+					                   ((uint32_t)rb[0x1e6] << 16) | ((uint32_t)rb[0x1e7] << 24)));
+				} else bprintf("[VERIFY] k0 read FAILED\n");
+				if (nand_read_page(0x2200000U / NAND_BLOCK_SIZE, 0, rb) == 0) {
+					c1 = (uint32_t)rb[0x118] | ((uint32_t)rb[0x119] << 8) |
+					     ((uint32_t)rb[0x11a] << 16) | ((uint32_t)rb[0x11b] << 24);
+					bprintf("[VERIFY] k1 hdr=%08x fit=%08x%08x\n", (unsigned)c1,
+					        (unsigned)((uint32_t)rb[0x1e0] | ((uint32_t)rb[0x1e1] << 8) |
+					                   ((uint32_t)rb[0x1e2] << 16) | ((uint32_t)rb[0x1e3] << 24)),
+					        (unsigned)((uint32_t)rb[0x1e4] | ((uint32_t)rb[0x1e5] << 8) |
+					                   ((uint32_t)rb[0x1e6] << 16) | ((uint32_t)rb[0x1e7] << 24)));
+				} else bprintf("[VERIFY] k1 read FAILED\n");
+			}
 			if (!rc) {
 				ubi_invalidate_cache();
 				bsnprintf(msg, sizeof(msg),
