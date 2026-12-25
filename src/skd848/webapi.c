@@ -33,13 +33,18 @@ static int g_async_kind;
  * main-loop iteration instead of blocking 308ms per 1MiB upload chunk.
  * The 1MiB upload buffer stays at UPLOAD_BUF_ADDR (0x90000000), never
  * reaching loader's own image at 0x93000000. */
+#define RESTORE_BUF_A   UPLOAD_BUF_ADDR          /* 0x90000000 */
+#define RESTORE_BUF_B   (UPLOAD_BUF_ADDR + 0x00200000U) /* 0x90200000 */
+#define RESTORE_BUFSZ   (1024U * 1024U)
 static struct {
 	int active;
 	uint32_t base_off;      /* NAND offset of current 1MiB chunk */
 	uint32_t blk_idx;       /* next 128KiB block within chunk (0..7) */
 	uint32_t total;
-	uint32_t committed;     /* NAND bytes handed to driver */
+	uint32_t committed;
 	int rc;
+	int pending;            /* chunk arrived while active, staged in B */
+	uint32_t pending_off;
 } g_restore;
 /* UBI status hint to avoid scanning 1672 blocks while a job runs / pumps. */
 static int g_ubi_hint_ready;
@@ -485,8 +490,8 @@ static int do_commit(void)
 			          g_w.next, g_w.size);
 			rc = -1;
 		} else {
-			while (g_restore.active)
-				nand_pump_service();
+			/* Last chunk's remaining blocks are drained by webapi_poll()
+			 * before the commit job is dispatched. */
 			ubi_invalidate_cache();
 			bsnprintf(msg, sizeof(msg),
 			          "整片恢复完成: 保留原厂 U-Boot，env 及其余分区按备份回写（%u 字节）",
@@ -768,16 +773,22 @@ static int h_write_chunk(const char *path, const uint8_t *body, uint32_t body_le
 		return 1;
 	}
 	if (bw_strcmp(g_w.op, "nand") == 0) {
-		/* Keep the 1MiB chunk at UPLOAD_BUF_ADDR (0x90000000): a full
-		 * 256MiB staging buffer would overwrite loader at 0x93000000.
-		 * Drain it one 128KiB NAND block per main-loop iteration. */
-		while (g_restore.active)
-			nand_pump_service();
-		bw_memcpy((void *)UPLOAD_BUF_ADDR, body, body_len);
-		g_restore.active = 1;
-		g_restore.base_off = off;
-		g_restore.blk_idx = 0;
-		g_restore.total = board_get()->flash_size;
+		/* Never block here: waiting for g_restore.active deadlocks because
+		 * dispatch_pending requests cannot be dispatched from inside the
+		 * pump. Two 1MiB buffers (0x90000000 / 0x90200000) stay well below
+		 * loader at 0x93000000. Drain one 128KiB block per main-loop pass. */
+		if (!g_restore.active) {
+			bw_memcpy((void *)RESTORE_BUF_A, body, body_len);
+			g_restore.active = 1;
+			g_restore.base_off = off;
+			g_restore.blk_idx = 0;
+			g_restore.total = board_get()->flash_size;
+			g_restore.pending = 0;
+		} else {
+			bw_memcpy((void *)RESTORE_BUF_B, body, body_len);
+			g_restore.pending = 1;
+			g_restore.pending_off = off;
+		}
 	} else {
 		bw_memcpy((void *)(WEB_STAGE_ADDR + off), body, body_len);
 	}
@@ -1118,8 +1129,8 @@ void webapi_poll(void)
 	 * ~38ms per call keeps the RX loop alive (no 308ms stall), so ooo/fut
 	 * never accumulate and rate stays near wire speed. */
 	if (g_restore.active) {
-		const uint8_t *src = (const uint8_t *)UPLOAD_BUF_ADDR +
-		                     g_restore.blk_idx * NAND_BLOCK_SIZE;
+		const uint8_t *cur = (const uint8_t *)RESTORE_BUF_A;
+		const uint8_t *src = cur + g_restore.blk_idx * NAND_BLOCK_SIZE;
 		uint32_t blk = (g_restore.base_off / NAND_BLOCK_SIZE) +
 		               g_restore.blk_idx;
 		int wrc;
@@ -1129,14 +1140,23 @@ void webapi_poll(void)
 		if (wrc < 0) {
 			g_restore.rc = -1;
 			g_restore.active = 0;
+			g_restore.pending = 0;
 			log_add("[RESTORE] 写入失败\n");
 		} else {
 			g_restore.committed += NAND_BLOCK_SIZE;
 			g_restore.blk_idx++;
-			if (g_restore.blk_idx >= WEB_CHUNK / NAND_BLOCK_SIZE) {
-				g_restore.active = 0;
+			if (g_restore.blk_idx >= RESTORE_BUFSZ / NAND_BLOCK_SIZE) {
 				bprintf("[RESTORE] chunk off=0x%x done\n",
 				        g_restore.base_off);
+				if (g_restore.pending) {
+					bw_memcpy((void *)RESTORE_BUF_A,
+					          (const void *)RESTORE_BUF_B, RESTORE_BUFSZ);
+					g_restore.base_off = g_restore.pending_off;
+					g_restore.blk_idx = 0;
+					g_restore.pending = 0;
+				} else {
+					g_restore.active = 0;
+				}
 			}
 		}
 	}
