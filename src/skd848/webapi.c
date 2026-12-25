@@ -473,6 +473,18 @@ static int do_commit(void)
 			          g_w.next, g_w.size);
 			rc = -1;
 		} else {
+			/* Minimal read-only staging check (backup expects 0xfdf61492
+			 * at both kernel0/kernel0 slot header CRC @+0x118). */
+			{
+				const uint8_t *b0 = (const uint8_t *)WEB_STAGE_ADDR + 0x200000U;
+				const uint8_t *b1 = (const uint8_t *)WEB_STAGE_ADDR + 0x2200000U;
+				uint32_t c0 = (uint32_t)b0[0x118] | ((uint32_t)b0[0x119] << 8) |
+				              ((uint32_t)b0[0x11a] << 16) | ((uint32_t)b0[0x11b] << 24);
+				uint32_t c1 = (uint32_t)b1[0x118] | ((uint32_t)b1[0x119] << 8) |
+				              ((uint32_t)b1[0x11a] << 16) | ((uint32_t)b1[0x11b] << 24);
+				bprintf("[STAGE] k0=%08x k1=%08x expect=fdf61492\n",
+				        (unsigned)c0, (unsigned)c1);
+			}
 			rc = restore_full_chunk(0, (const uint8_t *)WEB_STAGE_ADDR,
 			                        g_w.size, msg, sizeof(msg));
 			if (!rc) {
