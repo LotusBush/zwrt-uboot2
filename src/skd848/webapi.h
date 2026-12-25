@@ -35,4 +35,8 @@ uint32_t web_prepare_mtd_backup(int mtd_idx);
 /* Append a line to the web log buffer (U-Boot-style log endpoint). */
 void web_log_add(const char *s);
 
+/* Fast UBI presence probe (EC header + CRC on a few lead PEBs).
+ * Returns 1 when an OpenWrt/PonWrt UBI region exists, 0 otherwise. */
+int skd848_ubi_present(void);
+
 #endif

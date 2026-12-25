@@ -4,6 +4,7 @@
 #include "fit.h"
 #include "board.h"
 #include "flash.h"
+#include "webapi.h"
 
 static uint32_t g_once = 0x474c4f41U;
 
@@ -133,6 +134,14 @@ int loader_main(int argc, char *const argv[])
 	gpio_config_input(GPIO_BTN_RESET);
 	bprintf("[KEY] reset=%d (1=released, 0=pressed)\n",
 	        gpio_get(GPIO_BTN_RESET));
+
+	/* First boot after Windows helper flashes skd848_loader_slot.bin:
+	 * stock firmware still has a FIT header at kernel0, so FIT validation
+	 * alone cannot tell stock from our WRT.  UBI existence is the signal. */
+	if (!skd848_ubi_present()) {
+		bprintf("\n[BOOT] 未检测到 UBI（仍是原厂固件）-> 直接进入 Web 恢复模式\n");
+		run_mode(1);
+	}
 
 	menu_draw(sel, remain);
 	for (;;) {

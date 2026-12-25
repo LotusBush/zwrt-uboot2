@@ -480,6 +480,31 @@ int mtd8_check_ubi(uint32_t *bad_cnt, uint32_t *kernel_bytes, uint32_t *avg_ec)
 	return (ready && f_ok) ? 0 : -1;
 }
 
+/* Fast boot-time UBI probe: sample the lead PEBs of both UBI spans for a
+ * valid UBI EC header (magic + CRC).  Stock firmware has a FIT header at
+ * kernel0 but no UBI at all, so this is the reliable signal that a WRT
+ * system was flashed.  Avoids the 1648-block full scan at boot. */
+int skd848_ubi_present(void)
+{
+	static const uint32_t starts[] = { SKD848_UBI0_START_BLK, SKD848_UBI1_START_BLK };
+	static const uint32_t counts[] = { 16U, 4U };
+	uint8_t pg[NAND_PAGE_SIZE];
+	uint32_t s, i;
+
+	for (s = 0; s < sizeof(starts) / sizeof(starts[0]); s++) {
+		for (i = 0; i < counts[s]; i++) {
+			uint32_t blk = starts[s] + i;
+			uint64_t ec = 0;
+			uint32_t seq = 0;
+			if (nand_read_page(blk, 0, pg) != 0)
+				continue;
+			if (parse_ec_hdr(pg, &ec, &seq) == 0)
+				return 1;
+		}
+	}
+	return 0;
+}
+
 /* ---------- Runtime FIT & inner DTB patcher (for legacy 48M -> 201.5M) ---------- */
 static void build_clean_ec_page(uint8_t *pg, uint64_t ec, uint32_t img_seq)
 {
