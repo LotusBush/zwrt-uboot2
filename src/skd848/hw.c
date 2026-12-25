@@ -746,11 +746,7 @@ static int is_two_plane_spinand(const uint8_t id[4])
 
 static inline uint32_t spinand_col(uint32_t block, uint32_t col)
 {
-	/* SKD848 full-restore readback proved 2-plane column plane-bit
-	 * selection (block&1)<<12 corrupts FIT data (stage_crc==exp but
-	 * nand_crc!=exp). Use plain 1-plane column addressing for all pages. */
-	(void)block;
-	return col;
+	return g_nand_2plane ? (col | ((block & 1U) << 12)) : col;
 }
 
 int nand_init(uint8_t id_out[4])

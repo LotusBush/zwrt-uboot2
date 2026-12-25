@@ -1553,8 +1553,8 @@ int restore_full_chunk(uint32_t off, const uint8_t *buf, uint32_t len,
 		nand_pump_service();
 		for (p = 0; p < NAND_PAGES_PER_BLK; p++) {
 			const uint8_t *src = buf + b * NAND_BLOCK_SIZE + p * NAND_PAGE_SIZE;
-			if (is_page_all_ff(src))
-				continue;
+			/* Full restore must write every page (including all-FF):
+			 * skipping pages corrupts 2-plane program cache state. */
 			bw_memcpy(pg, src, NAND_PAGE_SIZE);
 			if (nand_write_page(blk, p, pg) != 0) {
 				bsnprintf(msg, msg_sz, "整片恢复: 写入 %u:%u 失败", blk, p);
