@@ -1528,8 +1528,6 @@ int restore_full_chunk(uint32_t off, const uint8_t *buf, uint32_t len,
 	uint32_t nb, b, p;
 	int rc = 0;
 	uint64_t t_begin = get_time_ms();
-	static int g_wpage_bad;
-	g_wpage_bad = 0;
 
 	if ((off % NAND_BLOCK_SIZE) || (len % NAND_BLOCK_SIZE)) {
 		bsnprintf(msg, msg_sz, "整片恢复: 块对齐错误 off=0x%x len=0x%x", off, len);
@@ -1555,24 +1553,13 @@ int restore_full_chunk(uint32_t off, const uint8_t *buf, uint32_t len,
 		nand_pump_service();
 		for (p = 0; p < NAND_PAGES_PER_BLK; p++) {
 			const uint8_t *src = buf + b * NAND_BLOCK_SIZE + p * NAND_PAGE_SIZE;
-			if (is_page_all_ff(src))
-				continue;
+			/* Full restore must write every page including all-FF so the
+			 * vendor U-Boot full-region CRC sees exact backup bytes. */
 			bw_memcpy(pg, src, NAND_PAGE_SIZE);
 			if (nand_write_page(blk, p, pg) != 0) {
 				bsnprintf(msg, msg_sz, "整片恢复: 写入 %u:%u 失败", blk, p);
 				rc = -1;
 				break;
-			}
-			/* One-shot write verification: first page mismatch pinpoints
-			 * the exact block:page where NAND write diverges from staging. */
-			if (!g_wpage_bad) {
-				static uint8_t rb[NAND_PAGE_SIZE];
-				if (nand_read_page(blk, p, rb) != 0 ||
-				    bw_memcmp(rb, pg, NAND_PAGE_SIZE) != 0) {
-					g_wpage_bad = 1;
-					bprintf("[WPAGE] first mismatch blk=%u pg=%u off=0x%x\n",
-					        blk, p, blk * NAND_BLOCK_SIZE + p * NAND_PAGE_SIZE);
-				}
 			}
 			if ((p & 0x7U) == 0U)
 				nand_pump_service();

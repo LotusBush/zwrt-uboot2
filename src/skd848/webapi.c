@@ -473,74 +473,6 @@ static int do_commit(void)
 			          g_w.next, g_w.size);
 			rc = -1;
 		} else {
-			/* Minimal read-only staging check (backup expects 0xfdf61492
-			 * at both kernel0/kernel0 slot header CRC @+0x118). */
-			{
-				const uint8_t *b0 = (const uint8_t *)WEB_STAGE_ADDR + 0x200000U;
-				const uint8_t *b1 = (const uint8_t *)WEB_STAGE_ADDR + 0x2200000U;
-				uint32_t c0 = (uint32_t)b0[0x118] | ((uint32_t)b0[0x119] << 8) |
-				              ((uint32_t)b0[0x11a] << 16) | ((uint32_t)b0[0x11b] << 24);
-				uint32_t c1 = (uint32_t)b1[0x118] | ((uint32_t)b1[0x119] << 8) |
-				              ((uint32_t)b1[0x11a] << 16) | ((uint32_t)b1[0x11b] << 24);
-				bprintf("[STAGE] k0=%08x k1=%08x expect=fdf61492\n",
-				        (unsigned)c0, (unsigned)c1);
-			}
-			rc = restore_full_chunk(0, (const uint8_t *)WEB_STAGE_ADDR,
-			                        g_w.size, msg, sizeof(msg));
-			/* Read back via our own NAND driver to distinguish write-path
-			 * corruption from vendor U-Boot read convention mismatch. */
-			{
-				static uint8_t rb[2048];
-				uint32_t c0, c1;
-				if (nand_read_page(0x200000U / NAND_BLOCK_SIZE, 0, rb) == 0) {
-					c0 = (uint32_t)rb[0x118] | ((uint32_t)rb[0x119] << 8) |
-					     ((uint32_t)rb[0x11a] << 16) | ((uint32_t)rb[0x11b] << 24);
-					bprintf("[VERIFY] k0 hdr=%08x fit=%08x%08x\n", (unsigned)c0,
-					        (unsigned)((uint32_t)rb[0x1e0] | ((uint32_t)rb[0x1e1] << 8) |
-					                   ((uint32_t)rb[0x1e2] << 16) | ((uint32_t)rb[0x1e3] << 24)),
-					        (unsigned)((uint32_t)rb[0x1e4] | ((uint32_t)rb[0x1e5] << 8) |
-					                   ((uint32_t)rb[0x1e6] << 16) | ((uint32_t)rb[0x1e7] << 24)));
-				} else bprintf("[VERIFY] k0 read FAILED\n");
-				if (nand_read_page(0x2200000U / NAND_BLOCK_SIZE, 0, rb) == 0) {
-					c1 = (uint32_t)rb[0x118] | ((uint32_t)rb[0x119] << 8) |
-					     ((uint32_t)rb[0x11a] << 16) | ((uint32_t)rb[0x11b] << 24);
-					bprintf("[VERIFY] k1 hdr=%08x fit=%08x%08x\n", (unsigned)c1,
-					        (unsigned)((uint32_t)rb[0x1e0] | ((uint32_t)rb[0x1e1] << 8) |
-					                   ((uint32_t)rb[0x1e2] << 16) | ((uint32_t)rb[0x1e3] << 24)),
-					        (unsigned)((uint32_t)rb[0x1e4] | ((uint32_t)rb[0x1e5] << 8) |
-					                   ((uint32_t)rb[0x1e6] << 16) | ((uint32_t)rb[0x1e7] << 24)));
-				} else bprintf("[VERIFY] k1 read FAILED\n");
-			}
-			/* Full kernel0 FIT CRC comparison: staging vs NAND readback.
-			 * The ZTE slot FIT CRC lives at 0x60 of slot header; compare
-			 * it with crc32_ieee over the FIT blob read back from NAND. */
-			{
-				const uint8_t *img = (const uint8_t *)WEB_STAGE_ADDR + 0x200000U;
-				uint32_t fit_size = (uint32_t)img[0x58] | ((uint32_t)img[0x59] << 8) |
-				                    ((uint32_t)img[0x5a] << 16) | ((uint32_t)img[0x5b] << 24);
-				uint32_t exp_crc = (uint32_t)img[0x60] | ((uint32_t)img[0x61] << 8) |
-				                   ((uint32_t)img[0x62] << 16) | ((uint32_t)img[0x63] << 24);
-				uint32_t got_crc = crc32_ieee(img + 0x1e0, fit_size);
-				uint32_t nand_crc = 0xffffffffU, blks = (fit_size + NAND_BLOCK_SIZE - 1U) / NAND_BLOCK_SIZE;
-				static uint8_t rb[NAND_BLOCK_SIZE];
-				uint32_t bi, pi;
-				for (bi = 0; bi < blks; bi++) {
-					uint32_t blk = 0x200000U / NAND_BLOCK_SIZE + bi;
-					for (pi = 0; pi < NAND_PAGES_PER_BLK; pi++) {
-						uint32_t want = bi * NAND_BLOCK_SIZE + pi * NAND_PAGE_SIZE;
-						uint32_t left = fit_size - want;
-						uint32_t take;
-						if (want >= fit_size) break;
-						take = (left < NAND_PAGE_SIZE) ? left : NAND_PAGE_SIZE;
-						if (nand_read_page(blk, pi, rb) != 0) { nand_crc = 0xdeadbeefU; break; }
-						nand_crc = crc32_ubi_raw(nand_crc, rb, take);
-					}
-					if (nand_crc == 0xdeadbeefU) break;
-				}
-				nand_crc ^= 0xffffffffU;
-				bprintf("[VERIFY] fit_size=%u exp=%08x stage_crc=%08x nand_crc=%08x\n",
-				        (unsigned)fit_size, (unsigned)exp_crc, (unsigned)got_crc, (unsigned)nand_crc);
-			}
 			if (!rc) {
 				ubi_invalidate_cache();
 				bsnprintf(msg, sizeof(msg),
@@ -828,9 +760,6 @@ static int h_write_chunk(const char *path, const uint8_t *body, uint32_t body_le
 	 * WEB_STAGE_ADDR (0x82000000..0x92000000), clear of PP arena, loader
 	 * at 0x93000000, UPLOAD_BUF at 0x94000000, SYNTH_UBI at 0x98000000. */
 	bw_memcpy((void *)(WEB_STAGE_ADDR + off), body, body_len);
-	if (bw_strcmp(g_w.op, "nand") == 0)
-		bprintf("[CHUNK] off=0x%x crc=%08x\n", off,
-		        (unsigned)crc32_ieee((const void *)(WEB_STAGE_ADDR + off), body_len));
 	g_w.next += body_len;
 
 	bsnprintf(g_json, sizeof(g_json), "{\"job\":0}");
