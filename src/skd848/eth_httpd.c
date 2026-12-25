@@ -157,6 +157,8 @@ static int g_phy_state[BW_NR_PORTS];
 static uint32_t g_rx_idx[16];
 static uint32_t g_tx1_idx;
 static uint32_t g_tx1_inflight;
+static uint32_t g_dbg_rel_wait, g_dbg_rel_calls, g_dbg_bmu_wait;
+static uint64_t g_dbg_rx_ms;
 static uint32_t g_bmu_credit;
 static uint32_t g_dbg_rxq, g_dbg_rxdrop, g_dbg_txdrop;
 static uint32_t g_dbg_qcnt[8];
@@ -323,6 +325,7 @@ static void bmu_free_bp(uint16_t bp, int jumbo)
 			if (g_bmu_credit)
 				break;
 		}
+		if (i) g_dbg_bmu_wait += i;
 		if (!g_bmu_credit)
 			return;
 	}
@@ -335,10 +338,12 @@ static void pp_release_rx_desc(int q, uint32_t cnt, int pool_flag)
 	uint32_t i, cmd;
 	if (!cnt)
 		return;
+	g_dbg_rel_calls++;
 	for (i = 0; i < 5000U; i++) {
 		if (!(pp_r(PP_RX_REL_BUSY) & 1U))
 			break;
 	}
+	if (i) g_dbg_rel_wait += i;
 	cmd = ((uint32_t)q & 0x7U) | ((((uint32_t)q >> 3) & 0x1U) << 14) |
 	      (((uint32_t)pool_flag & 0x1U) << 3) | ((cnt & 0x3ffU) << 4);
 	pp_w(PP_RX_REL_CMD, cmd);
@@ -1722,6 +1727,7 @@ static void process_eth_frame(int port, const uint8_t *pkt, uint32_t len)
 static void eth_poll_rx(void)
 {
 	int q;
+	uint64_t t0 = get_time_ms();
 	for (q = 7; q >= 0; q--) {
 		uint32_t reg = pp_r(PP_DMA_RX_CNT((uint32_t)q));
 		uint32_t pon_cnt = (reg >> 16) & 0xffffU;
@@ -1814,6 +1820,7 @@ static void eth_poll_rx(void)
 			}
 		}
 	}
+	g_dbg_rx_ms += get_time_ms() - t0;
 }
 #endif /* SKD848 */
 
@@ -1909,6 +1916,9 @@ static void skd848_dbg_line(void)
 	        bmsr & 0x7fff, bmcr & 0x7fff,
 	        pp_r(PP_BMU_FREE_CNT0) & 0x3fffU, g_tx1_inflight,
 	        pp_r(PP_INT_STAT), pp_r(PP_DMA_RX_CNT(0)));
+	bprintf("[PERF] rx_ms=%lu rel_calls=%u rel_wait=%u bmu_wait=%u\n",
+	        (unsigned long)g_dbg_rx_ms, (unsigned)g_dbg_rel_calls,
+	        (unsigned)g_dbg_rel_wait, (unsigned)g_dbg_bmu_wait);
 }
 
 
