@@ -11,7 +11,7 @@
 
 #define WEB_PROTOCOL   3
 #define WEB_CHUNK      (1024U * 1024U)
-#define WEB_STAGE_ADDR 0x91000000UL
+#define WEB_STAGE_ADDR 0x90000000UL /* 512MiB DRAM: 0x90000000..0xa0000000 = 256MiB */
 #define WEB_STAGE_MAX  (64UL * 1024 * 1024)
 #define WEB_CHUNK_ADDR 0x90000000UL   /* UPLOAD_BUF_ADDR */
 
@@ -466,18 +466,21 @@ static int do_commit(void)
 			}
 		}
 	} else if (bw_strcmp(g_w.op, "nand") == 0) {
-		/* Streaming full restore: chunks were written directly to NAND
-		 * by h_write_chunk()/restore_full_chunk(), only writable
-		 * partitions; verify the full image arrived. */
+		/* Full restore from staged 256MiB RAM image (G7615/SG350H model):
+		 * upload was pure RAM copy, now write only writable partitions. */
 		if (g_w.next != g_w.size || g_w.size != board_get()->flash_size) {
 			bsnprintf(msg, sizeof(msg), "整片恢复: 上传不完整 (%u/%u)",
 			          g_w.next, g_w.size);
 			rc = -1;
 		} else {
-			ubi_invalidate_cache();
-			bsnprintf(msg, sizeof(msg),
-			          "整片恢复完成: 保留原厂 U-Boot，env 及其余分区按备份回写（流式，%u 字节）",
-			          g_w.size);
+			rc = restore_full_chunk(0, (const uint8_t *)WEB_STAGE_ADDR,
+			                        g_w.size, msg, sizeof(msg));
+			if (!rc) {
+				ubi_invalidate_cache();
+				bsnprintf(msg, sizeof(msg),
+				          "整片恢复完成: 保留原厂 U-Boot，env 及其余分区按备份回写（%u 字节）",
+				          g_w.size);
+			}
 		}
 	} else if (bw_strcmp(g_w.op, "ram") == 0) {
 		/* staged image at WEB_STAGE_ADDR: boot it directly */
@@ -754,22 +757,11 @@ static int h_write_chunk(const char *path, const uint8_t *body, uint32_t body_le
 		r->len = 30;
 		return 1;
 	}
-	if (bw_strcmp(g_w.op, "nand") == 0) {
-		char err[96];
-		err[0] = 0;
-		if (restore_full_chunk(off, body, body_len, err, sizeof(err)) != 0) {
-			uint32_t n = (uint32_t)bw_strlen(err);
-			r->code = 500;
-			r->ctype = "application/json";
-			bsnprintf(g_json, sizeof(g_json), "{\"error\":\"%s\"}", err[0] ? err : "restore failed");
-			r->body = (const uint8_t *)g_json;
-			r->len = (uint32_t)bw_strlen(g_json);
-			(void)n;
-			return 1;
-		}
-	} else {
-		bw_memcpy((void *)(WEB_STAGE_ADDR + off), body, body_len);
-	}
+	/* Stage in RAM during upload (same as G7615/SG350H): writing NAND
+	 * inside each chunk blocked the RX loop for 308ms and caused
+	 * cumulative reordering / rate collapse. Full restore runs once at
+	 * commit time from WEB_STAGE_ADDR. */
+	bw_memcpy((void *)(WEB_STAGE_ADDR + off), body, body_len);
 	g_w.next += body_len;
 
 	bsnprintf(g_json, sizeof(g_json), "{\"job\":0}");
