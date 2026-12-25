@@ -12,8 +12,6 @@
 #define FORCE_WEB_MAGIC_ADDR	0x8df00000UL
 #define FORCE_WEB_MAGIC		0x5742585aU  /* "ZXBW" LE */
 
-extern int g_nand_write_busy;
-
 #define UPLOAD_BUF_ADDR		0x90000000UL
 #define UPLOAD_MAX_SIZE		(96UL * 1024 * 1024)
 #define RESTORE_MAX_SIZE	(112UL * 1024 * 1024)

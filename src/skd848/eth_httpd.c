@@ -157,8 +157,6 @@ static int g_phy_state[BW_NR_PORTS];
 static uint32_t g_rx_idx[16];
 static uint32_t g_tx1_idx;
 static uint32_t g_tx1_inflight;
-static uint32_t g_dbg_rel_wait, g_dbg_rel_calls, g_dbg_bmu_wait;
-static uint64_t g_dbg_rx_ms;
 static uint32_t g_bmu_credit;
 static uint32_t g_dbg_rxq, g_dbg_rxdrop, g_dbg_txdrop;
 static uint32_t g_dbg_qcnt[8];
@@ -325,7 +323,6 @@ static void bmu_free_bp(uint16_t bp, int jumbo)
 			if (g_bmu_credit)
 				break;
 		}
-		if (i) g_dbg_bmu_wait += i;
 		if (!g_bmu_credit)
 			return;
 	}
@@ -338,12 +335,10 @@ static void pp_release_rx_desc(int q, uint32_t cnt, int pool_flag)
 	uint32_t i, cmd;
 	if (!cnt)
 		return;
-	g_dbg_rel_calls++;
 	for (i = 0; i < 5000U; i++) {
 		if (!(pp_r(PP_RX_REL_BUSY) & 1U))
 			break;
 	}
-	if (i) g_dbg_rel_wait += i;
 	cmd = ((uint32_t)q & 0x7U) | ((((uint32_t)q >> 3) & 0x1U) << 14) |
 	      (((uint32_t)pool_flag & 0x1U) << 3) | ((cnt & 0x3ffU) << 4);
 	pp_w(PP_RX_REL_CMD, cmd);
@@ -1076,9 +1071,6 @@ struct tcp_conn {
 	uint32_t rx_ooo;          /* out-of-order/duplicate data segments */
 	uint32_t rx_dup;          /* retransmitted (seq < rcv_nxt) */
 	uint32_t rx_fut;          /* future out-of-order (seq > rcv_nxt) */
-	uint64_t last_dupack_ms;  /* rate-limit duplicate ACKs */
-	int ack_pending;          /* delayed ACK coalescing */
-	uint64_t last_ack_ms;
 	uint32_t rx_segs;         /* data segments accepted in this request */
 	uint32_t rx_bytes;        /* payload bytes accepted */
 	struct { uint32_t seq; uint16_t len; uint8_t data[1500]; } ooo[8];
@@ -1214,6 +1206,11 @@ static void tcp_send_seg(struct tcp_conn *c, uint8_t flags, uint32_t seq,
 		seg[12] = 0x50; /* 20 byte header */
 	}
 	seg[13] = flags;
+	if (c->rx_is_upload && c->rx_body_got < c->rx_content_len) {
+		uint32_t left = c->rx_content_len - c->rx_body_got;
+		if (left < wnd)
+			wnd = (left < 16384U) ? 16384U : left;
+	}
 	seg[14] = (uint8_t)(wnd >> 8);
 	seg[15] = (uint8_t)wnd;
 
@@ -1490,12 +1487,12 @@ static void tcp_accept_data(struct tcp_conn *c, const uint8_t *payload, uint32_t
 			c->rx_segs++;
 			c->rx_bytes += bcp;
 			if (c->rx_body_got >= c->rx_content_len) {
-				c->ack_pending = 1;
+				tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
 				dispatch_http_request(c);
 			}
 		}
 		if (c->rx_hdr_done && !c->resp_active)
-			c->ack_pending = 1;
+			tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
 	} else if (c->rx_is_upload && c->rx_body_got < c->rx_content_len) {
 		uint32_t rem = c->rx_content_len - c->rx_body_got;
 		uint32_t cp = (dlen > rem) ? rem : dlen;
@@ -1503,11 +1500,11 @@ static void tcp_accept_data(struct tcp_conn *c, const uint8_t *payload, uint32_t
 		c->rx_body_got += cp;
 		c->rx_segs++;
 		c->rx_bytes += cp;
-		c->ack_pending = 1;
+		tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
 		if (c->rx_body_got >= c->rx_content_len)
 			dispatch_http_request(c);
 	} else {
-		c->ack_pending = 1;
+		tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
 	}
 }
 
@@ -1642,11 +1639,9 @@ static void handle_tcp(int port, const uint8_t *eth_src, uint32_t src_ip,
 				c->rx_dup++;
 			else
 				c->rx_fut++;
-			/* Never send a duplicate ACK.  A cumulative ACK with our
-			 * current rcv_nxt is sent by tcp_flush_acks(); firing dup
-			 * ACKs on reordered segments makes Windows halve cwnd every
-			 * 3 dup ACKs and slowly strangle the upload rate. */
-			c->ack_pending = 1;
+			/* Out-of-order or duplicate: ACK current rcv_nxt (same as
+			 * sg350h/g7615). The peer retransmits the missing bytes. */
+			tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
 		}
 	}
 
@@ -1722,44 +1717,19 @@ static void process_eth_frame(int port, const uint8_t *pkt, uint32_t len)
 }
 
 #if defined(SKD848)
-static void tcp_flush_acks(void)
-{
-	int i;
-	uint64_t now = get_time_ms();
-	for (i = 0; i < TCP_SLOTS; i++) {
-		struct tcp_conn *c = &g_conns[i];
-		if (c->state != TS_FREE && c->ack_pending &&
-		    now - c->last_ack_ms >= 20ULL) {
-			c->ack_pending = 0;
-			c->last_ack_ms = now;
-			tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
-		}
-	}
-}
-
 static void eth_poll_rx(void)
 {
 	int q;
-	uint64_t t0 = get_time_ms();
 	for (q = 7; q >= 0; q--) {
 		uint32_t reg = pp_r(PP_DMA_RX_CNT((uint32_t)q));
 		uint32_t pon_cnt = (reg >> 16) & 0xffffU;
 		uint32_t sw_cnt = reg & 0xffffU;
-		/* PP_DMA_RX_CNT low/high 16-bit counters can briefly underflow to
-		 * 0xffff/0xfffc when a 310ms NAND write pauses RX servicing while
-		 * descriptors are released. Treating those as 65535 packets used to
-		 * advance g_rx_idx by 65535 and corrupt the RX ring permanently.
-		 * Silently drop negative (signed <= 0) counts; log only real
-		 * runaway positive values. */
+		/* PP_DMA_RX_CNT can briefly wrap to 0xffff/0xfffc (-1/-4) when
+		 * a 310ms NAND write pauses RX servicing. Treating those as
+		 * 65535 packets used to advance g_rx_idx by 65535 and corrupt
+		 * the RX ring permanently. Skip negative counts. */
 		if ((int16_t)sw_cnt < 0 || (int16_t)pon_cnt < 0)
 			continue;
-		if (pon_cnt > 2048U || sw_cnt > 2048U) {
-			bprintf("[RXCNT] q=%d reg=%08x pon=%u sw=%u idx=%u/%u t=%lu\n",
-			        q, reg, (unsigned)pon_cnt, (unsigned)sw_cnt,
-			        (unsigned)g_rx_idx[8 + q], (unsigned)g_rx_idx[q],
-			        (unsigned long)get_time_ms());
-			continue;
-		}
 		g_dbg_rxq += sw_cnt;
 		if (q < 8) g_dbg_qcnt[q] += sw_cnt;
 
@@ -1833,8 +1803,6 @@ static void eth_poll_rx(void)
 			}
 		}
 	}
-	tcp_flush_acks();
-	g_dbg_rx_ms += get_time_ms() - t0;
 }
 #endif /* SKD848 */
 
@@ -1930,9 +1898,6 @@ static void skd848_dbg_line(void)
 	        bmsr & 0x7fff, bmcr & 0x7fff,
 	        pp_r(PP_BMU_FREE_CNT0) & 0x3fffU, g_tx1_inflight,
 	        pp_r(PP_INT_STAT), pp_r(PP_DMA_RX_CNT(0)));
-	bprintf("[PERF] rx_ms=%lu rel_calls=%u rel_wait=%u bmu_wait=%u\n",
-	        (unsigned long)g_dbg_rx_ms, (unsigned)g_dbg_rel_calls,
-	        (unsigned)g_dbg_rel_wait, (unsigned)g_dbg_bmu_wait);
 }
 
 
@@ -1956,20 +1921,6 @@ static void skd848_conn_dump(void)
 }
 
 int g_web_pumping;
-int g_nand_write_busy;
-
-/* Called after a 310ms NAND write completes: advertise TCP_RX_WND again so the
- * peer resumes sending the next chunk immediately instead of waiting for its
- * zero-window probe timer. */
-void web_tcp_window_update(void)
-{
-	int i;
-	for (i = 0; i < TCP_SLOTS; i++) {
-		struct tcp_conn *c = &g_conns[i];
-		if (c->state != TS_FREE && !g_nand_write_busy)
-			tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
-	}
-}
 
 /* Called from the NAND layer while a long flash job / chunk write is running:
  * service incoming packets (status/log GETs, ICMP) without re-entering the

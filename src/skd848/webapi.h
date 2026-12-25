@@ -28,7 +28,6 @@ void web_job_progress(const char *phase, uint32_t done, uint32_t total);
 
 /* 1 while the NAND-layer network pump is servicing requests inside a job. */
 extern int g_web_pumping;
-void web_tcp_window_update(void);
 
 /* Implemented in eth_httpd.c: prepare mtd backup map, return byte size. */
 uint32_t web_prepare_mtd_backup(int mtd_idx);
