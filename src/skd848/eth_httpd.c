@@ -324,7 +324,10 @@ static uint16_t g_rel_seen_rel1;  /* print once counters */
 
 static uint32_t g_bp_last_ms[1024];
 static uint16_t g_bp_last_id[1024];
+static uint16_t g_bp_last_q[1024];
+static uint16_t g_bp_last_idx[1024];
 static uint32_t g_bp_dupcnt;
+static int g_bp_ctx_q = -1, g_bp_ctx_idx = -1;
 
 static void bmu_free_bp(uint16_t bp, int jumbo)
 {
@@ -336,15 +339,19 @@ static void bmu_free_bp(uint16_t bp, int jumbo)
 			uint32_t prev = g_bp_last_ms[h];
 			if (prev && g_bp_last_id[h] == bp && ms - prev < 20U) {
 				if (++g_bp_dupcnt <= 8) {
-					char b[128];
+					char b[160];
 					bsnprintf(b, sizeof(b),
-					          "[SU] bp reused within %ums bp=%u jumbo=%d\n",
-					          (unsigned)(ms - prev), (unsigned)bp, jumbo);
+					          "[SU] bp reused %ums bp=%u jmb=%d prevq=%u previ=%u q=%d i=%d\n",
+					          (unsigned)(ms - prev), (unsigned)bp, jumbo,
+					          (unsigned)g_bp_last_q[h], (unsigned)g_bp_last_idx[h],
+					          g_bp_ctx_q, g_bp_ctx_idx);
 					web_log_add(b);
 				}
 			}
 			g_bp_last_ms[h] = ms;
 			g_bp_last_id[h] = bp;
+			g_bp_last_q[h] = (uint16_t)(g_bp_ctx_q < 0 ? 0 : g_bp_ctx_q);
+			g_bp_last_idx[h] = (uint16_t)(g_bp_ctx_idx < 0 ? 0 : g_bp_ctx_idx);
 		}
 	}
 	if (!g_bmu_credit) {
@@ -1797,8 +1804,10 @@ static void eth_poll_rx(void)
 					{
 						uint16_t bp = (uint16_t)((d->w2 >> 2) & 0xffffU);
 						int jumbo = (int)((d->w3 >> 30) & 1U);
-						if (bp < BW_BP_NORMAL_NUM)
+						if (bp < BW_BP_NORMAL_NUM) {
+							g_bp_ctx_q = 8 + q; g_bp_ctx_idx = (int)g_rx_idx[8 + q];
 							bmu_free_bp(bp, jumbo);
+						}
 					}
 					g_rx_idx[8 + q] = (g_rx_idx[8 + q] + 1U) &
 							  (BW_RX_RING_DEPTH - 1U);
@@ -1838,9 +1847,11 @@ static void eth_poll_rx(void)
 								process_eth_frame(src_port,
 									buf + BW_PKT_HEADROOM, len);
 							}
+							g_bp_ctx_q = q; g_bp_ctx_idx = (int)g_rx_idx[q];
 							bmu_free_bp(bp, jumbo);
 						} else if (bp < BW_BP_NORMAL_NUM) {
 							g_dbg_rxdrop++;
+							g_bp_ctx_q = q; g_bp_ctx_idx = (int)g_rx_idx[q];
 							bmu_free_bp(bp, jumbo);
 						}
 					}
