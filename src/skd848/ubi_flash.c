@@ -876,8 +876,11 @@ int flash_raw_ubi_region(uint32_t start_blk, uint32_t nr_blks,
 			}
 			for (p = 1; p < NAND_PAGES_PER_BLK; p++) {
 				const uint8_t *src_pg = peb_src + p * NAND_PAGE_SIZE;
-				if (is_page_all_ff(src_pg))
-					continue;
+				/* Write every page, including all-FF ones: a skipped page
+				 * reads back as raw erase state which differs from a written
+				 * FF page after ECC, and the earlier full-flash incident
+				 * (verified-write, wrong-readback) confirmed we cannot rely
+				 * on page-skip here. */
 				if (nand_write_page(blk, p, src_pg) != 0) {
 					ubi_invalidate_cache();
 					bsnprintf(msg_buf, msg_sz, "写入数据失败 (%u:%u)", blk, p);
@@ -888,6 +891,23 @@ int flash_raw_ubi_region(uint32_t start_blk, uint32_t nr_blks,
 				ubi_invalidate_cache();
 				bsnprintf(msg_buf, msg_sz, "回读校验失败 (%u)", blk);
 				return -1;
+			}
+			/* Read back and byte-compare the whole PEB against the source:
+			 * catching a bad write / ECC readback instead of trusting the
+			 * write to have landed. */
+			for (p = 1; p < NAND_PAGES_PER_BLK; p++) {
+				const uint8_t *exp = peb_src + p * NAND_PAGE_SIZE;
+				if (nand_read_page(blk, p, pg1) != 0) {
+					ubi_invalidate_cache();
+					bsnprintf(msg_buf, msg_sz, "回读失败 (%u:%u)", blk, p);
+					return -1;
+				}
+				if (bw_memcmp(pg1, exp, NAND_PAGE_SIZE) != 0) {
+					ubi_invalidate_cache();
+					bsnprintf(msg_buf, msg_sz,
+						  "回读数据不一致 (%u:%u)", blk, p);
+					return -1;
+				}
 			}
 			wrote_peb++;
 			if ((wrote_peb % 16U) == 0 || wrote_peb == need_pebs)
