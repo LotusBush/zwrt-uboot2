@@ -1763,7 +1763,7 @@ static void eth_poll_rx(void)
 			uint32_t n = 0;
 			while (n < pon_cnt) {
 				uint32_t take = pon_cnt - n;
-				uint32_t k;
+				uint32_t k, rel0 = 0, rel1 = 0;
 				if (take > 64U)
 					take = 64U;
 				for (k = 0; k < take; k++) {
@@ -1772,6 +1772,7 @@ static void eth_poll_rx(void)
 					{
 						uint16_t bp = (uint16_t)((d->w2 >> 2) & 0xffffU);
 						int jumbo = (int)((d->w3 >> 30) & 1U);
+						if (d->w2 & 2U) rel1++; else rel0++;
 						if (bp < BW_BP_NORMAL_NUM)
 							bmu_free_bp(bp, jumbo);
 					}
@@ -1779,7 +1780,8 @@ static void eth_poll_rx(void)
 							  (BW_RX_RING_DEPTH - 1U);
 				}
 				n += take;
-				pp_release_rx_desc(8 + q, take, n == pon_cnt ? 1 : 0);
+				if (rel0) pp_release_rx_desc(8 + q, rel0, 0);
+				if (rel1) pp_release_rx_desc(8 + q, rel1, 1);
 			}
 		}
 
@@ -1789,7 +1791,7 @@ static void eth_poll_rx(void)
 			uint32_t n = 0;
 			while (n < sw_cnt) {
 				uint32_t take = sw_cnt - n;
-				uint32_t k;
+				uint32_t k, rel0 = 0, rel1 = 0;
 				if (take > 32U)
 					take = 32U;
 				for (k = 0; k < take; k++) {
@@ -1799,6 +1801,7 @@ static void eth_poll_rx(void)
 						uint32_t w1 = d->w1;
 						uint32_t w2 = d->w2;
 						uint32_t w3 = d->w3;
+						if (w2 & 2U) rel1++; else rel0++;
 						uint16_t bp = (uint16_t)((w2 >> 2) & 0xffffU);
 						uint16_t len = (uint16_t)((w2 >> 18) & 0x3fffU);
 						int jumbo = (int)((w3 >> 30) & 1U);
@@ -1823,7 +1826,8 @@ static void eth_poll_rx(void)
 						      (BW_RX_RING_DEPTH - 1U);
 				}
 				n += take;
-				pp_release_rx_desc(q, take, n == sw_cnt ? 1 : 0);
+				if (rel0) pp_release_rx_desc(q, rel0, 0);
+				if (rel1) pp_release_rx_desc(q, rel1, 1);
 			}
 		}
 	}
