@@ -1561,14 +1561,15 @@ static void rx_body_crc_log(struct tcp_conn *c)
 				q++;
 			}
 		}
-		bsnprintf(rb, sizeof(rb), "[RX] bodycrc=%08x len=%u off=%u want=%08x segs=%u sum=%u s1=%u sl=%u\n",
+		bsnprintf(rb, sizeof(rb), "[RX] bodycrc=%08x len=%u off=%u want=%08x segs=%u sum=%u s1=%u sl=%u fpool=%u\n",
 		          (unsigned)crc32_ieee((const void *)UPLOAD_BUF_ADDR,
 		                               c->rx_content_len),
 		          (unsigned)c->rx_content_len,
 		          (unsigned)(haveoff ? off : 0xffffffffU),
 		          (unsigned)(havewant ? want : 0),
 		          (unsigned)c->rx_segs, (unsigned)c->rx_sum,
-		          (unsigned)c->rx_first_seq, (unsigned)c->rx_last_seq);
+		          (unsigned)c->rx_first_seq, (unsigned)c->rx_last_seq,
+		          (unsigned)(pp_r(PP_BMU_FREE_CNT0) & 0x3fffU));
 		web_log_add(rb);
 	}
 }
