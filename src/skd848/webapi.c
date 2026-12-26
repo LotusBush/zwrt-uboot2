@@ -173,6 +173,32 @@ static int json_get_u32(const char *json, const char *key, uint32_t *out)
 }
 
 /* ---- query helper ---- */
+static int query_hex32(const char *path, const char *name, uint32_t *out)
+{
+	const char *q = my_strchr(path, '?');
+	char pat[32];
+	uint32_t i = 0, v = 0;
+	int any = 0;
+
+	while (name[i] && i < 28) { pat[i] = name[i]; i++; }
+	pat[i] = '='; pat[i + 1] = 0;
+	if (!q) return -1;
+	q = my_strstr(q, pat);
+	if (!q) return -1;
+	q += i + 1;
+	while (1) {
+		char c = *q;
+		if (c >= '0' && c <= '9') v = (v << 4) | (uint32_t)(c - '0');
+		else if (c >= 'a' && c <= 'f') v = (v << 4) | (uint32_t)(c - 'a' + 10);
+		else if (c >= 'A' && c <= 'F') v = (v << 4) | (uint32_t)(c - 'A' + 10);
+		else break;
+		q++; any = 1;
+	}
+	if (!any) return -1;
+	*out = v;
+	return 0;
+}
+
 static int query_u32(const char *path, const char *name, uint32_t *out)
 {
 	const char *q = my_strchr(path, '?');
@@ -770,6 +796,26 @@ static int h_write_chunk(const char *path, const uint8_t *body, uint32_t body_le
 	/* Echo a CRC of the *staged* bytes back to the page.  The page compares
 	 * it with its own CRC of the chunk and retransmits on mismatch; a silent
 	 * corrupt chunk previously surfaced as a random "slot header CRC" fail. */
+	{
+		const uint8_t *st = (const uint8_t *)(WEB_STAGE_ADDR + off);
+		uint32_t d, wcrc = 0, bcrc, scrc;
+		int have_wcrc = query_hex32(path, "crc", &wcrc) == 0;
+
+		bcrc = crc32_ieee(body, body_len);
+		scrc = crc32_ieee(st, body_len);
+		for (d = 0; d < body_len; d++)
+			if (st[d] != body[d])
+				break;
+		if (d < body_len || (have_wcrc && wcrc != scrc)) {
+			char dbg[224];
+			bsnprintf(dbg, sizeof(dbg),
+			          "[SU] chunk bad off=%u n=%u stage!=body@%u "
+			          "web=%08x body=%08x stage=%08x\n",
+			          (unsigned)off, (unsigned)body_len, (unsigned)d,
+			          (unsigned)wcrc, (unsigned)bcrc, (unsigned)scrc);
+			log_add(dbg);
+		}
+	}
 	bsnprintf(g_json, sizeof(g_json), "{\"job\":0,\"crc\":\"%08x\"}",
 	          (unsigned)crc32_ieee((const void *)(WEB_STAGE_ADDR + off),
 	                               body_len));

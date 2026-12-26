@@ -505,12 +505,12 @@ async function upload(op,target,file,opts){
    if(cancelled)throw new Error('传输已取消');
    const part=file.slice(off,Math.min(off+o.chunk,file.size));
    let r=null;
-   let localcrc=null;
+   const localcrc=crc32(new Uint8Array(await part.arrayBuffer()));
+   const crcq='&crc='+localcrc.toString(16).padStart(8,'0');
    for(let tries=0;!r;tries++){
     try{
-     r=await transfer('/api/write/'+o.id+'?offset='+off,part,off,file.size)
+     r=await transfer('/api/write/'+o.id+'?offset='+off+crcq,part,off,file.size)
      if(r&&r.crc){
-      if(localcrc===null)localcrc=crc32(new Uint8Array(await part.arrayBuffer()));
       if(parseInt(r.crc,16)!==localcrc){
        logLine('分段 '+bytes(off)+' 校验不符，重传…','err');r=null;
        if(tries>=3)throw new Error('分段 '+bytes(off)+' 多次校验失败');
