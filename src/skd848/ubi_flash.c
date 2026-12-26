@@ -1415,6 +1415,10 @@ int flash_sysupgrade_dynamic(const uint8_t *tar, size_t tar_len,
 		if (le32_r(kern_ptr + 0x5c) != 0x1e0U ||
 		    fit_size < 0x100U || fit_size > kern_len - 0x1e0U ||
 		    crc32_ieee(kern_ptr + 0x1e0, fit_size) != fit_crc) {
+			bprintf("[SU] slot fail: 0x5c=0x%x fit_size=%u kern_len=%u fit_crc=0x%08x calc=0x%08x\n",
+			        le32_r(kern_ptr + 0x5c), fit_size, (unsigned)kern_len,
+			        fit_crc, crc32_ieee(kern_ptr + 0x1e0,
+			            fit_size <= kern_len - 0x1e0U ? fit_size : (uint32_t)(kern_len - 0x1e0U)));
 			bsnprintf(msg_buf, msg_sz, "kernel slot 头 CRC/长度校验失败");
 			return -1;
 		}

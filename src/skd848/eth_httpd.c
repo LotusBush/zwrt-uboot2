@@ -1364,9 +1364,8 @@ static void dispatch_http_request(struct tcp_conn *c)
 		return;
 	}
 
-	if (c->rx_is_upload && body_len >= 65536U)
-		bprintf("[UPL] done len=%u segs=%u ooo=%u dup=%u fut=%u bytes=%u next=%u pump=%d\n",
-		        body_len, c->rx_segs, c->rx_ooo, c->rx_dup, c->rx_fut, c->rx_bytes, c->rx_body_got, g_web_pumping);
+	/* [UPL] debug line disabled */
+	(void)body_len;
 
 	while (i < c->rx_hdr_len && req[i] != ' ' && j + 1 < sizeof(method))
 		method[j++] = req[i++];
@@ -1887,17 +1886,7 @@ void web_request_exit(void)
 __attribute__((noinline))
 static void skd848_dbg_line(void)
 {
-	int bmsr, bmcr;
-	bmsr = mdio_read_reg(12, 1);
-	bmcr = mdio_read_reg(12, 0);
-	bprintf("[DBG] rx=%u tx=%u rxq=%u q=%u/%u/%u/%u/%u/%u/%u/%u rxdrop=%u txdrop=%u st=%d,%d,%d,%d bmsr12=%04x bmcr12=%04x free0=%u txinf=%u ppint=%08x rxcnt0=%08x\n",
-	        g_eth_rx_cnt, g_eth_tx_cnt, g_dbg_rxq,
-	        g_dbg_qcnt[0], g_dbg_qcnt[1], g_dbg_qcnt[2], g_dbg_qcnt[3],
-	        g_dbg_qcnt[4], g_dbg_qcnt[5], g_dbg_qcnt[6], g_dbg_qcnt[7], g_dbg_rxdrop, g_dbg_txdrop,
-	        g_phy_state[0], g_phy_state[1], g_phy_state[2], g_phy_state[3],
-	        bmsr & 0x7fff, bmcr & 0x7fff,
-	        pp_r(PP_BMU_FREE_CNT0) & 0x3fffU, g_tx1_inflight,
-	        pp_r(PP_INT_STAT), pp_r(PP_DMA_RX_CNT(0)));
+	/* [DBG] periodic debug line disabled for release */
 }
 
 
@@ -1967,9 +1956,7 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 	{
 	uint64_t last_dbg_ms = 0, last_wdt_ms = 0, last_conn_ms = 0;
 	uint32_t last_dbg_rx = 0, last_dbg_tx = 0;
-	bprintf("[SKD848] MAC %02x:%02x:%02x:%02x:%02x:%02x WDT cfg=%08x status=%08x\n",
-	        g_mac[0], g_mac[1], g_mac[2], g_mac[3], g_mac[4], g_mac[5],
-	        mmio_r32(0x14f09004UL), mmio_r32(0x14f09010UL));
+	/* [SKD848] MAC/WDT line disabled for release */
 	for (;;) {
 		uint64_t now = get_time_ms();
 		uint64_t ta, tb, tc, td;
@@ -1986,9 +1973,7 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 					uint64_t d0 = get_time_ms();
 					g_conns[ci].dispatch_pending = 0;
 					dispatch_http_request(&g_conns[ci]);
-					if (get_time_ms() - d0 > 50ULL)
-						bprintf("[SLOW] dispatch=%lums\n",
-						        (unsigned long)(get_time_ms() - d0));
+					(void)d0;
 				}
 			}
 		}
@@ -2025,9 +2010,7 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 		 * (NAND/UBI scan, commit) is blocking the RX loop. */
 		{
 			uint64_t te = get_time_ms();
-			if (te - td > 150ULL)
-				bprintf("[SLOW] loop=%lums webapi=%lums\n",
-				        (unsigned long)(te - now), (unsigned long)(te - td));
+			(void)te; (void)td;
 		}
 
 		/* harness: watchdog feed + 3s liveness line (rx/tx + BMU credit) */

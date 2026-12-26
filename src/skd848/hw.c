@@ -488,10 +488,8 @@ void led_dbg_dump(uint32_t pin)
 	uint32_t in = mmio_r32(GPIO_IN_VAL(b));
 	uint32_t set = mmio_r32(GPIO_OUT_SET(b));
 	uint32_t clr = mmio_r32(GPIO_OUT_CLR(b));
-	bprintf("[LED] pin=%u bank=%u bit=%u dir=%s in=%s out_set=%s out_clr=%s\n",
-	        pin, b, pin & 15U,
-	        (dir & m) ? "OUT" : "IN", (in & m) ? "1" : "0",
-	        (set & m) ? "1" : "0", (clr & m) ? "1" : "0");
+	/* [LED] per-pin dump disabled for release */
+	(void)dir; (void)in; (void)set; (void)clr;
 }
 
 /* ZX279133 WDT0 feed (same register semantics as the old U-Boot reset code).
