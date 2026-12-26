@@ -32,7 +32,12 @@ static void process_eth_frame(int port, const uint8_t *pkt, uint32_t len);
 #define TX0_PA			0x81a00000UL
 #define TX1_PA			0x81a10000UL
 #define BP_TBL0_PA		0x81a20000UL
-#define BP_TBL1_PA		0x81a22000UL
+/* BP_TBL0 holds BW_BP_NORMAL_NUM (12288) uint16 entries = 0x6000 bytes,
+ * 0x81a20000..0x81a25fff.  BP_TBL1 used to sit at 0x81a22000 *inside*
+ * table 0: the bp1 init loop overwrote entries 4096..4607 of table 0 and
+ * the PP then fetched buffer indices from the wrong table, DMA-writing
+ * outside its pool (into WEB_STAGE 0x82000000) -> random upload CRC fails. */
+#define BP_TBL1_PA		0x81a28000UL
 #define PP_MEM_TOTAL		0x01a30000UL
 
 /* PP register offsets */
