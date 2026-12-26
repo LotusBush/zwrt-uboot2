@@ -1354,7 +1354,7 @@ static int ci_prefix(const char *s, const char *p)
 static void dispatch_http_request(struct tcp_conn *c)
 {
 	const char *req = (const char *)c->rx_hdr;
-	char method[8], path[128];
+	char method[8], path[512];
 	uint32_t i = 0, j = 0;
 	static char json_buf[512];
 	struct web_resp r;

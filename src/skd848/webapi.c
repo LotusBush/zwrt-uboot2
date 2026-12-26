@@ -810,6 +810,41 @@ static int h_write_chunk(const char *path, const uint8_t *body, uint32_t body_le
 			char dbg[224];
 			uint32_t hb = 0;
 			int have_hb = query_hex32(path, "hb", &hb) == 0;
+			{
+				const char *c8 = my_strstr(path, "c8=");
+				if (c8) {
+					uint32_t k, step = body_len / 8U, badseg = 0xffffU, badwant = 0;
+					c8 += 3;
+					for (k = 0; k < 8; k++) {
+						uint32_t want = 0, j = 0;
+						while (j < 8 && c8[j]) {
+							char ch = c8[j];
+							uint32_t d;
+							if (ch >= '0' && ch <= '9') d = (uint32_t)(ch - '0');
+							else if (ch >= 'a' && ch <= 'f') d = (uint32_t)(ch - 'a' + 10);
+							else if (ch >= 'A' && ch <= 'F') d = (uint32_t)(ch - 'A' + 10);
+							else break;
+							want = (want << 4) | d; j++;
+						}
+						if (j == 8 && step > 0 &&
+						    crc32_ieee(st + k * step, step) != want &&
+						    badseg == 0xffffU) {
+							badseg = k; badwant = want;
+						}
+						c8 += j;
+						while (*c8 == '_' || *c8 == '&' || *c8 == ' ') c8++;
+					}
+					if (badseg != 0xffffU) {
+						char dbg2[160];
+						bsnprintf(dbg2, sizeof(dbg2),
+						          "[SU] c8 first bad seg=%u want=%08x got=%08x n=%u\n",
+						          (unsigned)badseg, (unsigned)badwant,
+						          (unsigned)crc32_ieee(st + badseg * step, step),
+						          (unsigned)body_len);
+						log_add(dbg2);
+					}
+				}
+			}
 			if (have_hb)
 				bsnprintf(dbg, sizeof(dbg),
 				          "[SU] chunk bad off=%u n=%u stage!=body@%u "

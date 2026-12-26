@@ -508,7 +508,11 @@ async function upload(op,target,file,opts){
    const localcrc=crc32(new Uint8Array(await part.arrayBuffer()));
    const first4=new Uint8Array(await part.slice(0,4).arrayBuffer());
    const hb=[first4[0],first4[1],first4[2],first4[3]].map(x=>x.toString(16).padStart(2,'0')).join('');
-   const crcq='&crc='+localcrc.toString(16).padStart(8,'0')+'&hb='+hb;
+   let c8='';
+   {const ab=new Uint8Array(await part.arrayBuffer());const step=ab.length/8|0;
+    for(let k=0;k<8;k++){const s=crc32(ab.subarray(k*step,(k+1)*step));
+     c8+=(k?'_':'')+s.toString(16).padStart(8,'0');}}
+   const crcq='&crc='+localcrc.toString(16).padStart(8,'0')+'&hb='+hb+'&c8='+c8;
    for(let tries=0;!r;tries++){
     try{
      r=await transfer('/api/write/'+o.id+'?offset='+off+crcq,part,off,file.size)
