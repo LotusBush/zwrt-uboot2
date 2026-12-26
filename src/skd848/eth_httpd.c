@@ -1557,8 +1557,17 @@ static void tcp_accept_data(struct tcp_conn *c, const uint8_t *payload, uint32_t
 		c->rx_segs++;
 		c->rx_bytes += cp;
 		tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
-		if (c->rx_body_got >= c->rx_content_len)
+		if (c->rx_body_got >= c->rx_content_len) {
+			if (c->rx_content_len >= 65536U) {
+				char rb[96];
+				bsnprintf(rb, sizeof(rb), "[RX] bodycrc=%08x len=%u\n",
+				          (unsigned)crc32_ieee((const void *)UPLOAD_BUF_ADDR,
+				                               c->rx_content_len),
+				          (unsigned)c->rx_content_len);
+				web_log_add(rb);
+			}
 			dispatch_http_request(c);
+		}
 	} else {
 		tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
 	}
