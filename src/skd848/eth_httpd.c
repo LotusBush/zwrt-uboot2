@@ -1110,6 +1110,8 @@ struct tcp_conn {
 	uint32_t rx_fut;          /* future out-of-order (seq > rcv_nxt) */
 	uint32_t rx_segs;         /* data segments accepted in this request */
 	uint32_t rx_bytes;        /* payload bytes accepted */
+	uint32_t rx_first_seq, rx_last_seq;   /* seq of first/last body segment */
+	uint32_t rx_sum;          /* payload bytes counted only by tcp_accept_data */
 	struct { uint32_t seq; uint16_t len; uint8_t data[1500]; } ooo[8];
 	uint8_t ooo_cnt;
 
@@ -1559,12 +1561,14 @@ static void rx_body_crc_log(struct tcp_conn *c)
 				q++;
 			}
 		}
-		bsnprintf(rb, sizeof(rb), "[RX] bodycrc=%08x len=%u off=%u want=%08x\n",
+		bsnprintf(rb, sizeof(rb), "[RX] bodycrc=%08x len=%u off=%u want=%08x segs=%u sum=%u s1=%u sl=%u\n",
 		          (unsigned)crc32_ieee((const void *)UPLOAD_BUF_ADDR,
 		                               c->rx_content_len),
 		          (unsigned)c->rx_content_len,
 		          (unsigned)(haveoff ? off : 0xffffffffU),
-		          (unsigned)(havewant ? want : 0));
+		          (unsigned)(havewant ? want : 0),
+		          (unsigned)c->rx_segs, (unsigned)c->rx_sum,
+		          (unsigned)c->rx_first_seq, (unsigned)c->rx_last_seq);
 		web_log_add(rb);
 	}
 }
@@ -1588,6 +1592,12 @@ static void tcp_accept_data(struct tcp_conn *c, const uint8_t *payload, uint32_t
 			uint32_t rem_seg = dlen - cp;
 			uint32_t rem_body = c->rx_content_len - c->rx_body_got;
 			uint32_t bcp = (rem_seg > rem_body) ? rem_body : rem_seg;
+			if (!c->rx_first_seq) c->rx_first_seq = c->rcv_nxt - dlen;
+			c->rx_last_seq = c->rcv_nxt - dlen;
+			c->rx_sum += bcp;
+			if (!c->rx_first_seq) c->rx_first_seq = c->rcv_nxt - dlen;
+			c->rx_last_seq = c->rcv_nxt - dlen;
+			c->rx_sum += bcp;
 			bw_memcpy((void *)(UPLOAD_BUF_ADDR + c->rx_body_got),
 				  payload + cp, bcp);
 			c->rx_body_got += bcp;
@@ -1604,6 +1614,9 @@ static void tcp_accept_data(struct tcp_conn *c, const uint8_t *payload, uint32_t
 	} else if (c->rx_is_upload && c->rx_body_got < c->rx_content_len) {
 		uint32_t rem = c->rx_content_len - c->rx_body_got;
 		uint32_t cp = (dlen > rem) ? rem : dlen;
+		if (!c->rx_first_seq) c->rx_first_seq = c->rcv_nxt - dlen;
+		c->rx_last_seq = c->rcv_nxt - dlen;
+		c->rx_sum += cp;
 		bw_memcpy((void *)(UPLOAD_BUF_ADDR + c->rx_body_got), payload, cp);
 		c->rx_body_got += cp;
 		c->rx_segs++;
