@@ -473,6 +473,23 @@ static int do_commit(void)
 			          g_w.next, g_w.size);
 			rc = -1;
 		} else {
+			/* Upload staged the whole 256MiB backup in RAM (WEB_STAGE_ADDR).
+			 * Now write it back to NAND, 1MiB at a time (streaming semantics
+			 * of restore_full_chunk: every page incl. all-FF, keep mtd1). */
+			const uint32_t chunk = 0x100000U;
+			uint32_t off = 0;
+			rc = 0;
+			while (off < g_w.size) {
+				uint32_t take = g_w.size - off;
+				if (take > chunk)
+					take = chunk;
+				rc = restore_full_chunk(off,
+				                        (const uint8_t *)WEB_STAGE_ADDR + off,
+				                        take, msg, sizeof(msg));
+				if (rc)
+					break;
+				off += take;
+			}
 			if (!rc) {
 				ubi_invalidate_cache();
 				bsnprintf(msg, sizeof(msg),
