@@ -512,7 +512,9 @@ async function upload(op,target,file,opts){
      if(r&&r.crc){
       if(localcrc===null)localcrc=crc32(new Uint8Array(await part.arrayBuffer()));
       if(parseInt(r.crc,16)!==localcrc){
-       logLine('分段 '+bytes(off)+' 校验不符，重传…','err');r=null;
+       /* Known unresolved SKD848 loader bug: a random chunk sometimes comes
+        * back with a different CRC. Keep silent retransmit (no user log). */
+       r=null;
        if(tries>=3)throw new Error('分段 '+bytes(off)+' 多次校验失败');
        continue;
       }
