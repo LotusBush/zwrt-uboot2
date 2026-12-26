@@ -319,9 +319,34 @@ static int bmu_alloc_bp(void)
 	return -1;
 }
 
+static uint32_t g_rel0_tot, g_rel1_tot, g_bp_dupcnt;
+static uint16_t g_rel_seen_rel1;  /* print once counters */
+
+static uint32_t g_bp_last_ms[1024];
+static uint16_t g_bp_last_id[1024];
+static uint32_t g_bp_dupcnt;
+
 static void bmu_free_bp(uint16_t bp, int jumbo)
 {
 	uint32_t i;
+	{
+		uint32_t ms = (uint32_t)get_time_ms();
+		if (bp < 12288U) {
+			uint32_t h = bp & 1023U;
+			uint32_t prev = g_bp_last_ms[h];
+			if (prev && g_bp_last_id[h] == bp && ms - prev < 20U) {
+				if (++g_bp_dupcnt <= 8) {
+					char b[128];
+					bsnprintf(b, sizeof(b),
+					          "[SU] bp reused within %ums bp=%u jumbo=%d\n",
+					          (unsigned)(ms - prev), (unsigned)bp, jumbo);
+					web_log_add(b);
+				}
+			}
+			g_bp_last_ms[h] = ms;
+			g_bp_last_id[h] = bp;
+		}
+	}
 	if (!g_bmu_credit) {
 		for (i = 0; i < 4000U; i++) {
 			g_bmu_credit = (pp_r(PP_BMU_FREE_CREDIT) >> 3) & 0x3fU;
