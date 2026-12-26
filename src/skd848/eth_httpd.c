@@ -319,41 +319,9 @@ static int bmu_alloc_bp(void)
 	return -1;
 }
 
-static uint32_t g_rel0_tot, g_rel1_tot, g_bp_dupcnt;
-static uint16_t g_rel_seen_rel1;  /* print once counters */
-
-static uint32_t g_bp_last_ms[1024];
-static uint16_t g_bp_last_id[1024];
-static uint16_t g_bp_last_q[1024];
-static uint16_t g_bp_last_idx[1024];
-static uint32_t g_bp_dupcnt;
-static int g_bp_ctx_q = -1, g_bp_ctx_idx = -1;
-
 static void bmu_free_bp(uint16_t bp, int jumbo)
 {
 	uint32_t i;
-	{
-		uint32_t ms = (uint32_t)get_time_ms();
-		if (bp < 12288U) {
-			uint32_t h = bp & 1023U;
-			uint32_t prev = g_bp_last_ms[h];
-			if (prev && g_bp_last_id[h] == bp && ms - prev < 20U) {
-				if (++g_bp_dupcnt <= 8) {
-					char b[160];
-					bsnprintf(b, sizeof(b),
-					          "[SU] bp reused %ums bp=%u jmb=%d prevq=%u previ=%u q=%d i=%d\n",
-					          (unsigned)(ms - prev), (unsigned)bp, jumbo,
-					          (unsigned)g_bp_last_q[h], (unsigned)g_bp_last_idx[h],
-					          g_bp_ctx_q, g_bp_ctx_idx);
-					web_log_add(b);
-				}
-			}
-			g_bp_last_ms[h] = ms;
-			g_bp_last_id[h] = bp;
-			g_bp_last_q[h] = (uint16_t)(g_bp_ctx_q < 0 ? 0 : g_bp_ctx_q);
-			g_bp_last_idx[h] = (uint16_t)(g_bp_ctx_idx < 0 ? 0 : g_bp_ctx_idx);
-		}
-	}
 	if (!g_bmu_credit) {
 		for (i = 0; i < 4000U; i++) {
 			g_bmu_credit = (pp_r(PP_BMU_FREE_CREDIT) >> 3) & 0x3fU;
@@ -1110,8 +1078,6 @@ struct tcp_conn {
 	uint32_t rx_fut;          /* future out-of-order (seq > rcv_nxt) */
 	uint32_t rx_segs;         /* data segments accepted in this request */
 	uint32_t rx_bytes;        /* payload bytes accepted */
-	uint32_t rx_first_seq, rx_last_seq;   /* seq of first/last body segment */
-	uint32_t rx_sum;          /* payload bytes counted only by tcp_accept_data */
 	struct { uint32_t seq; uint16_t len; uint8_t data[1500]; } ooo[8];
 	uint8_t ooo_cnt;
 
@@ -1388,7 +1354,7 @@ static int ci_prefix(const char *s, const char *p)
 static void dispatch_http_request(struct tcp_conn *c)
 {
 	const char *req = (const char *)c->rx_hdr;
-	char method[8], path[512];
+	char method[8], path[128];
 	uint32_t i = 0, j = 0;
 	static char json_buf[512];
 	struct web_resp r;
@@ -1448,8 +1414,6 @@ static void dispatch_http_request(struct tcp_conn *c)
 	}
 }
 
-static void rx_body_crc_log(struct tcp_conn *c);
-
 static void parse_http_headers(struct tcp_conn *c)
 {
 	uint32_t i;
@@ -1501,7 +1465,6 @@ static void parse_http_headers(struct tcp_conn *c)
 						c->rx_content_len);
 					if (c->rx_body_got >= c->rx_content_len) {
 						tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
-						rx_body_crc_log(c);
 						dispatch_http_request(c);
 					}
 				} else {
@@ -1523,57 +1486,6 @@ static void conn_free(struct tcp_conn *c, int complete)
 	c->state = TS_FREE;
 }
 
-static void rx_body_crc_log(struct tcp_conn *c)
-{
-	if (c->rx_content_len >= 65536U) {
-		char rb[160];
-		uint32_t off = 0, want = 0;
-		int haveoff = 0, havewant = 0;
-		const char *p = (const char *)c->rx_hdr;
-		/* find "offset=" and "crc=" in the request line (rx_hdr has the full header) */
-		{
-			const char *q = p;
-			while (*q && q - p < (int)c->rx_hdr_len) {
-				if (q[0]=='o'&&q[1]=='f'&&q[2]=='f'&&q[3]=='s'&&q[4]=='e'&&q[5]=='t'&&q[6]=='=') {
-					uint32_t v=0; const char *r=q+7;
-					while (*r>='0'&&*r<='9') { v=v*10+(uint32_t)(*r-'0'); r++; }
-					off=v; haveoff=1; break;
-				}
-				q++;
-			}
-		}
-		{
-			const char *q = p;
-			while (*q && q - p < (int)c->rx_hdr_len) {
-				if (q[0]=='c'&&q[1]=='r'&&q[2]=='c'&&q[3]=='=') {
-					uint32_t v=0; const char *r=q+4; int any=0;
-					while (1) {
-						char ch=*r;
-						if (ch>='0'&&ch<='9') v=(v<<4)|(uint32_t)(ch-'0');
-						else if (ch>='a'&&ch<='f') v=(v<<4)|(uint32_t)(ch-'a'+10);
-						else if (ch>='A'&&ch<='F') v=(v<<4)|(uint32_t)(ch-'A'+10);
-						else break;
-						r++; any=1;
-					}
-					if (any) { want=v; havewant=1; }
-					break;
-				}
-				q++;
-			}
-		}
-		bsnprintf(rb, sizeof(rb), "[RX] bodycrc=%08x len=%u off=%u want=%08x segs=%u sum=%u s1=%u sl=%u fpool=%u\n",
-		          (unsigned)crc32_ieee((const void *)UPLOAD_BUF_ADDR,
-		                               c->rx_content_len),
-		          (unsigned)c->rx_content_len,
-		          (unsigned)(haveoff ? off : 0xffffffffU),
-		          (unsigned)(havewant ? want : 0),
-		          (unsigned)c->rx_segs, (unsigned)c->rx_sum,
-		          (unsigned)c->rx_first_seq, (unsigned)c->rx_last_seq,
-		          (unsigned)(pp_r(PP_BMU_FREE_CNT0) & 0x3fffU));
-		web_log_add(rb);
-	}
-}
-
 /* Feed one in-order TCP data segment (after the IP/TCP headers already parsed)
  * into the HTTP parser/upload buffer. */
 static void tcp_accept_data(struct tcp_conn *c, const uint8_t *payload, uint32_t dlen)
@@ -1593,12 +1505,6 @@ static void tcp_accept_data(struct tcp_conn *c, const uint8_t *payload, uint32_t
 			uint32_t rem_seg = dlen - cp;
 			uint32_t rem_body = c->rx_content_len - c->rx_body_got;
 			uint32_t bcp = (rem_seg > rem_body) ? rem_body : rem_seg;
-			if (!c->rx_first_seq) c->rx_first_seq = c->rcv_nxt - dlen;
-			c->rx_last_seq = c->rcv_nxt - dlen;
-			c->rx_sum += bcp;
-			if (!c->rx_first_seq) c->rx_first_seq = c->rcv_nxt - dlen;
-			c->rx_last_seq = c->rcv_nxt - dlen;
-			c->rx_sum += bcp;
 			bw_memcpy((void *)(UPLOAD_BUF_ADDR + c->rx_body_got),
 				  payload + cp, bcp);
 			c->rx_body_got += bcp;
@@ -1606,7 +1512,6 @@ static void tcp_accept_data(struct tcp_conn *c, const uint8_t *payload, uint32_t
 			c->rx_bytes += bcp;
 			if (c->rx_body_got >= c->rx_content_len) {
 				tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
-				rx_body_crc_log(c);
 				dispatch_http_request(c);
 			}
 		}
@@ -1615,18 +1520,13 @@ static void tcp_accept_data(struct tcp_conn *c, const uint8_t *payload, uint32_t
 	} else if (c->rx_is_upload && c->rx_body_got < c->rx_content_len) {
 		uint32_t rem = c->rx_content_len - c->rx_body_got;
 		uint32_t cp = (dlen > rem) ? rem : dlen;
-		if (!c->rx_first_seq) c->rx_first_seq = c->rcv_nxt - dlen;
-		c->rx_last_seq = c->rcv_nxt - dlen;
-		c->rx_sum += cp;
 		bw_memcpy((void *)(UPLOAD_BUF_ADDR + c->rx_body_got), payload, cp);
 		c->rx_body_got += cp;
 		c->rx_segs++;
 		c->rx_bytes += cp;
 		tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
-		if (c->rx_body_got >= c->rx_content_len) {
-			rx_body_crc_log(c);
+		if (c->rx_body_got >= c->rx_content_len)
 			dispatch_http_request(c);
-		}
 	} else {
 		tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
 	}
@@ -1852,18 +1752,8 @@ static void eth_poll_rx(void)
 		 * a 310ms NAND write pauses RX servicing. Treating those as
 		 * 65535 packets used to advance g_rx_idx by 65535 and corrupt
 		 * the RX ring permanently. Skip negative counts. */
-		if ((int16_t)sw_cnt < 0 || (int16_t)pon_cnt < 0) {
-			static uint32_t negcnt;
-			if (++negcnt <= 8) {
-				char nb[96];
-				bsnprintf(nb, sizeof(nb),
-				          "[RX] NEGCNT q=%d reg=%08x sw=%u pon=%u\n",
-				          q, (unsigned)reg,
-				          (unsigned)sw_cnt, (unsigned)pon_cnt);
-				web_log_add(nb);
-			}
+		if ((int16_t)sw_cnt < 0 || (int16_t)pon_cnt < 0)
 			continue;
-		}
 		g_dbg_rxq += sw_cnt;
 		if (q < 8) g_dbg_qcnt[q] += sw_cnt;
 
@@ -1882,10 +1772,8 @@ static void eth_poll_rx(void)
 					{
 						uint16_t bp = (uint16_t)((d->w2 >> 2) & 0xffffU);
 						int jumbo = (int)((d->w3 >> 30) & 1U);
-						if (bp < BW_BP_NORMAL_NUM) {
-							g_bp_ctx_q = 8 + q; g_bp_ctx_idx = (int)g_rx_idx[8 + q];
+						if (bp < BW_BP_NORMAL_NUM)
 							bmu_free_bp(bp, jumbo);
-						}
 					}
 					g_rx_idx[8 + q] = (g_rx_idx[8 + q] + 1U) &
 							  (BW_RX_RING_DEPTH - 1U);
@@ -1925,11 +1813,9 @@ static void eth_poll_rx(void)
 								process_eth_frame(src_port,
 									buf + BW_PKT_HEADROOM, len);
 							}
-							g_bp_ctx_q = q; g_bp_ctx_idx = (int)g_rx_idx[q];
 							bmu_free_bp(bp, jumbo);
 						} else if (bp < BW_BP_NORMAL_NUM) {
 							g_dbg_rxdrop++;
-							g_bp_ctx_q = q; g_bp_ctx_idx = (int)g_rx_idx[q];
 							bmu_free_bp(bp, jumbo);
 						}
 					}
@@ -2102,24 +1988,20 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 		int i;
 
 		ta = now;
-		/* A chunk that completed inside web_pump_net (during a NAND
-		 * write) was deferred; its body is still sitting in UPLOAD_BUF.
-		 * Dispatch it BEFORE eth_poll_rx() — otherwise the next chunk's
-		 * segments are received first and overwrite UPLOAD_BUF, so the
-		 * deferred write sees the NEXT chunk's bytes (random chunk CRC
-		 * mismatch that retries seemingly at random). */
+		eth_poll_rx();
+		tx_reclaim();
 		{
 			int ci;
 			for (ci = 0; ci < TCP_SLOTS; ci++) {
 				if (g_conns[ci].state != TS_FREE &&
 				    g_conns[ci].dispatch_pending) {
+					uint64_t d0 = get_time_ms();
 					g_conns[ci].dispatch_pending = 0;
 					dispatch_http_request(&g_conns[ci]);
+					(void)d0;
 				}
 			}
 		}
-		eth_poll_rx();
-		tx_reclaim();
 		tb = get_time_ms();
 		now = tb;
 

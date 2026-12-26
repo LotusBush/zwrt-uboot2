@@ -173,32 +173,6 @@ static int json_get_u32(const char *json, const char *key, uint32_t *out)
 }
 
 /* ---- query helper ---- */
-static int query_hex32(const char *path, const char *name, uint32_t *out)
-{
-	const char *q = my_strchr(path, '?');
-	char pat[32];
-	uint32_t i = 0, v = 0;
-	int any = 0;
-
-	while (name[i] && i < 28) { pat[i] = name[i]; i++; }
-	pat[i] = '='; pat[i + 1] = 0;
-	if (!q) return -1;
-	q = my_strstr(q, pat);
-	if (!q) return -1;
-	q += i + 1;
-	while (1) {
-		char c = *q;
-		if (c >= '0' && c <= '9') v = (v << 4) | (uint32_t)(c - '0');
-		else if (c >= 'a' && c <= 'f') v = (v << 4) | (uint32_t)(c - 'a' + 10);
-		else if (c >= 'A' && c <= 'F') v = (v << 4) | (uint32_t)(c - 'A' + 10);
-		else break;
-		q++; any = 1;
-	}
-	if (!any) return -1;
-	*out = v;
-	return 0;
-}
-
 static int query_u32(const char *path, const char *name, uint32_t *out)
 {
 	const char *q = my_strchr(path, '?');
@@ -796,76 +770,6 @@ static int h_write_chunk(const char *path, const uint8_t *body, uint32_t body_le
 	/* Echo a CRC of the *staged* bytes back to the page.  The page compares
 	 * it with its own CRC of the chunk and retransmits on mismatch; a silent
 	 * corrupt chunk previously surfaced as a random "slot header CRC" fail. */
-	{
-		const uint8_t *st = (const uint8_t *)(WEB_STAGE_ADDR + off);
-		uint32_t d, wcrc = 0, bcrc, scrc;
-		int have_wcrc = query_hex32(path, "crc", &wcrc) == 0;
-
-		bcrc = crc32_ieee(body, body_len);
-		scrc = crc32_ieee(st, body_len);
-		for (d = 0; d < body_len; d++)
-			if (st[d] != body[d])
-				break;
-		if (d < body_len || (have_wcrc && wcrc != scrc)) {
-			char dbg[224];
-			uint32_t hb = 0;
-			int have_hb = query_hex32(path, "hb", &hb) == 0;
-			{
-				const char *c8 = my_strstr(path, "c8=");
-				if (c8) {
-					uint32_t k, step = body_len / 8U, badseg = 0xffffU, badwant = 0;
-					c8 += 3;
-					for (k = 0; k < 8; k++) {
-						uint32_t want = 0, j = 0;
-						while (j < 8 && c8[j]) {
-							char ch = c8[j];
-							uint32_t d;
-							if (ch >= '0' && ch <= '9') d = (uint32_t)(ch - '0');
-							else if (ch >= 'a' && ch <= 'f') d = (uint32_t)(ch - 'a' + 10);
-							else if (ch >= 'A' && ch <= 'F') d = (uint32_t)(ch - 'A' + 10);
-							else break;
-							want = (want << 4) | d; j++;
-						}
-						if (j == 8 && step > 0 &&
-						    crc32_ieee(st + k * step, step) != want &&
-						    badseg == 0xffffU) {
-							badseg = k; badwant = want;
-						}
-						c8 += j;
-						while (*c8 == '_' || *c8 == '&' || *c8 == ' ') c8++;
-					}
-					if (badseg != 0xffffU) {
-						char dbg2[160];
-						bsnprintf(dbg2, sizeof(dbg2),
-						          "[SU] c8 first bad seg=%u want=%08x got=%08x n=%u\n",
-						          (unsigned)badseg, (unsigned)badwant,
-						          (unsigned)crc32_ieee(st + badseg * step, step),
-						          (unsigned)body_len);
-						log_add(dbg2);
-					}
-				}
-			}
-			if (have_hb)
-				bsnprintf(dbg, sizeof(dbg),
-				          "[SU] chunk bad off=%u n=%u stage!=body@%u "
-				          "web=%08x body=%08x stage=%08x "
-				          "hb=%08x got4=%02x%02x%02x%02x\n",
-				          (unsigned)off, (unsigned)body_len, (unsigned)d,
-				          (unsigned)wcrc, (unsigned)bcrc, (unsigned)scrc,
-				          (unsigned)hb,
-				          body[0], body[1], body[2], body[3]);
-			else
-				bsnprintf(dbg, sizeof(dbg),
-				          "[SU] chunk bad off=%u n=%u stage!=body@%u "
-				          "web=%08x body=%08x stage=%08x "
-				          "hb=NONE->%08x got4=%02x%02x%02x%02x\n",
-				          (unsigned)off, (unsigned)body_len, (unsigned)d,
-				          (unsigned)wcrc, (unsigned)bcrc, (unsigned)scrc,
-				          (unsigned)hb,
-				          body[0], body[1], body[2], body[3]);
-			log_add(dbg);
-		}
-	}
 	bsnprintf(g_json, sizeof(g_json), "{\"job\":0,\"crc\":\"%08x\"}",
 	          (unsigned)crc32_ieee((const void *)(WEB_STAGE_ADDR + off),
 	                               body_len));
