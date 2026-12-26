@@ -1524,11 +1524,47 @@ static void conn_free(struct tcp_conn *c, int complete)
 static void rx_body_crc_log(struct tcp_conn *c)
 {
 	if (c->rx_content_len >= 65536U) {
-		char rb[96];
-		bsnprintf(rb, sizeof(rb), "[RX] bodycrc=%08x len=%u\n",
+		char rb[160];
+		uint32_t off = 0, want = 0;
+		int haveoff = 0, havewant = 0;
+		const char *p = (const char *)c->rx_hdr;
+		/* find "offset=" and "crc=" in the request line (rx_hdr has the full header) */
+		{
+			const char *q = p;
+			while (*q && q - p < (int)c->rx_hdr_len) {
+				if (q[0]=='o'&&q[1]=='f'&&q[2]=='f'&&q[3]=='s'&&q[4]=='e'&&q[5]=='t'&&q[6]=='=') {
+					uint32_t v=0; const char *r=q+7;
+					while (*r>='0'&&*r<='9') { v=v*10+(uint32_t)(*r-'0'); r++; }
+					off=v; haveoff=1; break;
+				}
+				q++;
+			}
+		}
+		{
+			const char *q = p;
+			while (*q && q - p < (int)c->rx_hdr_len) {
+				if (q[0]=='c'&&q[1]=='r'&&q[2]=='c'&&q[3]=='=') {
+					uint32_t v=0; const char *r=q+4; int any=0;
+					while (1) {
+						char ch=*r;
+						if (ch>='0'&&ch<='9') v=(v<<4)|(uint32_t)(ch-'0');
+						else if (ch>='a'&&ch<='f') v=(v<<4)|(uint32_t)(ch-'a'+10);
+						else if (ch>='A'&&ch<='F') v=(v<<4)|(uint32_t)(ch-'A'+10);
+						else break;
+						r++; any=1;
+					}
+					if (any) { want=v; havewant=1; }
+					break;
+				}
+				q++;
+			}
+		}
+		bsnprintf(rb, sizeof(rb), "[RX] bodycrc=%08x len=%u off=%u want=%08x\n",
 		          (unsigned)crc32_ieee((const void *)UPLOAD_BUF_ADDR,
 		                               c->rx_content_len),
-		          (unsigned)c->rx_content_len);
+		          (unsigned)c->rx_content_len,
+		          (unsigned)(haveoff ? off : 0xffffffffU),
+		          (unsigned)(havewant ? want : 0));
 		web_log_add(rb);
 	}
 }
@@ -2042,20 +2078,24 @@ void bootweb_server_run(const uint8_t mac[6], const char *sn)
 		int i;
 
 		ta = now;
-		eth_poll_rx();
-		tx_reclaim();
+		/* A chunk that completed inside web_pump_net (during a NAND
+		 * write) was deferred; its body is still sitting in UPLOAD_BUF.
+		 * Dispatch it BEFORE eth_poll_rx() — otherwise the next chunk's
+		 * segments are received first and overwrite UPLOAD_BUF, so the
+		 * deferred write sees the NEXT chunk's bytes (random chunk CRC
+		 * mismatch that retries seemingly at random). */
 		{
 			int ci;
 			for (ci = 0; ci < TCP_SLOTS; ci++) {
 				if (g_conns[ci].state != TS_FREE &&
 				    g_conns[ci].dispatch_pending) {
-					uint64_t d0 = get_time_ms();
 					g_conns[ci].dispatch_pending = 0;
 					dispatch_http_request(&g_conns[ci]);
-					(void)d0;
 				}
 			}
 		}
+		eth_poll_rx();
+		tx_reclaim();
 		tb = get_time_ms();
 		now = tb;
 
