@@ -712,8 +712,11 @@ static int is_writable_block(uint32_t block)
 	if (block >= SKD848_UBI0_START_BLK &&
 	    block <  SKD848_UBI0_START_BLK + SKD848_UBI0_NR_BLKS)
 		return 1;
-	if (block >= SKD848_UBI1_START_BLK &&
-	    block <  SKD848_UBI1_START_BLK + SKD848_UBI1_NR_BLKS)
+	if (block >= SKD848_UBI1A_START_BLK &&
+	    block <  SKD848_UBI1A_START_BLK + SKD848_UBI1A_NR_BLKS)
+		return 1;
+	if (block >= SKD848_UBI1B_START_BLK &&
+	    block <  SKD848_UBI1B_START_BLK + SKD848_UBI1B_NR_BLKS)
 		return 1;
 	return 0;
 }

@@ -20,9 +20,10 @@
 #define FDT_NOP			4U
 #define FDT_END			9U
 
-/* SKD848 layout (OpenWrt/PonWrt provisional, mirrors SG350H): UBI = ubiconcat0 (30M @0x400000)
- * + ubiconcat1 (176M @0x4c00000) = 206 MiB on 1648 blocks.  Logical UBI block
- * index i maps to the physical block below (the two spans are not adjacent). */
+/* SKD848 layout: UBI = ubiconcat0 (30M @0x400000) + ubiconcat1a (12M @0x4c00000)
+ * + ubiconcat1b (160M @0x5c00000) = 202 MiB on 1616 blocks.  wlan 4 MiB
+ * @0x5800000 is preserved as a separate read-only JFFS2 partition holding
+ * MT7915_EEPROM.bin and GN28L95_datas calibration. */
 char g_ubi_dbg[200];
 static uint32_t g_ubi_start_blk;	/* 0 (logical) */
 static uint32_t g_ubi_nr_blks;
@@ -32,7 +33,11 @@ static uint32_t ubi_phys_blk(uint32_t i)
 {
 	if (i < SKD848_UBI0_NR_BLKS)
 		return SKD848_UBI0_START_BLK + i;
-	return SKD848_UBI1_START_BLK + (i - SKD848_UBI0_NR_BLKS);
+	i -= SKD848_UBI0_NR_BLKS;
+	if (i < SKD848_UBI1A_NR_BLKS)
+		return SKD848_UBI1A_START_BLK + i;
+	i -= SKD848_UBI1A_NR_BLKS;
+	return SKD848_UBI1B_START_BLK + i;
 }
 
 static void ubi_region_init(void)
@@ -483,11 +488,11 @@ int mtd8_check_ubi(uint32_t *bad_cnt, uint32_t *kernel_bytes, uint32_t *avg_ec)
 /* Fast boot-time UBI probe: sample the lead PEBs of both UBI spans for a
  * valid UBI EC header (magic + CRC).  Stock firmware has a FIT header at
  * kernel0 but no UBI at all, so this is the reliable signal that a WRT
- * system was flashed.  Avoids the 1648-block full scan at boot. */
+ * system was flashed.  Avoids the 1616-block full scan at boot. */
 int skd848_ubi_present(void)
 {
-	static const uint32_t starts[] = { SKD848_UBI0_START_BLK, SKD848_UBI1_START_BLK };
-	static const uint32_t counts[] = { 16U, 4U };
+	static const uint32_t starts[] = { SKD848_UBI0_START_BLK, SKD848_UBI1A_START_BLK, SKD848_UBI1B_START_BLK };
+	static const uint32_t counts[] = { 16U, 4U, 4U };
 	uint8_t pg[NAND_PAGE_SIZE];
 	uint32_t s, i;
 
@@ -1249,14 +1254,15 @@ static int skd848_phys_writable(uint32_t off, uint32_t size)
 		{ 0x00200000U, 0x00200000U }, /* loader slot (kernel0 front 2M, ZTE slot) */
 		{ 0x00400000U, 0x01e00000U }, /* ubiconcat0 (after loader slot) */
 		{ 0x02200000U, 0x02000000U }, /* kernel1 (WRT core) */
-		{ 0x04c00000U, 0x0b300000U }, /* ubiconcat1 */
+		{ 0x04c00000U, 0x00c00000U }, /* ubiconcat1a (usercfg + middleware) */
+		{ 0x05c00000U, 0x0a000000U }, /* ubiconcat1b (phoneapp..plugin_data) */
 	};
 	uint32_t i;
 	if (!size || off > 0xffffffffU - size)
 		return 0;
-	/* UBI concat span = ubiconcat0 + ubiconcat1 (the logical UBI device
-	 * spans both; ubi_phys_blk() skips the partitions in between). */
-	if (off == 0x00400000U && size == 0x0d100000U)
+	/* UBI concat span = ubiconcat0 + ubiconcat1a + ubiconcat1b (the logical
+	 * UBI device spans all three; ubi_phys_blk() skips wlan @0x5800000). */
+	if (off == 0x00400000U && size == 0x0ca00000U)
 		return 1;
 	for (i = 0; i < sizeof(r) / sizeof(r[0]); i++)
 		if (off >= r[i].o && off + size <= r[i].o + r[i].s)

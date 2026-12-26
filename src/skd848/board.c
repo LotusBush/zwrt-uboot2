@@ -6,7 +6,7 @@
  * (mtd7) and boots the ZTE-slot loader (0x1e0 vendor header + FIT) in
  * kernel0 front 2 MiB (0x200000..0x400000).  kernel1 (0x2200000) holds the
  * WRT kernel FIT behind its 0x1e0 slot header; rootfs lives in the merged
- * UBI (ubiconcat0 0x400000 30M + ubiconcat1 0x4c00000 176M).
+ * UBI (ubiconcat0 30M + ubiconcat1a 12M + ubiconcat1b 160M), wlan 4M preserved.
  * Web recovery over the ZX279131 PP+switch Ethernet. */
 static const struct loader_board board_skd848 = {
 	.name        = "SKD848 (ZX279131)",

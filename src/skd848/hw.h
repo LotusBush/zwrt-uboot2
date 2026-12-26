@@ -82,11 +82,15 @@
 /* SKD848 kernel-slot mode (the only mode): loader occupies kernel0 front
  * 2 MiB (0x200000..0x400000) as a ZTE slot; UBI segment 0 starts after it. */
 #define SKD848_UBI0_START_BLK	32U	/* 0x00400000 */
-#define SKD848_UBI0_NR_BLKS	240U	/* 30 MiB */
-#define SKD848_UBI1_START_BLK	608U	/* 0x04c00000 */
-#define SKD848_UBI1_NR_BLKS	1408U	/* 176 MiB */
+#define SKD848_UBI0_NR_BLKS	240U	/* 30 MiB (kernel0 tail) */
+#define SKD848_UBI1A_START_BLK	608U	/* 0x04c00000 */
+#define SKD848_UBI1A_NR_BLKS	96U	/* 12 MiB (usercfg + middleware) */
+#define SKD848_UBI1B_START_BLK	736U	/* 0x05c00000 (after wlan 4 MiB @0x5800000) */
+#define SKD848_UBI1B_NR_BLKS	1280U	/* 160 MiB (phoneapp..plugin_data) */
+#define SKD848_UBI1_START_BLK	SKD848_UBI1A_START_BLK /* compat alias */
+#define SKD848_UBI1_NR_BLKS	(SKD848_UBI1A_NR_BLKS + SKD848_UBI1B_NR_BLKS)
 #define UBI_PART_START_BLK	SKD848_UBI0_START_BLK
-#define UBI_PART_NR_BLKS	(SKD848_UBI0_NR_BLKS + SKD848_UBI1_NR_BLKS)
+#define UBI_PART_NR_BLKS	(SKD848_UBI0_NR_BLKS + SKD848_UBI1A_NR_BLKS + SKD848_UBI1B_NR_BLKS)
 #define UBI_PART_MAX_BLKS	UBI_PART_NR_BLKS
 #define UBI_DEFAULT_SEQ		0x5a584257U
 
