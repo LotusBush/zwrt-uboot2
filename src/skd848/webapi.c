@@ -810,14 +810,24 @@ static int h_write_chunk(const char *path, const uint8_t *body, uint32_t body_le
 			char dbg[224];
 			uint32_t hb = 0;
 			int have_hb = query_hex32(path, "hb", &hb) == 0;
-			bsnprintf(dbg, sizeof(dbg),
-			          "[SU] chunk bad off=%u n=%u stage!=body@%u "
-			          "web=%08x body=%08x stage=%08x "
-			          "hb=%08x got4=%02x%02x%02x%02x\n",
-			          (unsigned)off, (unsigned)body_len, (unsigned)d,
-			          (unsigned)wcrc, (unsigned)bcrc, (unsigned)scrc,
-			          (unsigned)(have_hb ? hb : 0),
-			          body[0], body[1], body[2], body[3]);
+			if (have_hb)
+				bsnprintf(dbg, sizeof(dbg),
+				          "[SU] chunk bad off=%u n=%u stage!=body@%u "
+				          "web=%08x body=%08x stage=%08x "
+				          "hb=%08x got4=%02x%02x%02x%02x\n",
+				          (unsigned)off, (unsigned)body_len, (unsigned)d,
+				          (unsigned)wcrc, (unsigned)bcrc, (unsigned)scrc,
+				          (unsigned)hb,
+				          body[0], body[1], body[2], body[3]);
+			else
+				bsnprintf(dbg, sizeof(dbg),
+				          "[SU] chunk bad off=%u n=%u stage!=body@%u "
+				          "web=%08x body=%08x stage=%08x "
+				          "hb=NONE->%08x got4=%02x%02x%02x%02x\n",
+				          (unsigned)off, (unsigned)body_len, (unsigned)d,
+				          (unsigned)wcrc, (unsigned)bcrc, (unsigned)scrc,
+				          (unsigned)hb,
+				          body[0], body[1], body[2], body[3]);
 			log_add(dbg);
 		}
 	}
