@@ -1378,7 +1378,26 @@ static void dispatch_http_request(struct tcp_conn *c)
 		path[j++] = req[i++];
 	path[j] = '\0';
 
-	if (!webapi_handle(method, path, body, body_len, &r)) {
+	{
+	int handled = webapi_handle(method, path, body, body_len, &r);
+
+	/* This request is fully parsed and answered.  Reset the per-connection
+	 * HTTP parse state so a kept-alive connection (browser reusing the
+	 * same TCP slot for the next POST) starts a fresh request instead of
+	 * appending the new header into the body path (which corrupted chunks
+	 * at random and showed up as a slot-header CRC failure). */
+	c->rx_hdr_len = 0;
+	c->rx_hdr_done = 0;
+	c->rx_is_upload = 0;
+	c->rx_body_got = 0;
+	c->rx_content_len = 0;
+	c->rx_ooo = 0;
+	c->rx_dup = 0;
+	c->rx_fut = 0;
+	c->rx_segs = 0;
+	c->rx_bytes = 0;
+
+	if (!handled) {
 		bsnprintf(json_buf, sizeof(json_buf), "{\"error\":\"not found\"}");
 		start_http_resp(c, 404, "application/json", NULL,
 				(const uint8_t *)json_buf, (uint32_t)bw_strlen(json_buf), -1);
@@ -1387,6 +1406,7 @@ static void dispatch_http_request(struct tcp_conn *c)
 	c->resp_is_bkp = r.is_backup;
 	start_http_resp(c, r.code, r.ctype ? r.ctype : "application/json",
 			r.extra_hdr, r.body, r.len, r.stream_mtd);
+	}
 }
 
 static void parse_http_headers(struct tcp_conn *c)
