@@ -1446,6 +1446,8 @@ static void dispatch_http_request(struct tcp_conn *c)
 	}
 }
 
+static void rx_body_crc_log(struct tcp_conn *c);
+
 static void parse_http_headers(struct tcp_conn *c)
 {
 	uint32_t i;
@@ -1497,6 +1499,7 @@ static void parse_http_headers(struct tcp_conn *c)
 						c->rx_content_len);
 					if (c->rx_body_got >= c->rx_content_len) {
 						tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
+						rx_body_crc_log(c);
 						dispatch_http_request(c);
 					}
 				} else {
@@ -1516,6 +1519,18 @@ static void conn_free(struct tcp_conn *c, int complete)
 		webapi_backup_stream_end(complete);
 	}
 	c->state = TS_FREE;
+}
+
+static void rx_body_crc_log(struct tcp_conn *c)
+{
+	if (c->rx_content_len >= 65536U) {
+		char rb[96];
+		bsnprintf(rb, sizeof(rb), "[RX] bodycrc=%08x len=%u\n",
+		          (unsigned)crc32_ieee((const void *)UPLOAD_BUF_ADDR,
+		                               c->rx_content_len),
+		          (unsigned)c->rx_content_len);
+		web_log_add(rb);
+	}
 }
 
 /* Feed one in-order TCP data segment (after the IP/TCP headers already parsed)
@@ -1544,6 +1559,7 @@ static void tcp_accept_data(struct tcp_conn *c, const uint8_t *payload, uint32_t
 			c->rx_bytes += bcp;
 			if (c->rx_body_got >= c->rx_content_len) {
 				tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
+				rx_body_crc_log(c);
 				dispatch_http_request(c);
 			}
 		}
@@ -1558,14 +1574,7 @@ static void tcp_accept_data(struct tcp_conn *c, const uint8_t *payload, uint32_t
 		c->rx_bytes += cp;
 		tcp_send_seg(c, TCP_ACK_F, c->snd_nxt, NULL, 0);
 		if (c->rx_body_got >= c->rx_content_len) {
-			if (c->rx_content_len >= 65536U) {
-				char rb[96];
-				bsnprintf(rb, sizeof(rb), "[RX] bodycrc=%08x len=%u\n",
-				          (unsigned)crc32_ieee((const void *)UPLOAD_BUF_ADDR,
-				                               c->rx_content_len),
-				          (unsigned)c->rx_content_len);
-				web_log_add(rb);
-			}
+			rx_body_crc_log(c);
 			dispatch_http_request(c);
 		}
 	} else {
