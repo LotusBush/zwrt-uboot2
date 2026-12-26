@@ -748,7 +748,11 @@ static int h_write_chunk(const char *path, const uint8_t *body, uint32_t body_le
 		r->len = 33;
 		return 1;
 	}
-	if (off != g_w.next || off + body_len > g_w.size) {
+	/* off == next is the normal in-sequence case.  off + body_len <= next
+	 * is a retransmit of an already-staged range (the page detected a CRC
+	 * mismatch and re-sent the chunk): allow it so the good copy replaces
+	 * the bad one instead of failing with 400 forever. */
+	if (off > g_w.next || off + body_len > g_w.size) {
 		r->code = 400;
 		r->ctype = "application/json";
 		r->body = (const uint8_t *)"{\"error\":\"bad chunk offset\"}";
@@ -760,9 +764,15 @@ static int h_write_chunk(const char *path, const uint8_t *body, uint32_t body_le
 	 * WEB_STAGE_ADDR (0x82000000..0x92000000), clear of PP arena, loader
 	 * at 0x93000000, UPLOAD_BUF at 0x94000000, SYNTH_UBI at 0x98000000. */
 	bw_memcpy((void *)(WEB_STAGE_ADDR + off), body, body_len);
-	g_w.next += body_len;
+	if (off + body_len > g_w.next)
+		g_w.next = off + body_len;
 
-	bsnprintf(g_json, sizeof(g_json), "{\"job\":0}");
+	/* Echo a CRC of the *staged* bytes back to the page.  The page compares
+	 * it with its own CRC of the chunk and retransmits on mismatch; a silent
+	 * corrupt chunk previously surfaced as a random "slot header CRC" fail. */
+	bsnprintf(g_json, sizeof(g_json), "{\"job\":0,\"crc\":\"%08x\"}",
+	          (unsigned)crc32_ieee((const void *)(WEB_STAGE_ADDR + off),
+	                               body_len));
 	r->code = 200;
 	r->ctype = "application/json";
 	r->body = (const uint8_t *)g_json;

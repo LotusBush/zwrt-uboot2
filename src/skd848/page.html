@@ -376,6 +376,14 @@ let logGen=-1,logPos=0,logPre=null,jobText='',targetsKey='';
 const el=id=>document.getElementById(id),text=(id,v)=>{el(id).textContent=v};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function crc32(u8){
+ let t=crc32.t;
+ if(!t){t=crc32.t=new Uint32Array(256);
+  for(let i=0;i<256;i++){let c=i;for(let k=0;k<8;k++)c=(c&1)?(0xedb88320^(c>>>1)):(c>>>1);t[i]=c>>>0}}
+ let c=0xffffffff;
+ for(let i=0;i<u8.length;i++)c=t[(c^u8[i])&255]^(c>>>8);
+ return (c^0xffffffff)>>>0;
+}
 function bytes(n){return n>=1048576?(n/1048576).toFixed(1)+' MiB':n>=1024?(n/1024).toFixed(1)+' KiB':n+' B'}
 function name(k,f){return (INFO.names&&INFO.names[k])||f}
 function limit(k,f){return (INFO.limits&&INFO.limits[k])||f}
@@ -497,9 +505,19 @@ async function upload(op,target,file,opts){
    if(cancelled)throw new Error('传输已取消');
    const part=file.slice(off,Math.min(off+o.chunk,file.size));
    let r=null;
+   let localcrc=null;
    for(let tries=0;!r;tries++){
-    try{r=await transfer('/api/write/'+o.id+'?offset='+off,part,off,file.size)}
-    catch(e){
+    try{
+     r=await transfer('/api/write/'+o.id+'?offset='+off,part,off,file.size)
+     if(r&&r.crc){
+      if(localcrc===null)localcrc=crc32(new Uint8Array(await part.arrayBuffer()));
+      if(parseInt(r.crc,16)!==localcrc){
+       logLine('分段 '+bytes(off)+' 校验不符，重传…','err');r=null;
+       if(tries>=3)throw new Error('分段 '+bytes(off)+' 多次校验失败');
+       continue;
+      }
+     }
+    }catch(e){
      if(e.status||cancelled||tries>=2)throw e;
      logLine('分段 '+bytes(off)+' 传输中断，重试…','err');await sleep(1000);
      const s=await refreshStatus();
