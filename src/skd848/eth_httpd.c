@@ -1852,8 +1852,18 @@ static void eth_poll_rx(void)
 		 * a 310ms NAND write pauses RX servicing. Treating those as
 		 * 65535 packets used to advance g_rx_idx by 65535 and corrupt
 		 * the RX ring permanently. Skip negative counts. */
-		if ((int16_t)sw_cnt < 0 || (int16_t)pon_cnt < 0)
+		if ((int16_t)sw_cnt < 0 || (int16_t)pon_cnt < 0) {
+			static uint32_t negcnt;
+			if (++negcnt <= 8) {
+				char nb[96];
+				bsnprintf(nb, sizeof(nb),
+				          "[RX] NEGCNT q=%d reg=%08x sw=%u pon=%u\n",
+				          q, (unsigned)reg,
+				          (unsigned)sw_cnt, (unsigned)pon_cnt);
+				web_log_add(nb);
+			}
 			continue;
+		}
 		g_dbg_rxq += sw_cnt;
 		if (q < 8) g_dbg_qcnt[q] += sw_cnt;
 
